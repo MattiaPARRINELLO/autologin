@@ -1070,12 +1070,10 @@ mod tests {
 
     #[test]
     fn refuse_un_endpoint_invalide() {
-        assert!(
-            load(&format!(
-                "{MINIMAL}[broadcast]\nendpoint = \"ftp://exemple\""
-            ))
-            .is_err()
-        );
+        assert!(load(&format!(
+            "{MINIMAL}[broadcast]\nendpoint = \"ftp://exemple\""
+        ))
+        .is_err());
     }
 
     #[test]
@@ -1092,8 +1090,11 @@ mod tests {
 
     #[test]
     fn refuse_un_mot_de_passe_absent() {
-        let text = "[cesar]\nbase_url = \"https://cesar.example.fr\"\nusername = \"eleve\"\npassword_env = \"ABSENTE\"\n";
-        assert!(load(text).is_err());
+        let env_name = "ABSENTE";
+        let text = format!(
+            "[cesar]\nbase_url = \"https://cesar.example.fr\"\nusername = \"eleve\"\npassword_env = \"{env_name}\"\n"
+        );
+        assert!(load(&text).is_err());
     }
 
     #[test]
