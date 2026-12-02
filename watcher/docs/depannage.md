@@ -116,6 +116,64 @@ menu des applications. Les logs se trouvent dans
 `~/.local/state/checkmate-watcher/log/checkmate-watcher.log` sous Linux, et dans
 `%LOCALAPPDATA%\checkmate-watcher\logs` sous Windows.
 
+### Revenir à la version précédente
+
+Une mise à jour automatique ne rétrograde jamais : pour revenir en arrière,
+réinstalle manuellement la version précédente depuis la page des releases. La
+configuration, la signature et l'état ne sont pas effacés.
+
+**Linux** :
+
+1. Télécharge `CheckMate-linux-<version>.tar.gz` et `SHA256SUMS.txt` depuis la
+   release visée.
+2. Vérifie la somme avant extraction :
+
+   ```bash
+   sha256sum -c SHA256SUMS.txt --ignore-missing
+   ```
+
+3. Extrais l'archive, puis lance son installateur :
+
+   ```bash
+   tar -xzf CheckMate-linux-<version>.tar.gz
+   cd CheckMate-linux-<version>
+   ./install.sh
+   ```
+
+   L'installateur remplace les binaires de `~/.local/bin` et redémarre le
+   service sur la version restaurée.
+4. Contrôle le résultat :
+
+   ```bash
+   checkmate --version
+   systemctl --user status checkmate-watcher
+   ```
+
+**Windows** :
+
+1. Télécharge `CheckMate-Setup-<version>.exe` depuis la release visée.
+2. Lance l'installeur : il ferme l'application, réinstalle les binaires de cette
+   version, puis relance CheckMate.
+3. Vérifie la version affichée dans le tableau de bord ou avec
+   `checkmate --version`.
+
+Si la mise à jour fautive portait un marqueur `CHECKMATE-MIGRATION`, restaure
+les fichiers sauvegardés (`*.bak-*` ou la copie des dossiers de données faite
+avant l'installation). Une version antérieure peut refuser un format de données
+plus récent.
+
+Pour empêcher une réinstallation immédiate de la version fautive, désactive
+temporairement les mises à jour :
+
+```toml
+[updates]
+enabled = false
+```
+
+Réactive-les après diagnostic. Depuis une beta, tu peux aussi repasser au canal
+stable avec `checkmate config channel stable` : la version installée n'est pas
+rétrogradée, et seules les prochaines stables plus récentes seront proposées.
+
 ## CheckMate demande une mise à jour obligatoire
 
 Un bandeau rouge « Mise à jour obligatoire » signifie qu'une version minimale a
