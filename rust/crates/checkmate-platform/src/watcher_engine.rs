@@ -779,3 +779,51 @@ fn format_moment(moment: PrimitiveDateTime) -> String {
     let pattern = format_description!("[day]/[month] [hour]:[minute]");
     moment.format(&pattern).unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::required_release_from;
+    use checkmate_core::config::{self, Config, DefaultPaths};
+    use checkmate_core::updates::{Release, parse_version};
+
+    fn config() -> Config {
+        let mut config =
+            config::default_config(&DefaultPaths::placeholder(), checkmate_core::VERSION);
+        config.updates.enabled = true;
+        "beta".clone_into(&mut config.updates.channel);
+        config
+    }
+
+    fn release(tag: &str) -> Release {
+        Release {
+            tag: tag.to_owned(),
+            version: parse_version(tag).expect("version"),
+            url: String::new(),
+            name: tag.to_owned(),
+            prerelease: tag.contains("-beta"),
+            downloads: 0,
+            assets: Vec::new(),
+            migration_reason: None,
+            required_reason: None,
+            markers_declared: false,
+            teaser: None,
+        }
+    }
+
+    #[test]
+    fn une_panne_reseau_ne_bloque_pas_le_demarrage() {
+        assert!(required_release_from(&config(), None).is_none());
+    }
+
+    #[test]
+    fn une_release_obligatoire_bloque_encore_le_demarrage() {
+        let mut required = release("watcher-v999.0.0");
+        required.required_reason = Some("securite".to_owned());
+        required.markers_declared = true;
+        let found = required_release_from(&config(), Some(vec![required]));
+        assert_eq!(
+            found.map(|release| release.tag),
+            Some("watcher-v999.0.0".to_owned())
+        );
+    }
+}
