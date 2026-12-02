@@ -32,7 +32,7 @@ deconnexion de session.
 
 ## Ce qui reste a valider sur une vraie machine
 
-1. Windows 10 ou 11, Microsoft Edge installe.
+1. Windows 10 ou 11 avec une connexion Internet pour le premier lancement.
 2. Installer l'installeur publie, sans droits administrateur.
 3. Renseigner la configuration. L'assistant `checkmate-ui --setup` utilise encore
    le service de configuration Python pendant la transition : sur une machine
@@ -40,6 +40,12 @@ deconnexion de session.
    `config.example.toml` vers `%LOCALAPPDATA%\checkmate-watcher\config.toml`. Le
    portage natif de l'assistant est suivi dans
    [#211](https://github.com/MattiaPARRINELLO/autologin/issues/211).
+
+La CI couvre deja l'installation silencieuse, les binaires, l'entree `Run`,
+l'autostart, l'API locale et le pointage complet contre l'emulateur. Les cases
+ci-dessous ne portent que sur ce qu'un runner sans session graphique ne peut pas
+prouver : rendu, toast visible, compte CESAR reel et comportement apres
+deconnexion.
 
 Parcours a valider :
 
@@ -54,11 +60,28 @@ Parcours a valider :
 - [ ] le planning propose bien 09:00-12:00 et 13:30-16:30
 - [ ] le bouton "Tester la notification" affiche un toast Windows
 - [ ] apres deconnexion puis reconnexion, le moteur demarre sans fenetre
-- [ ] les logs existent dans `%LOCALAPPDATA%\checkmate-watcher\logs`
+- [ ] les logs existent dans `%LOCALAPPDATA%\checkmate-watcher\Logs`
 - [ ] au debut d'un creneau, un emargement ouvert declenche la notification
 - [ ] "Je suis present" ouvre Edge en visible, signe, puis referme la fenetre
 - [ ] la confirmation d'emargement est bien prise en compte par CESAR
 - [ ] la desinstallation retire le programme, le raccourci et l'autostart
+
+## Commandes de verification
+
+Depuis le dossier d'installation (`%LOCALAPPDATA%\Programs\CheckMate` par
+defaut) :
+
+```powershell
+.\checkmate.exe --version
+.\checkmate-ui.exe --version
+.\checkmate.exe config path
+.\checkmate.exe self-test --notify
+.\checkmate-ui.exe --check
+```
+
+L'installation 1.0 ne contient aucun fichier Python. `checkmate-ui --setup`
+echoue si le service de configuration Python est absent : c'est la limite suivie
+dans [#211](https://github.com/MattiaPARRINELLO/autologin/issues/211).
 
 ## Script automatique
 
