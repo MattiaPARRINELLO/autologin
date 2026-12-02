@@ -558,7 +558,18 @@ fn required_release(config: &Config) -> Option<Release> {
         return None;
     }
     let client = Http::default_client();
-    let releases = releases_io::releases(&client, &paths::default_releases_cache_file()).ok()?;
+    let releases = releases_io::releases(&client, &paths::default_releases_cache_file()).ok();
+    required_release_from(config, releases)
+}
+
+/// Version minimale exigee quand la lecture des releases a reussi.
+///
+/// Une panne reseau remonte `None` et ne bloque jamais le demarrage.
+fn required_release_from(config: &Config, releases: Option<Vec<Release>>) -> Option<Release> {
+    if !config.updates.enabled {
+        return None;
+    }
+    let releases = releases?;
     policy::update_policy(checkmate_core::VERSION, &config.updates.channel, &releases).required
 }
 
