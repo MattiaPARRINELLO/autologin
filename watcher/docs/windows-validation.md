@@ -10,21 +10,19 @@ Le workflow `Windows validation` construit les binaires Rust, fabrique
 l'installeur Inno puis execute `packaging/verify-installer.ps1` sur le runner. Le
 script installe silencieusement l'installeur et verifie :
 
-- la presence de `checkmate.exe`, `checkmate-ui.exe`, `checkmate.ico`, `LICENSE`,
-  `README.md`, `config.example.toml` et du desinstalleur ;
-- la disparition d'un ancien dossier `_internal` de PyInstaller depose avant
+- [x] la presence de `checkmate.exe`, `checkmate-ui.exe`, `checkmate.ico`,
+  `LICENSE`, `README.md`, `config.example.toml` et du desinstalleur ;
+- [x] la disparition d'un ancien dossier `_internal` de PyInstaller depose avant
   l'installation, ce qui simule une mise a jour depuis une `0.7.x` ;
-- le raccourci du menu Demarrer ;
-- la valeur `CheckMate` dans
+- [x] le raccourci du menu Demarrer ;
+- [x] la valeur `CheckMate` dans
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, qui doit lancer
   `checkmate.exe ... run` ;
-- l'execution de `checkmate.exe --version` depuis le dossier installe ;
-- la desinstallation silencieuse : plus de binaires, plus de raccourci, plus de
-  valeur `Run` et aucun processus restant.
-
-Le meme workflow verifie ensuite le pointage complet contre l'emulateur avec le
-binaire natif, le tableau de bord et son API locale, la notification native et le
-trousseau Windows.
+- [x] l'execution de `checkmate.exe --version` depuis le dossier installe ;
+- [x] la desinstallation silencieuse : plus de binaires, plus de raccourci, plus
+  de valeur `Run` et aucun processus restant ;
+- [x] le pointage complet contre l'emulateur avec le binaire natif, le tableau de
+  bord et son API locale, la notification native et le trousseau Windows.
 
 La CI ne demarre pas de session graphique interactive : elle ne voit ni le rendu
 de la fenetre GPUI, ni le toast affiche a l'ecran, ni le comportement apres une
@@ -41,15 +39,14 @@ deconnexion de session.
    portage natif de l'assistant est suivi dans
    [#211](https://github.com/MattiaPARRINELLO/autologin/issues/211).
 
-La CI couvre deja l'installation silencieuse, les binaires, l'entree `Run`,
-l'autostart, l'API locale et le pointage complet contre l'emulateur. Les cases
-ci-dessous ne portent que sur ce qu'un runner sans session graphique ne peut pas
-prouver : rendu, toast visible, compte CESAR reel et comportement apres
-deconnexion.
+Les cases ci-dessous ne portent que sur ce qu'un runner sans session graphique
+ne peut pas prouver : interaction visuelle, toast affiche a l'ecran, compte CESAR
+reel et comportement apres deconnexion. Elles restent a cocher apres un passage
+sur une machine Windows reelle, et ne doivent pas etre cochees depuis la CI.
 
 Parcours a valider :
 
-- [ ] l'installation ne demande pas de droits administrateur
+- [ ] l'installation interactive ne demande pas de droits administrateur
 - [ ] une mise a jour depuis une `0.7.x` installee conserve configuration,
       signature et mot de passe, puis relance la version Rust
 - [ ] le raccourci du menu Demarrer ouvre le tableau de bord GPUI
@@ -62,9 +59,8 @@ Parcours a valider :
 - [ ] apres deconnexion puis reconnexion, le moteur demarre sans fenetre
 - [ ] les logs existent dans `%LOCALAPPDATA%\checkmate-watcher\Logs`
 - [ ] au debut d'un creneau, un emargement ouvert declenche la notification
-- [ ] "Je suis present" ouvre Edge en visible, signe, puis referme la fenetre
+- [ ] "Je suis present" ouvre le navigateur en visible, signe, puis le referme
 - [ ] la confirmation d'emargement est bien prise en compte par CESAR
-- [ ] la desinstallation retire le programme, le raccourci et l'autostart
 
 ## Commandes de verification
 
