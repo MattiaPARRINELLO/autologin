@@ -86,8 +86,20 @@ fn replace(temporary: &Path, target: &Path) -> std::io::Result<()> {
 
 /// Liste les releases, avec cache court et repli hors ligne.
 pub fn fetch_releases(client: &Http, cache_path: &Path) -> Result<Vec<Release>, UpdateError> {
+    fetch_releases_from(RELEASES_URL, client, cache_path)
+}
+
+/// Variante de `fetch_releases` avec une URL explicite.
+///
+/// Le service utilise `RELEASES_URL`; une URL locale permet de tester le
+/// parcours complet de mise a jour sans joindre GitHub.
+pub fn fetch_releases_from(
+    url: &str,
+    client: &Http,
+    cache_path: &Path,
+) -> Result<Vec<Release>, UpdateError> {
     let response = client
-        .get(RELEASES_URL, "application/vnd.github+json", USER_AGENT)
+        .get(url, "application/vnd.github+json", USER_AGENT)
         .map_err(|error| UpdateError(format!("reseau GitHub indisponible : {error}")))?;
     if response.is_success() {
         let payload: serde_json::Value = serde_json::from_str(&response.body)
