@@ -49,8 +49,9 @@ Télécharge l'archive `CheckMate-linux-<version>.tar.gz`, extrais-la, puis :
 ./install.sh
 ```
 
-Aucun interpréteur Python n'est requis : l'archive contient les binaires
-`checkmate` et `checkmate-ui`.
+L'archive ne contient aucun interpréteur Python : elle fournit les binaires
+`checkmate` et `checkmate-ui`. L'assistant de configuration a encore besoin
+d'un service Python jusqu'au portage natif (voir plus bas).
 
 L'installateur copie les deux binaires dans `~/.local/bin`, crée une
 configuration initiale dans `~/.config/checkmate-watcher/config.toml` si elle
