@@ -164,8 +164,9 @@ avertissement au premier lancement.
 - une distribution avec systemd
 - une connexion Internet au premier lancement, pour télécharger Chrome for
   Testing
-- aucune dépendance Python : l'archive contient les binaires `checkmate` et
-  `checkmate-ui`
+- l'archive fournit les binaires `checkmate` et `checkmate-ui`, sans interpréteur
+  Python ; l'assistant de configuration en a encore besoin jusqu'au portage
+  natif
 
 ### Les étapes
 
