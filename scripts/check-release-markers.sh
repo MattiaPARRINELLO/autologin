@@ -12,8 +12,8 @@ read_value() {
     grep -E "^CHECKMATE-$1:" "$FILE" | head -1 | sed 's/^[^:]*:[[:space:]]*//'
 }
 
-migration="$(read_value MIGRATION)"
-required="$(read_value REQUIRED)"
+migration="$(read_value MIGRATION || true)"
+required="$(read_value REQUIRED || true)"
 if [ -z "$migration" ] || [ -z "$required" ]; then
     echo "::error::CHECKMATE-MIGRATION et CHECKMATE-REQUIRED " \
         "sont obligatoires (0 si non applicable)"
