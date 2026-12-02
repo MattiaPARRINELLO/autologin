@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check-release-markers.sh"
 
 pytestmark = pytest.mark.skipif(
-    shutil.which("bash") is None, reason="bash indisponible"
+    sys.platform.startswith("win") or shutil.which("bash") is None,
+    reason="bash indisponible",
 )
 
 
