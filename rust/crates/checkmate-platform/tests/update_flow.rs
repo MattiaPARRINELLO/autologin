@@ -10,14 +10,19 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 use checkmate_core::policy::update_policy;
 use checkmate_platform::http::Http;
 use checkmate_platform::releases_io::fetch_releases_from;
-use checkmate_platform::update_io::{download_update, install, sha256_file};
+#[cfg(target_os = "linux")]
+use checkmate_platform::update_io::install;
+use checkmate_platform::update_io::{download_update, sha256_file};
 use serde_json::json;
 
 fn temp_dir(name: &str) -> PathBuf {
