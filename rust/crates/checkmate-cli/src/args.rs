@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use checkmate_core::config::Config;
 use checkmate_platform::state_io::StateStore;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use serde_json::Value;
 
 use crate::commands;
 
@@ -19,7 +20,7 @@ use crate::commands;
     name = "checkmate",
     version = env!("CARGO_PKG_VERSION"),
     about = "Surveillance et signature des emargements CESAR",
-    after_help = "Commandes de service : config, state, update, release-channel, notes, analytics, broadcast, selectors, support-bundle, credentials.",
+    after_help = "Commandes de service : config, state, update, release-channel, notes, grades, analytics, broadcast, selectors, support-bundle, credentials.",
     allow_external_subcommands = true,
     disable_help_subcommand = true,
     disable_help_flag = true,
@@ -237,8 +238,33 @@ fn status(args: &StatusArgs) -> i32 {
         store.counter("stats.signed"),
         store.counter("stats.errors"),
     );
+    println!(
+        "notes : {} verification(s), {} nouvelle(s)",
+        store.counter("stats.grades_checks"),
+        store.counter("stats.grades_new"),
+    );
     if let Some(value) = store.meta("last_signed_at") {
         println!("derniere signature : {value}");
+    }
+    if let Some(value) = store.meta("last_grade_at") {
+        println!("derniere note : {value}");
+    }
+    if let Some(history) = store
+        .extra("grades")
+        .and_then(|value| value.get("history"))
+        .and_then(Value::as_array)
+    {
+        for entry in history.iter().rev().take(5) {
+            let at = entry.get("at").and_then(Value::as_str).unwrap_or("");
+            let label = entry.get("label").and_then(Value::as_str).unwrap_or("");
+            let value = entry.get("value").and_then(Value::as_str).unwrap_or("");
+            println!(
+                "note {} - {} : {}",
+                checkmate_core::timefmt::date_time(at),
+                label,
+                value
+            );
+        }
     }
     if let Some(value) = store.meta("last_error_message") {
         println!("derniere erreur : {value}");

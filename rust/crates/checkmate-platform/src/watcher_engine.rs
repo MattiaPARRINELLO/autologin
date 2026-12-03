@@ -21,6 +21,7 @@ use time::macros::format_description;
 
 use crate::cesar_http::CesarHttp;
 use crate::config_io;
+use crate::grades_io;
 use crate::instance::{self, Acquisition};
 use crate::logging::Logger;
 use crate::migration;
@@ -162,6 +163,9 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         return stop_exit_code(sigint.load(Ordering::Relaxed));
     }
 
+    let mut session: Option<CesarHttp> = None;
+    let mut grade_monitor = grades_io::Monitor::new(&config);
+
     if let Some(pause) = pause(&config, &state) {
         logger.info(
             "watcher",
@@ -172,6 +176,15 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             ),
         );
         if options.once {
+            let _ = maybe_check_grades(
+                &config,
+                &mut state,
+                &mut session,
+                &mut grade_monitor,
+                logger,
+                options.dry_run,
+                30.0,
+            );
             return 0;
         }
         // Sans cet instantane, `/api/status` repond `null` pendant toute
@@ -190,13 +203,19 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             &stop,
             tray.as_mut(),
             logger,
+            &mut state,
+            &mut session,
+            &mut grade_monitor,
+            options.dry_run,
+            &snapshot,
+            &options.config_path,
+            started_at,
         );
         if stop.load(Ordering::Relaxed) {
             return stop_exit_code(sigint.load(Ordering::Relaxed));
         }
     }
 
-    let mut session: Option<CesarHttp> = None;
     let mut consecutive_errors: u32 = 0;
     let mut cooldowns: BTreeMap<String, f64> = BTreeMap::new();
     let mut heartbeat_at = Instant::now() + Duration::from_secs_f64(engine::HEARTBEAT_SECONDS);
@@ -241,6 +260,13 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 &stop,
                 tray.as_mut(),
                 logger,
+                &mut state,
+                &mut session,
+                &mut grade_monitor,
+                options.dry_run,
+                &snapshot,
+                &options.config_path,
+                started_at,
             );
             continue;
         }
@@ -266,68 +292,66 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             Some(Ok(signal)) => {
                 consecutive_errors = 0;
                 record_success(&mut state, logger);
-                let Some(signal) = signal else {
-                    if Instant::now() >= heartbeat_at {
-                        logger.info("watcher", "surveillance active, aucun emargement");
-                        heartbeat_at =
-                            Instant::now() + Duration::from_secs_f64(engine::HEARTBEAT_SECONDS);
+                if let Some(signal) = signal {
+                    let logic = SignalOptions {
+                        dry_run: options.dry_run,
+                        auto,
+                        notifications_enabled: config.notifications.enabled,
+                    };
+                    let plan = engine::plan_signal(
+                        state.seen(&signal.key),
+                        cooldowns.get(&signal.key).copied(),
+                        now(),
+                        logic,
+                    );
+                    match plan {
+                        SignalPlan::AlreadySeen => {
+                            logger.debug("watcher", &format!("deja traite : {}", signal.key));
+                        }
+                        SignalPlan::Cooldown => {
+                            logger.debug("watcher", "nouvelle demande en attente");
+                        }
+                        SignalPlan::DryRun => {
+                            logger.info(
+                                "watcher",
+                                &format!("[dry-run] emargement : {}", signal.label),
+                            );
+                        }
+                        SignalPlan::NoAnswer => {
+                            cooldowns.insert(
+                                signal.key.clone(),
+                                engine::cooldown_until(now(), config.watcher.prompt_retry),
+                            );
+                            notify(
+                                &config,
+                                "Emargement en attente",
+                                "Pas de reponse. Une nouvelle demande sera faite plus tard.",
+                                NoticeUrgency::Normal,
+                            );
+                        }
+                        SignalPlan::AutoSign | SignalPlan::Prompt => {
+                            let _ = state.increment("stats.detections", 1);
+                            let _ = state.set_meta("last_detection_at", now_iso());
+                            let decision = resolve_decision(&config, &signal.label, plan);
+                            let window_key = config.schedule.window_key(local_now());
+                            let cookie = session.as_ref().and_then(CesarHttp::session_cookie);
+                            handle_decision(
+                                &config,
+                                &mut state,
+                                &mut cooldowns,
+                                &signal.key,
+                                window_key.as_deref(),
+                                plan,
+                                decision,
+                                cookie,
+                                logger,
+                            );
+                        }
                     }
-                    continue;
-                };
-                let logic = SignalOptions {
-                    dry_run: options.dry_run,
-                    auto,
-                    notifications_enabled: config.notifications.enabled,
-                };
-                let plan = engine::plan_signal(
-                    state.seen(&signal.key),
-                    cooldowns.get(&signal.key).copied(),
-                    now(),
-                    logic,
-                );
-                match plan {
-                    SignalPlan::AlreadySeen => {
-                        logger.debug("watcher", &format!("deja traite : {}", signal.key));
-                    }
-                    SignalPlan::Cooldown => {
-                        logger.debug("watcher", "nouvelle demande en attente");
-                    }
-                    SignalPlan::DryRun => {
-                        logger.info(
-                            "watcher",
-                            &format!("[dry-run] emargement : {}", signal.label),
-                        );
-                    }
-                    SignalPlan::NoAnswer => {
-                        cooldowns.insert(
-                            signal.key.clone(),
-                            engine::cooldown_until(now(), config.watcher.prompt_retry),
-                        );
-                        notify(
-                            &config,
-                            "Emargement en attente",
-                            "Pas de reponse. Une nouvelle demande sera faite plus tard.",
-                            NoticeUrgency::Normal,
-                        );
-                    }
-                    SignalPlan::AutoSign | SignalPlan::Prompt => {
-                        let _ = state.increment("stats.detections", 1);
-                        let _ = state.set_meta("last_detection_at", now_iso());
-                        let decision = resolve_decision(&config, &signal.label, plan);
-                        let window_key = config.schedule.window_key(local_now());
-                        let cookie = session.as_ref().and_then(CesarHttp::session_cookie);
-                        handle_decision(
-                            &config,
-                            &mut state,
-                            &mut cooldowns,
-                            &signal.key,
-                            window_key.as_deref(),
-                            plan,
-                            decision,
-                            cookie,
-                            logger,
-                        );
-                    }
+                } else if Instant::now() >= heartbeat_at {
+                    logger.info("watcher", "surveillance active, aucun emargement");
+                    heartbeat_at =
+                        Instant::now() + Duration::from_secs_f64(engine::HEARTBEAT_SECONDS);
                 }
             }
             Some(Err(error)) => {
@@ -342,6 +366,26 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 }
             }
             None => {}
+        }
+        // La priorite reste l'emargement : la veille des notes passe apres le
+        // cycle de detection et de signature.
+        if maybe_check_grades(
+            &config,
+            &mut state,
+            &mut session,
+            &mut grade_monitor,
+            logger,
+            options.dry_run,
+            poll_seconds(&config) + 5.0,
+        ) {
+            publish(
+                &snapshot,
+                &config,
+                &state,
+                &options.config_path,
+                started_at,
+                None,
+            );
         }
         if options.once {
             return 0;
@@ -599,17 +643,46 @@ fn pause(config: &Config, state: &StateStore) -> Option<engine::Pause> {
     )
 }
 
+fn maybe_check_grades(
+    config: &Config,
+    state: &mut StateStore,
+    session: &mut Option<CesarHttp>,
+    monitor: &mut grades_io::Monitor,
+    logger: &Logger,
+    dry_run: bool,
+    max_gap_seconds: f64,
+) -> bool {
+    if dry_run || !config.grades.enabled || !monitor.due(max_gap_seconds) {
+        return false;
+    }
+    let _ = grades_io::check(config, state, session, logger);
+    monitor.defer();
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
 fn wait_for_new_window(
     config: &Config,
     current_key: Option<&str>,
     stop: &AtomicBool,
     tray: Option<&mut TrayGuard>,
     logger: &Logger,
+    state: &mut StateStore,
+    session: &mut Option<CesarHttp>,
+    grades: &mut grades_io::Monitor,
+    dry_run: bool,
+    snapshot: &Mutex<serde_json::Value>,
+    config_path: &std::path::Path,
+    started_at: i64,
 ) {
     let mut tray = tray;
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
+        }
+        let _ = state.reload();
+        if maybe_check_grades(config, state, session, grades, logger, dry_run, 30.0) {
+            publish(snapshot, config, state, config_path, started_at, None);
         }
         let now = local_now();
         let schedule = &config.schedule;

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use checkmate_core::state::State;
+use serde_json::Value;
 
 /// Etat persistant adosse a un fichier.
 #[derive(Debug)]
@@ -97,6 +98,18 @@ impl StateStore {
         self.save()
     }
 
+    /// Valeur JSON hors format historique.
+    #[must_use]
+    pub fn extra(&self, key: &str) -> Option<&Value> {
+        self.state.extra(key)
+    }
+
+    /// Ecrit une valeur JSON hors format historique et sauvegarde.
+    pub fn set_extra(&mut self, key: &str, value: Value) -> io::Result<()> {
+        self.state.set_extra(key, value);
+        self.save()
+    }
+
     /// Compteur stocke dans `meta`.
     #[must_use]
     pub fn counter(&self, key: &str) -> i64 {
@@ -156,7 +169,23 @@ fn write(path: &Path, payload: &str) -> io::Result<()> {
     }
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, payload)?;
+    set_private(&temporary)?;
     replace(&temporary, path)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_private(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_mode(0o600);
+    fs::set_permissions(path, permissions)
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn set_private(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -198,6 +227,20 @@ mod tests {
         store.save().expect("sauvegarde");
         let text = fs::read_to_string(&path).expect("lecture");
         assert!(text.contains("\"future\": true"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn l_etat_est_prive() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = directory("private");
+        let path = dir.join("state.json");
+        let mut store = StateStore::open(&path, DEFAULT_TTL);
+        store.set_meta("cle", "valeur").expect("meta");
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
 
