@@ -100,6 +100,16 @@ absent est créé sans règles par GitHub. Sa configuration est documentée dans
 - Tenir `CONTRIBUTING.en.md` synchronisé avec les règles de release françaises.
 - Ne pas figer de numéro de release dans la documentation utilisateur.
 
+## Suivi des issues (impératif)
+
+Quand un travail est lié à une issue du tracker :
+
+- Dès qu'on commence à travailler sur une issue → la passer en **In progress**.
+- Dès qu'une PR est ouverte pour cette issue → la passer en **In review**.
+- Dès que la PR est mergée → la passer en **Done** (fermée).
+- Ne jamais laisser une issue en Backlog/Todo alors qu'un travail est en cours ou une PR ouverte.
+- Utiliser `set_issue_state` / `comment_on_issue`.
+
 ## Références
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) : workflow, conventions, releases.
