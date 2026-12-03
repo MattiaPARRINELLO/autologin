@@ -108,6 +108,7 @@ Quand un travail est lié à une issue du tracker :
 - Dès qu'une PR est ouverte pour cette issue → la passer en **In review**.
 - Dès que la PR est mergée → la passer en **Done** (fermée).
 - Ne jamais laisser une issue en Backlog/Todo alors qu'un travail est en cours ou une PR ouverte.
+- Dans les corps des epics et les listes d'issues, écrire `- #num — State` (sans le titre de l'issue). S'applique à toutes les issues créées globalement.
 - Utiliser `set_issue_state` / `comment_on_issue`.
 
 ## Références
