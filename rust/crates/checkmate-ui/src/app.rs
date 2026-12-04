@@ -102,11 +102,16 @@ impl CheckmateApp {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 let redraw = app.apply_status(result);
-                if let Some(points) = signature {
+                let signature_changed = signature.is_some_and(|points| {
+                    if app.state.dashboard_signature == points {
+                        return false;
+                    }
                     app.state.dashboard_signature = points;
-                }
+                    app.state.signature_animation_start = Some(std::time::Instant::now());
+                    true
+                });
                 app.maybe_check_updates(cx);
-                if redraw {
+                if redraw || signature_changed {
                     cx.notify();
                 }
             });
@@ -805,8 +810,8 @@ impl Render for CheckmateApp {
                 } else {
                     root.child(dashboard.with_animation(
                         "dashboard-enter",
-                        Animation::new(motion.normal).with_easing(ease_out_quint()),
-                        |element, delta| element.opacity(delta).mt(px((1.0 - delta) * 10.0)),
+                        Animation::new(Duration::from_millis(420)).with_easing(ease_out_quint()),
+                        |element, delta| element.opacity(delta).mt(px((1.0 - delta) * 18.0)),
                     ))
                 }
             }

@@ -193,6 +193,8 @@ pub struct AppState {
     pub update_checked: bool,
     /// Signature enregistree, affichee en apercu sur le tableau de bord.
     pub dashboard_signature: Vec<SignaturePoint>,
+    /// Debut du trace anime de la signature, quand elle vient d'etre chargee.
+    pub signature_animation_start: Option<std::time::Instant>,
 }
 
 impl Default for AppState {
@@ -212,6 +214,7 @@ impl Default for AppState {
             pending_update: None,
             update_checked: false,
             dashboard_signature: Vec::new(),
+            signature_animation_start: None,
         }
     }
 }

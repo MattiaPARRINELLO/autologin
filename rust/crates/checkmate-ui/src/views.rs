@@ -3,6 +3,8 @@
 //! Les vues ne prennent aucune decision : elles lisent `AppState` et
 //! delèguent les actions a `CheckmateApp`.
 
+use std::time::Duration;
+
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseDownEvent,
@@ -480,6 +482,7 @@ fn signature_card(state: &AppState, theme: &Theme) -> Div {
             &state.dashboard_signature,
             theme,
             "Aucune signature enregistree",
+            state.signature_animation_start,
         ))
         .child(components::muted(
             theme,
@@ -993,13 +996,14 @@ fn signature_buttons(state: &AppState, theme: &Theme, cx: &mut Context<Checkmate
 }
 
 fn signature_preview(state: &AppState, theme: &Theme) -> Div {
-    trace_canvas(&state.form.signature, theme, "Apercu de la signature")
+    trace_canvas(&state.form.signature, theme, "Apercu de la signature", None)
 }
 
 fn trace_canvas(
     trace: &[checkmate_core::setup::SignaturePoint],
     theme: &Theme,
     empty_label: &'static str,
+    start: Option<std::time::Instant>,
 ) -> Div {
     let trace = trace.to_vec();
     let has_trace = trace.len() >= 2;
@@ -1026,6 +1030,16 @@ fn trace_canvas(
                         (bounds, signature::fit_points(&trace, width, height))
                     },
                     move |_, (bounds, points), window, _| {
+                        let visible = start.map_or(points.len(), |start| {
+                            let total = u128::try_from(points.len()).unwrap_or(u128::MAX);
+                            let elapsed = start.elapsed().as_millis().saturating_mul(total);
+                            let visible = usize::try_from(elapsed / 1_200).unwrap_or(usize::MAX);
+                            if visible < points.len() {
+                                window.request_animation_frame();
+                            }
+                            visible.max(1)
+                        });
+                        let points = &points[..visible.min(points.len())];
                         let Some(first) = points.first() else {
                             return;
                         };
@@ -1288,7 +1302,7 @@ pub fn modal(
     container
         .with_animation(
             "modal-backdrop",
-            Animation::new(theme.motion.fast).with_easing(ease_out_quint()),
+            Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
             gpui::Styled::opacity,
         )
         .into_any_element()
@@ -1301,7 +1315,7 @@ fn animate_hero(hero: Div, theme: &Theme, mode: &str) -> AnyElement {
     hero.with_animation(
         SharedString::from(format!("hero-{mode}")),
         Animation::new(theme.motion.normal).with_easing(ease_out_quint()),
-        |element, delta| element.opacity(0.55 + 0.45 * delta),
+        |element, delta| element.opacity(0.3 + 0.7 * delta),
     )
     .into_any_element()
 }
@@ -1313,13 +1327,13 @@ fn animate_modal_content(content: gpui::Stateful<Div>, theme: &Theme, slide: boo
     content
         .with_animation(
             "modal-content-in",
-            Animation::new(theme.motion.normal).with_easing(ease_out_quint()),
+            Animation::new(Duration::from_millis(320)).with_easing(ease_out_quint()),
             move |element, delta| {
                 let element = element.opacity(delta);
                 if slide {
-                    element.mr(px(-(1.0 - delta) * 48.0))
+                    element.mr(px(-(1.0 - delta) * 120.0))
                 } else {
-                    element.mt(px((1.0 - delta) * 14.0))
+                    element.mt(px((1.0 - delta) * 18.0))
                 }
             },
         )
