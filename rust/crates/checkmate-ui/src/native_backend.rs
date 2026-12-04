@@ -96,6 +96,16 @@ impl Backend for NativeBackend {
             .map_err(|error| ApiError::Decode(error.to_string()))
     }
 
+    fn signature(&self) -> Result<Vec<checkmate_core::setup::SignaturePoint>, ApiError> {
+        let config = self.load_config()?;
+        checkmate_core::signature::load(&config.signature.file).map_err(|error| {
+            ApiError::Rejected {
+                status: 404,
+                message: error.to_string(),
+            }
+        })
+    }
+
     fn support_bundle(&self) -> Result<PathBuf, ApiError> {
         let config = self.load_config()?;
         checkmate_platform::support_io::build_support_bundle(&config, &self.config_path, None, None)

@@ -95,12 +95,15 @@ impl CheckmateApp {
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, signature) = cx
                 .background_executor()
-                .spawn(async move { backend.status() })
+                .spawn(async move { (backend.status(), backend.signature().ok()) })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 let redraw = app.apply_status(result);
+                if let Some(points) = signature {
+                    app.state.dashboard_signature = points;
+                }
                 app.maybe_check_updates(cx);
                 if redraw {
                     cx.notify();

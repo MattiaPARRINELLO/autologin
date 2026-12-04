@@ -155,6 +155,14 @@ pub trait Backend: Send + Sync + 'static {
             message: "archive de support indisponible".to_owned(),
         })
     }
+
+    /// Charge la signature enregistree pour l'apercu du tableau de bord.
+    fn signature(&self) -> Result<Vec<checkmate_core::setup::SignaturePoint>, ApiError> {
+        Err(ApiError::Rejected {
+            status: 0,
+            message: "signature indisponible".to_owned(),
+        })
+    }
 }
 
 /// Operations de l'assistant de configuration.

@@ -191,6 +191,8 @@ pub struct AppState {
     pub pending_update: Option<String>,
     /// Vrai apres la premiere verification de mise a jour de la session.
     pub update_checked: bool,
+    /// Signature enregistree, affichee en apercu sur le tableau de bord.
+    pub dashboard_signature: Vec<SignaturePoint>,
 }
 
 impl Default for AppState {
@@ -209,6 +211,7 @@ impl Default for AppState {
             channel_saved: None,
             pending_update: None,
             update_checked: false,
+            dashboard_signature: Vec::new(),
         }
     }
 }

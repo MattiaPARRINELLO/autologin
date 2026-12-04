@@ -255,24 +255,8 @@ fn dashboard_ready(
                     ),
                 ))
                 .child(components::divider(theme))
-                .child(
-                    div()
-                        .flex()
-                        .gap(theme.spacing.xl)
-                        .child(detail(
-                            theme,
-                            "Creneau en cours",
-                            status.window.clone().unwrap_or_else(|| "aucun".to_owned()),
-                        ))
-                        .child(detail(
-                            theme,
-                            "Prochaine ouverture",
-                            status
-                                .next_window
-                                .as_deref()
-                                .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
-                        )),
-                ),
+                .child(next_window_summary(status, theme))
+                .child(facts_row(status, theme)),
         )
         .when(status.restart_required, |column| {
             column.child(components::info_banner(
@@ -302,6 +286,7 @@ fn dashboard_ready(
         });
 
     column = column
+        .child(signature_card(state, theme))
         .child(schedule_card(status, theme))
         .child(counters_card(status, theme))
         .child(events_card(status, theme));
@@ -348,6 +333,85 @@ fn detail(theme: &Theme, label: &str, value: String) -> Div {
                 .font_weight(Theme::weight_medium())
                 .child(value),
         )
+}
+
+fn next_window_summary(status: &StatusSnapshot, theme: &Theme) -> Div {
+    let mut column = div().flex().flex_col().gap(px(4.0));
+    if let Some(window) = status.window.as_deref() {
+        column = column.child(components::body(
+            theme,
+            format!("Creneau en cours : {window}"),
+        ));
+    }
+    match status.next_window.as_deref() {
+        Some(next) => {
+            let delay =
+                timefmt::remaining(next, &status.now).unwrap_or_else(|| timefmt::date_time(next));
+            column
+                .child(
+                    div().flex().items_baseline().gap(theme.spacing.sm).child(
+                        div()
+                            .text_size(px(28.0))
+                            .font_weight(Theme::weight_bold())
+                            .child(format!("Prochain creneau dans {delay}")),
+                    ),
+                )
+                .child(components::muted(theme, timefmt::date_time(next)))
+        }
+        None => column.child(components::muted(
+            theme,
+            "Aucun creneau programme pour les prochains jours.",
+        )),
+    }
+}
+
+fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
+    let last_error = status.last_error_at.as_deref().map_or_else(
+        || "aucun incident recent".to_owned(),
+        |date| {
+            let message = status
+                .last_error_message
+                .clone()
+                .filter(|message| !message.is_empty())
+                .unwrap_or_else(|| "erreur sans detail".to_owned());
+            format!("{} : {message}", timefmt::date_time(date))
+        },
+    );
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(theme.spacing.xl)
+        .child(detail(
+            theme,
+            "Derniere signature",
+            status
+                .last_signed_at
+                .as_deref()
+                .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
+        ))
+        .child(detail(
+            theme,
+            "Derniere detection",
+            status
+                .last_detection_at
+                .as_deref()
+                .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
+        ))
+        .child(detail(theme, "Dernier probleme", last_error))
+}
+
+fn signature_card(state: &AppState, theme: &Theme) -> Div {
+    components::card(theme)
+        .child(components::section_label(theme, "Signature enregistree"))
+        .child(trace_canvas(
+            &state.dashboard_signature,
+            theme,
+            "Aucune signature enregistree",
+        ))
+        .child(components::muted(
+            theme,
+            "C'est le trace applique a chaque emargement.",
+        ))
 }
 
 fn mode_label(mode: &str) -> String {
@@ -856,11 +920,15 @@ fn signature_buttons(state: &AppState, theme: &Theme, cx: &mut Context<Checkmate
 }
 
 fn signature_preview(state: &AppState, theme: &Theme) -> Div {
-    let points = signature::fit_points(
-        &state.form.signature,
-        signature::PREVIEW_WIDTH,
-        signature::PREVIEW_HEIGHT,
-    );
+    trace_canvas(&state.form.signature, theme, "Apercu de la signature")
+}
+
+fn trace_canvas(
+    trace: &[checkmate_core::setup::SignaturePoint],
+    theme: &Theme,
+    empty_label: &'static str,
+) -> Div {
+    let points = signature::fit_points(trace, signature::PREVIEW_WIDTH, signature::PREVIEW_HEIGHT);
     div()
         .relative()
         .w_full()
@@ -872,7 +940,7 @@ fn signature_preview(state: &AppState, theme: &Theme) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(components::muted(theme, "Apercu de la signature"))
+                .child(components::muted(theme, empty_label))
         })
         .children(points.into_iter().map(|(x, y)| {
             div()
