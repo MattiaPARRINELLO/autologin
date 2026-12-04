@@ -59,14 +59,32 @@ pub fn header(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -
                 .gap(theme.spacing.md)
                 .child(
                     div()
-                        .text_size(px(18.0))
-                        .font_weight(Theme::weight_bold())
-                        .child(checkmate_core::NAME),
+                        .size(px(36.0))
+                        .rounded(theme.radius_sm())
+                        .bg(theme.accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(22.0))
+                        .text_color(theme.on_accent)
+                        .child("♟"),
                 )
-                .child(components::muted(
-                    theme,
-                    format!("version {version} · build {build}"),
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(21.0))
+                                .font_family(theme.font_display.clone())
+                                .font_weight(Theme::weight_bold())
+                                .child(checkmate_core::NAME),
+                        )
+                        .child(components::muted(
+                            theme,
+                            format!("version {version} · build {build}"),
+                        )),
+                )
                 .when(!channel.is_empty(), |header| {
                     header.child(components::badge(
                         theme,
@@ -237,6 +255,7 @@ fn dashboard_ready(
     let mut column = components::content_column(theme)
         .child(
             components::card(theme)
+                .child(components::section_label(theme, "Aujourd'hui"))
                 .child({
                     let mode = mode_label(&status.mode);
                     let header = div()
@@ -245,7 +264,11 @@ fn dashboard_ready(
                         .justify_between()
                         .child(components::title(theme, status.label.clone()));
                     if mode == status.label {
-                        header
+                        header.child(components::badge(
+                            theme,
+                            "Tout va bien",
+                            checkmate_core::status::Tone::Active,
+                        ))
                     } else {
                         header.child(components::badge(theme, mode, tone))
                     }
@@ -253,8 +276,7 @@ fn dashboard_ready(
                 .child(components::muted(
                     theme,
                     format!(
-                        "Depuis {} ({})",
-                        timefmt::date_time(&status.started_at),
+                        "Surveillance active depuis {}",
                         timefmt::uptime(status.uptime_seconds)
                     ),
                 ))
@@ -290,8 +312,14 @@ fn dashboard_ready(
         });
 
     column = column
-        .child(signature_card(state, theme))
-        .child(schedule_card(status, theme))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(theme.spacing.lg)
+                .child(div().flex_1().child(signature_card(state, theme)))
+                .child(div().w(px(300.0)).child(schedule_card(status, theme))),
+        )
         .child(counters_card(status, theme))
         .child(events_card(status, theme));
     if state.should_offer_support() {
@@ -330,10 +358,15 @@ fn detail(theme: &Theme, label: &str, value: String) -> Div {
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(components::section_label(theme, label.to_owned()))
         .child(
             div()
-                .text_size(px(15.0))
+                .text_size(px(11.5))
+                .text_color(theme.text_muted)
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .text_size(px(14.5))
                 .font_weight(Theme::weight_medium())
                 .child(value),
         )
@@ -342,7 +375,7 @@ fn detail(theme: &Theme, label: &str, value: String) -> Div {
 fn next_window_summary(status: &StatusSnapshot, theme: &Theme) -> Div {
     let mut column = div().flex().flex_col().gap(px(4.0));
     if let Some(window) = status.window.as_deref() {
-        column = column.child(components::body(
+        column = column.child(components::muted(
             theme,
             format!("Creneau en cours : {window}"),
         ));
@@ -352,15 +385,28 @@ fn next_window_summary(status: &StatusSnapshot, theme: &Theme) -> Div {
             let delay =
                 timefmt::remaining(next, &status.now).unwrap_or_else(|| timefmt::date_time(next));
             column
+                .child(components::section_label(theme, "Prochain creneau"))
                 .child(
-                    div().flex().items_baseline().gap(theme.spacing.sm).child(
-                        div()
-                            .text_size(px(28.0))
-                            .font_weight(Theme::weight_bold())
-                            .child(format!("Prochain creneau dans {delay}")),
-                    ),
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(theme.spacing.sm)
+                        .child(
+                            div()
+                                .text_size(px(24.0))
+                                .font_family(theme.font_display.clone())
+                                .child("dans"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(44.0))
+                                .font_family(theme.font_display.clone())
+                                .font_weight(Theme::weight_bold())
+                                .text_color(theme.accent)
+                                .child(delay),
+                        ),
                 )
-                .child(components::muted(theme, timefmt::date_time(next)))
+                .child(components::muted(theme, timefmt::date_long(next)))
         }
         None => column.child(components::muted(
             theme,
@@ -386,7 +432,7 @@ fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
                 .clone()
                 .filter(|message| !message.is_empty())
                 .unwrap_or_else(|| "erreur sans detail".to_owned());
-            format!("{} : {message}", timefmt::date_time(at))
+            format!("{} : {message}", timefmt::date_long(at))
         },
     );
     div()
@@ -404,7 +450,7 @@ fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
                     status
                         .last_signed_at
                         .as_deref()
-                        .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
+                        .map_or_else(|| "aucune".to_owned(), timefmt::date_long),
                 ))
                 .child(detail(
                     theme,
@@ -412,7 +458,7 @@ fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
                     status
                         .last_detection_at
                         .as_deref()
-                        .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
+                        .map_or_else(|| "aucune".to_owned(), timefmt::date_long),
                 )),
         )
         .child(
@@ -955,8 +1001,8 @@ fn trace_canvas(
     theme: &Theme,
     empty_label: &'static str,
 ) -> Div {
-    let points = signature::fit_points(trace, signature::PREVIEW_WIDTH, signature::PREVIEW_HEIGHT);
-    let has_trace = points.len() >= 2;
+    let trace = trace.to_vec();
+    let has_trace = trace.len() >= 2;
     let color = theme.accent;
     div()
         .relative()
@@ -974,7 +1020,11 @@ fn trace_canvas(
         .when(has_trace, |preview| {
             preview.child(
                 gpui::canvas(
-                    move |bounds, _, _| (bounds, points),
+                    move |bounds, _, _| {
+                        let width = f32::from(bounds.size.width);
+                        let height = f32::from(bounds.size.height);
+                        (bounds, signature::fit_points(&trace, width, height))
+                    },
                     move |_, (bounds, points), window, _| {
                         let Some(first) = points.first() else {
                             return;
@@ -1217,17 +1267,20 @@ pub fn modal(
         } => confirm_card(state, theme, *action, title.clone(), body.clone(), cx),
         Overlay::Settings => settings_card(state, theme, cx),
     };
-    div()
+    let settings = matches!(overlay, Overlay::Settings);
+    let container = div()
         .debug_selector(|| "modal".to_owned())
         .absolute()
         .top_0()
         .left_0()
         .size_full()
         .flex()
-        .items_center()
-        .justify_center()
-        .bg(gpui::rgba(0x0000_00AA))
-        .child(content)
+        .bg(gpui::rgba(0x0000_00AA));
+    if settings {
+        container.items_start().justify_end().child(content)
+    } else {
+        container.items_center().justify_center().child(content)
+    }
 }
 
 fn modal_card(theme: &Theme) -> gpui::Stateful<Div> {
@@ -1357,6 +1410,7 @@ fn confirm_card(
         ))
 }
 
+#[allow(clippy::too_many_lines)]
 fn settings_card(
     state: &AppState,
     theme: &Theme,
@@ -1367,74 +1421,122 @@ fn settings_card(
         .clone()
         .or_else(|| state.status.ready().map(|status| status.channel.clone()))
         .unwrap_or_default();
-    let mut card = modal_card(theme)
+    let mut card = components::card(theme)
+        .id("settings-panel")
         .debug_selector(|| "settings-panel".to_owned())
+        .w(px(520.0))
+        .h_full()
+        .rounded(px(0.0))
+        .border_t_0()
+        .border_r_0()
+        .border_b_0()
+        .p(theme.spacing.xl)
+        .overflow_y_scroll()
         .child(components::heading(theme, "Parametres"))
+        .child(components::muted(
+            theme,
+            "Compte, mises a jour et diagnostic",
+        ))
+        .child(components::divider(theme))
         .child(components::section_label(theme, "Configuration"))
-        .child(settings_button(
+        .child(settings_row(
             state,
             theme,
             cx,
             "settings-reconfigure",
             "Reconfigurer",
+            Some("Compte, signature et planning"),
+            "Ouvrir",
             &FocusId::SettingsReconfigure,
             ButtonKind::Secondary,
         ))
         .child(components::divider(theme))
-        .child(components::section_label(theme, "Mises a jour"));
-    if !current.is_empty() {
-        card = card.child(channel_choice(state, theme, &current, cx));
-    }
-    card = card
-        .child(settings_button(
+        .child(components::section_label(theme, "Mises a jour"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(theme.spacing.md)
+                .py(theme.spacing.sm)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(Theme::weight_medium())
+                                .child("Canal"),
+                        )
+                        .child(components::muted(theme, "Versions stables ou beta")),
+                )
+                .child(if current.is_empty() {
+                    div()
+                } else {
+                    channel_choice(state, theme, &current, cx)
+                }),
+        )
+        .child(settings_row(
             state,
             theme,
             cx,
             "settings-check-update",
             "Verifier les mises a jour",
+            Some("Rechercher une nouvelle version"),
+            "Verifier",
             &FocusId::SettingsCheckUpdate,
-            ButtonKind::Ghost,
+            ButtonKind::Secondary,
         ))
         .child(components::divider(theme))
         .child(components::section_label(theme, "Avance"))
-        .child(settings_button(
+        .child(settings_row(
             state,
             theme,
             cx,
             "settings-test-notification",
             "Tester la notification",
+            None,
+            "Tester",
             &FocusId::SettingsTestNotification,
-            ButtonKind::Ghost,
+            ButtonKind::Secondary,
         ))
-        .child(settings_button(
+        .child(settings_row(
             state,
             theme,
             cx,
             "settings-open-logs",
             "Ouvrir les logs",
+            None,
+            "Ouvrir",
             &FocusId::SettingsOpenLogs,
-            ButtonKind::Ghost,
+            ButtonKind::Secondary,
         ))
-        .child(settings_button(
+        .child(settings_row(
             state,
             theme,
             cx,
             "settings-support-bundle",
-            "Generer l'archive de support",
+            "Archive de support",
+            Some("A envoyer par mail ou sur Discord"),
+            "Generer",
             &FocusId::SettingsSupportBundle,
-            ButtonKind::Ghost,
+            ButtonKind::Secondary,
         ))
         .child(components::divider(theme))
-        .child(settings_button(
+        .child(settings_row(
             state,
             theme,
             cx,
             "settings-quit",
             "Quitter CheckMate",
+            Some("La surveillance s'arrete"),
+            "Quitter",
             &FocusId::SettingsQuit,
             ButtonKind::Danger,
         ));
-    card.child(
+    card = card.child(
         div().flex().justify_end().child(
             components::button(theme, "settings-close", "Fermer", ButtonKind::Primary, true)
                 .when(state.focus == FocusId::DialogCancel, |button| {
@@ -1444,7 +1546,44 @@ fn settings_card(
                     this.cancel_modal(window, cx);
                 })),
         ),
-    )
+    );
+    card
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settings_row(
+    state: &AppState,
+    theme: &Theme,
+    cx: &mut Context<CheckmateApp>,
+    id: &'static str,
+    title: &'static str,
+    description: Option<&'static str>,
+    action: &'static str,
+    focus: &FocusId,
+    kind: ButtonKind,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.md)
+        .py(theme.spacing.sm)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(Theme::weight_medium())
+                        .child(title),
+                )
+                .when_some(description, |column, text| {
+                    column.child(components::muted(theme, text))
+                }),
+        )
+        .child(settings_button(state, theme, cx, id, action, focus, kind))
 }
 
 fn settings_button(
