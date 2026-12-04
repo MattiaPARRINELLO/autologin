@@ -105,6 +105,13 @@ pub fn remaining(next: &str, now: &str) -> Option<String> {
     Some(uptime(u64::try_from(seconds).unwrap_or(0)))
 }
 
+/// Age en secondes de `at` par rapport a `now`, negatif si `at` est futur.
+pub fn age_seconds(at: &str, now: &str) -> Option<i64> {
+    let at = primitive(LocalStamp::parse(at)?)?;
+    let now = primitive(LocalStamp::parse(now)?)?;
+    Some((now - at).whole_seconds())
+}
+
 fn primitive(stamp: LocalStamp) -> Option<time::PrimitiveDateTime> {
     let month = time::Month::try_from(stamp.month).ok()?;
     let date = time::Date::from_calendar_date(stamp.year, month, stamp.day).ok()?;
@@ -171,5 +178,18 @@ mod tests {
             Some("maintenant")
         );
         assert_eq!(remaining("illisible", "2026-11-27T14:05:00"), None);
+    }
+
+    #[test]
+    fn calcule_l_age_d_un_evenement() {
+        assert_eq!(
+            super::age_seconds("2026-11-27T13:05:00", "2026-11-27T14:05:00"),
+            Some(3_600)
+        );
+        assert_eq!(
+            super::age_seconds("2026-11-27T15:05:00", "2026-11-27T14:05:00"),
+            Some(-3_600)
+        );
+        assert_eq!(super::age_seconds("illisible", "2026-11-27T14:05:00"), None);
     }
 }
