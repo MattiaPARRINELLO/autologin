@@ -100,7 +100,9 @@ impl CheckmateApp {
                 .spawn(async move { backend.status() })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                if app.apply_status(result) {
+                let redraw = app.apply_status(result);
+                app.maybe_check_updates(cx);
+                if redraw {
                     cx.notify();
                 }
             });
@@ -164,6 +166,7 @@ impl CheckmateApp {
             Effect::ImportSignature => self.import_signature(cx),
             Effect::SaveSchedule => self.save_schedule(cx),
             Effect::TestNotification => self.test_notification(cx),
+            Effect::GenerateSupportBundle => self.generate_support_bundle(cx),
             Effect::Finish => self.finish_setup(cx),
             Effect::ShowSignatureConfirmation => {
                 self.state.overlay = Some(Overlay::SignatureConfirmation);
@@ -201,6 +204,51 @@ impl CheckmateApp {
                         } else if kind == ActionKind::DismissRelease {
                             app.state.overlay = None;
                         }
+                    }
+                    Err(error) => app.state.error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Verifie une seule fois les mises a jour quand une erreur apparait.
+    ///
+    /// Sans cela, l'archive de support serait proposee meme si une release
+    /// plus recente corrige deja l'incident.
+    fn maybe_check_updates(&mut self, cx: &mut Context<Self>) {
+        if self.state.update_checked {
+            return;
+        }
+        let has_error = matches!(
+            self.state.status,
+            Loadable::Ready(ref status) if status.mode == "error"
+        );
+        if !has_error {
+            return;
+        }
+        self.state.update_checked = true;
+        self.run_action(ActionKind::CheckUpdate, cx);
+    }
+
+    fn generate_support_bundle(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        self.state.error = None;
+        self.state.message = Some("Preparation de l'archive de support...".to_owned());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.support_bundle() })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(path) => {
+                        app.state.message = Some(format!(
+                            "Archive de support : {}. Envoie-la par mail ou sur le Discord de CheckMate.",
+                            path.display()
+                        ));
                     }
                     Err(error) => app.state.error = Some(error.to_string()),
                 }
@@ -501,6 +549,14 @@ impl CheckmateApp {
         self.run_effect(Effect::OpenOnboarding, window, cx);
     }
 
+    /// Ouvre le panneau de parametres.
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.open_settings();
+        self.state.ensure_focus();
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
     /// Relance le chargement du tableau de bord.
     pub fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drawing_signature = false;
@@ -518,6 +574,15 @@ impl CheckmateApp {
         let effect = self.state.handle_key(Key::Enter);
         self.state.ensure_focus();
         self.run_effect(effect, window, cx);
+    }
+
+    /// Active une cible de focus comme si Entree etait pressee.
+    pub fn activate_focus(&mut self, focus: FocusId, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.focus = focus;
+        let effect = self.state.handle_key(Key::Enter);
+        self.run_effect(effect, window, cx);
+        self.state.ensure_focus();
+        cx.notify();
     }
 
     /// Change de canal de mise a jour.
@@ -837,10 +902,10 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
             eprintln!("fenetre indisponible : {error}");
             cx.quit();
         }
-        if let checkmate_platform::instance::Acquisition::Primary(guard) = instance {
-            if let Some(app) = window_app {
-                watch_instance(guard, app, cx);
-            }
+        if let checkmate_platform::instance::Acquisition::Primary(guard) = instance
+            && let Some(app) = window_app
+        {
+            watch_instance(guard, app, cx);
         }
         cx.on_window_closed(|cx| cx.quit()).detach();
         cx.activate(true);
@@ -902,6 +967,7 @@ pub fn describe(state: &AppState) -> String {
         Some(Overlay::ReleaseNotes(_)) => "Nouveautes".to_owned(),
         Some(Overlay::SignatureConfirmation) => "Confirmation de signature".to_owned(),
         Some(Overlay::ConfirmAction { title, .. }) => title.clone(),
+        Some(Overlay::Settings) => "Parametres".to_owned(),
         None => match state.screen {
             Screen::Dashboard => "Tableau de bord".to_owned(),
             Screen::Onboarding => format!("Assistant : {}", state.step.title()),

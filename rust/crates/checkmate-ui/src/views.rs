@@ -79,13 +79,17 @@ pub fn header(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -
         .child(
             components::button(
                 theme,
-                "header-setup",
-                "Assistant",
+                "header-settings",
+                "Parametres",
                 ButtonKind::Secondary,
                 true,
             )
+            .debug_selector(|| "header-settings".to_owned())
+            .when(state.focus == FocusId::OpenSettings, |button| {
+                button.border_2().border_color(theme.focus_ring)
+            })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_onboarding(window, cx);
+                this.open_settings(window, cx);
             })),
         )
 }
@@ -93,6 +97,14 @@ pub fn header(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -
 fn describe_focus(state: &AppState) -> String {
     match &state.focus {
         FocusId::DashboardAction(action) => format!("focus : {}", action.label()),
+        FocusId::OpenSettings => "focus : parametres".to_owned(),
+        FocusId::SettingsReconfigure => "focus : reconfigurer".to_owned(),
+        FocusId::SettingsCheckUpdate => "focus : verifier les mises a jour".to_owned(),
+        FocusId::SettingsTestNotification => "focus : tester la notification".to_owned(),
+        FocusId::SettingsOpenLogs => "focus : ouvrir les logs".to_owned(),
+        FocusId::SettingsSupportBundle => "focus : archive de support".to_owned(),
+        FocusId::SettingsQuit => "focus : quitter".to_owned(),
+        FocusId::SupportProposal => "focus : signaler un probleme".to_owned(),
         FocusId::Retry => "focus : Reessayer".to_owned(),
         FocusId::Channel(channel) => format!("focus : canal {channel}"),
         FocusId::Field(field) => format!("focus : {}", field_label(field)),
@@ -292,10 +304,36 @@ fn dashboard_ready(
     column = column
         .child(schedule_card(status, theme))
         .child(counters_card(status, theme))
-        .child(events_card(status, theme))
-        .child(actions_row(state, theme, cx))
-        .child(channel_card(state, status, theme, cx));
-    column
+        .child(events_card(status, theme));
+    if state.should_offer_support() {
+        column = column.child(support_proposal_card(state, theme, cx));
+    }
+    column.child(actions_row(state, theme, cx))
+}
+
+fn support_proposal_card(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -> Div {
+    components::card(theme)
+        .child(components::section_label(theme, "Signaler un probleme"))
+        .child(components::body(
+            theme,
+            "Une erreur recente a ete detectee et aucune mise a jour ne la corrige. \
+             Genere l'archive de support, puis envoie-la par mail ou sur le Discord de CheckMate.",
+        ))
+        .child(
+            components::button(
+                theme,
+                "support-bundle",
+                "Generer l'archive de support",
+                ButtonKind::Secondary,
+                true,
+            )
+            .when(state.focus == FocusId::SupportProposal, |button| {
+                button.border_2().border_color(theme.focus_ring)
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.activate_focus(FocusId::SupportProposal, window, cx);
+            })),
+        )
 }
 
 fn detail(theme: &Theme, label: &str, value: String) -> Div {
@@ -412,7 +450,7 @@ fn event_row(theme: &Theme, label: &str, value: String) -> Div {
 }
 
 fn actions_row(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -> Div {
-    let actions = state.dashboard_actions();
+    let actions = state.primary_actions();
     div()
         .flex()
         .flex_wrap()
@@ -449,41 +487,31 @@ fn actions_row(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) 
         }))
 }
 
-fn channel_card(
+fn channel_choice(
     state: &AppState,
-    status: &StatusSnapshot,
     theme: &Theme,
+    current: &str,
     cx: &mut Context<CheckmateApp>,
 ) -> Div {
-    let current = state
-        .channel_saved
-        .clone()
-        .unwrap_or_else(|| status.channel.clone());
-    components::card(theme)
-        .child(components::section_label(theme, "Canal de mise a jour"))
-        .child(
-            div()
-                .flex()
-                .gap(theme.spacing.xs)
-                .children(["stable", "beta"].into_iter().map(|channel| {
-                    let focused = state.focus == FocusId::Channel(channel.to_owned());
-                    let selected = current == channel;
-                    components::chip(
-                        theme,
-                        format!("channel-{channel}"),
-                        channel.to_owned(),
-                        selected,
-                    )
-                    .when(focused, |chip| {
-                        chip.border_2().border_color(theme.focus_ring)
-                    })
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.set_channel(channel.to_owned(), cx);
-                        },
-                    ))
-                })),
-        )
+    div()
+        .flex()
+        .gap(theme.spacing.xs)
+        .children(["stable", "beta"].into_iter().map(|channel| {
+            let focused = state.focus == FocusId::Channel(channel.to_owned());
+            let selected = current == channel;
+            components::chip(
+                theme,
+                format!("channel-{channel}"),
+                channel.to_owned(),
+                selected,
+            )
+            .when(focused, |chip| {
+                chip.border_2().border_color(theme.focus_ring)
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.set_channel(channel.to_owned(), cx);
+            }))
+        }))
 }
 
 /// Assistant en cinq etapes.
@@ -1074,6 +1102,7 @@ pub fn modal(
             title,
             body,
         } => confirm_card(state, theme, *action, title.clone(), body.clone(), cx),
+        Overlay::Settings => settings_card(state, theme, cx),
     };
     div()
         .debug_selector(|| "modal".to_owned())
@@ -1215,6 +1244,116 @@ fn confirm_card(
         ))
 }
 
+fn settings_card(
+    state: &AppState,
+    theme: &Theme,
+    cx: &mut Context<CheckmateApp>,
+) -> gpui::Stateful<Div> {
+    let current = state
+        .channel_saved
+        .clone()
+        .or_else(|| state.status.ready().map(|status| status.channel.clone()))
+        .unwrap_or_default();
+    let mut card = modal_card(theme)
+        .debug_selector(|| "settings-panel".to_owned())
+        .child(components::heading(theme, "Parametres"))
+        .child(components::section_label(theme, "Configuration"))
+        .child(settings_button(
+            state,
+            theme,
+            cx,
+            "settings-reconfigure",
+            "Reconfigurer",
+            &FocusId::SettingsReconfigure,
+            ButtonKind::Secondary,
+        ))
+        .child(components::divider(theme))
+        .child(components::section_label(theme, "Mises a jour"));
+    if !current.is_empty() {
+        card = card.child(channel_choice(state, theme, &current, cx));
+    }
+    card = card
+        .child(settings_button(
+            state,
+            theme,
+            cx,
+            "settings-check-update",
+            "Verifier les mises a jour",
+            &FocusId::SettingsCheckUpdate,
+            ButtonKind::Ghost,
+        ))
+        .child(components::divider(theme))
+        .child(components::section_label(theme, "Avance"))
+        .child(settings_button(
+            state,
+            theme,
+            cx,
+            "settings-test-notification",
+            "Tester la notification",
+            &FocusId::SettingsTestNotification,
+            ButtonKind::Ghost,
+        ))
+        .child(settings_button(
+            state,
+            theme,
+            cx,
+            "settings-open-logs",
+            "Ouvrir les logs",
+            &FocusId::SettingsOpenLogs,
+            ButtonKind::Ghost,
+        ))
+        .child(settings_button(
+            state,
+            theme,
+            cx,
+            "settings-support-bundle",
+            "Generer l'archive de support",
+            &FocusId::SettingsSupportBundle,
+            ButtonKind::Ghost,
+        ))
+        .child(components::divider(theme))
+        .child(settings_button(
+            state,
+            theme,
+            cx,
+            "settings-quit",
+            "Quitter CheckMate",
+            &FocusId::SettingsQuit,
+            ButtonKind::Danger,
+        ));
+    card.child(
+        div().flex().justify_end().child(
+            components::button(theme, "settings-close", "Fermer", ButtonKind::Primary, true)
+                .when(state.focus == FocusId::DialogCancel, |button| {
+                    button.border_2().border_color(theme.focus_ring)
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.cancel_modal(window, cx);
+                })),
+        ),
+    )
+}
+
+fn settings_button(
+    state: &AppState,
+    theme: &Theme,
+    cx: &mut Context<CheckmateApp>,
+    id: &'static str,
+    label: &'static str,
+    focus: &FocusId,
+    kind: ButtonKind,
+) -> gpui::Stateful<Div> {
+    let target = (*focus).clone();
+    components::button(theme, id, label, kind, true)
+        .debug_selector(move || id.to_owned())
+        .when(state.focus == *focus, |button| {
+            button.border_2().border_color(theme.focus_ring)
+        })
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.activate_focus(target.clone(), window, cx);
+        }))
+}
+
 fn new_modal(theme: &Theme) -> gpui::Stateful<Div> {
     modal_card(theme)
 }
@@ -1289,6 +1428,7 @@ pub fn screen_name(state: &AppState) -> String {
             Overlay::ReleaseNotes(_) => "nouveautes".to_owned(),
             Overlay::SignatureConfirmation => "confirmation-signature".to_owned(),
             Overlay::ConfirmAction { .. } => "confirmation".to_owned(),
+            Overlay::Settings => "parametres".to_owned(),
         };
     }
     match state.screen {

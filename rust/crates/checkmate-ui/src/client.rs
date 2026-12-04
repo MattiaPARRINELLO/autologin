@@ -147,6 +147,14 @@ impl std::error::Error for ApiError {}
 pub trait Backend: Send + Sync + 'static {
     fn status(&self) -> Result<StatusSnapshot, ApiError>;
     fn action(&self, request: &ActionRequest) -> Result<ActionResult, ApiError>;
+
+    /// Construit l'archive de support et rend son chemin.
+    fn support_bundle(&self) -> Result<PathBuf, ApiError> {
+        Err(ApiError::Rejected {
+            status: 0,
+            message: "archive de support indisponible".to_owned(),
+        })
+    }
 }
 
 /// Operations de l'assistant de configuration.
