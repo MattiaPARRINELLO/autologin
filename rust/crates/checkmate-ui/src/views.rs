@@ -372,13 +372,21 @@ fn next_window_summary(status: &StatusSnapshot, theme: &Theme) -> Div {
 fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
     let last_error = status.last_error_at.as_deref().map_or_else(
         || "aucun incident recent".to_owned(),
-        |date| {
+        |at| {
+            let fresh = timefmt::age_seconds(at, &status.now)
+                .is_some_and(|age| (0..=86_400).contains(&age));
+            if !fresh {
+                return format!(
+                    "aucun incident recent, le dernier date du {}",
+                    timefmt::date(at)
+                );
+            }
             let message = status
                 .last_error_message
                 .clone()
                 .filter(|message| !message.is_empty())
                 .unwrap_or_else(|| "erreur sans detail".to_owned());
-            format!("{} : {message}", timefmt::date_time(date))
+            format!("{} : {message}", timefmt::date_time(at))
         },
     );
     div()
@@ -948,28 +956,46 @@ fn trace_canvas(
     empty_label: &'static str,
 ) -> Div {
     let points = signature::fit_points(trace, signature::PREVIEW_WIDTH, signature::PREVIEW_HEIGHT);
+    let has_trace = points.len() >= 2;
+    let color = theme.accent;
     div()
         .relative()
         .w_full()
         .h(px(signature::PREVIEW_HEIGHT))
         .rounded(theme.radius_sm())
         .bg(theme.surface_raised)
-        .when(points.is_empty(), |preview| {
+        .when(!has_trace, |preview| {
             preview
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(components::muted(theme, empty_label))
         })
-        .children(points.into_iter().map(|(x, y)| {
-            div()
+        .when(has_trace, |preview| {
+            preview.child(
+                gpui::canvas(
+                    move |bounds, _, _| (bounds, points),
+                    move |_, (bounds, points), window, _| {
+                        let Some(first) = points.first() else {
+                            return;
+                        };
+                        let origin = bounds.origin;
+                        let place =
+                            |(x, y): (f32, f32)| gpui::point(origin.x + px(x), origin.y + px(y));
+                        let mut path = gpui::PathBuilder::stroke(px(2.0));
+                        path.move_to(place(*first));
+                        for point in &points[1..] {
+                            path.line_to(place(*point));
+                        }
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, color);
+                        }
+                    },
+                )
                 .absolute()
-                .left(px(x))
-                .top(px(y))
-                .size(px(2.5))
-                .rounded(px(999.0))
-                .bg(theme.accent)
-        }))
+                .size_full(),
+            )
+        })
 }
 
 fn schedule_step(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -> Div {
