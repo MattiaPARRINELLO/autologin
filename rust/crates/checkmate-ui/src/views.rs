@@ -5,8 +5,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Context, Div, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, div,
-    px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, SharedString, div, ease_out_quint, px,
 };
 
 use checkmate_core::actions::ActionKind;
@@ -252,38 +252,38 @@ fn dashboard_ready(
     cx: &mut Context<CheckmateApp>,
 ) -> Div {
     let tone = status.tone();
-    let mut column = components::content_column(theme)
-        .child(
-            components::card(theme)
-                .child(components::section_label(theme, "Aujourd'hui"))
-                .child({
-                    let mode = mode_label(&status.mode);
-                    let header = div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(components::title(theme, status.label.clone()));
-                    if mode == status.label {
-                        header.child(components::badge(
-                            theme,
-                            "Tout va bien",
-                            checkmate_core::status::Tone::Active,
-                        ))
-                    } else {
-                        header.child(components::badge(theme, mode, tone))
-                    }
-                })
-                .child(components::muted(
+    let hero = components::card(theme)
+        .child(components::section_label(theme, "Aujourd'hui"))
+        .child({
+            let mode = mode_label(&status.mode);
+            let header = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(components::title(theme, status.label.clone()));
+            if mode == status.label {
+                header.child(components::badge(
                     theme,
-                    format!(
-                        "Surveillance active depuis {}",
-                        timefmt::uptime(status.uptime_seconds)
-                    ),
+                    "Tout va bien",
+                    checkmate_core::status::Tone::Active,
                 ))
-                .child(components::divider(theme))
-                .child(next_window_summary(status, theme))
-                .child(facts_row(status, theme)),
-        )
+            } else {
+                header.child(components::badge(theme, mode, tone))
+            }
+        })
+        .child(components::muted(
+            theme,
+            format!(
+                "Surveillance active depuis {}",
+                timefmt::uptime(status.uptime_seconds)
+            ),
+        ))
+        .child(components::divider(theme))
+        .child(next_window_summary(status, theme))
+        .child(facts_row(status, theme));
+    let hero = animate_hero(hero, theme, &status.mode);
+    let mut column = components::content_column(theme)
+        .child(hero)
         .when(status.restart_required, |column| {
             column.child(components::info_banner(
                 theme,
@@ -1256,7 +1256,7 @@ pub fn modal(
     theme: &Theme,
     overlay: &Overlay,
     cx: &mut Context<CheckmateApp>,
-) -> Div {
+) -> AnyElement {
     let content = match overlay {
         Overlay::ReleaseNotes(note) => release_card(state, theme, note, cx),
         Overlay::SignatureConfirmation => signature_confirmation(state, theme, cx),
@@ -1268,6 +1268,7 @@ pub fn modal(
         Overlay::Settings => settings_card(state, theme, cx),
     };
     let settings = matches!(overlay, Overlay::Settings);
+    let content = animate_modal_content(content, theme, settings);
     let container = div()
         .debug_selector(|| "modal".to_owned())
         .absolute()
@@ -1276,11 +1277,53 @@ pub fn modal(
         .size_full()
         .flex()
         .bg(gpui::rgba(0x0000_00AA));
-    if settings {
+    let container = if settings {
         container.items_start().justify_end().child(content)
     } else {
         container.items_center().justify_center().child(content)
+    };
+    if theme.motion.reduced {
+        return container.into_any_element();
     }
+    container
+        .with_animation(
+            "modal-backdrop",
+            Animation::new(theme.motion.fast).with_easing(ease_out_quint()),
+            gpui::Styled::opacity,
+        )
+        .into_any_element()
+}
+
+fn animate_hero(hero: Div, theme: &Theme, mode: &str) -> AnyElement {
+    if theme.motion.reduced {
+        return hero.into_any_element();
+    }
+    hero.with_animation(
+        SharedString::from(format!("hero-{mode}")),
+        Animation::new(theme.motion.normal).with_easing(ease_out_quint()),
+        |element, delta| element.opacity(0.55 + 0.45 * delta),
+    )
+    .into_any_element()
+}
+
+fn animate_modal_content(content: gpui::Stateful<Div>, theme: &Theme, slide: bool) -> AnyElement {
+    if theme.motion.reduced {
+        return content.into_any_element();
+    }
+    content
+        .with_animation(
+            "modal-content-in",
+            Animation::new(theme.motion.normal).with_easing(ease_out_quint()),
+            move |element, delta| {
+                let element = element.opacity(delta);
+                if slide {
+                    element.mr(px(-(1.0 - delta) * 48.0))
+                } else {
+                    element.mt(px((1.0 - delta) * 14.0))
+                }
+            },
+        )
+        .into_any_element()
 }
 
 fn modal_card(theme: &Theme) -> gpui::Stateful<Div> {

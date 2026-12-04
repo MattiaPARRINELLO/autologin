@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Application, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Task, Window, WindowOptions,
+    Animation, AnimationExt, App, Application, Context, Entity, FocusHandle, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Task, Window,
+    WindowOptions, ease_out_quint, px,
 };
 
 use checkmate_core::actions::{ActionKind, ActionRequest};
@@ -797,7 +798,18 @@ impl Render for CheckmateApp {
             .child(views::header(&self.state, theme, cx));
 
         root = match self.state.screen {
-            Screen::Dashboard => root.child(views::dashboard(&self.state, theme, cx)),
+            Screen::Dashboard => {
+                let dashboard = views::dashboard(&self.state, theme, cx);
+                if motion.reduced {
+                    root.child(dashboard)
+                } else {
+                    root.child(dashboard.with_animation(
+                        "dashboard-enter",
+                        Animation::new(motion.normal).with_easing(ease_out_quint()),
+                        |element, delta| element.opacity(delta).mt(px((1.0 - delta) * 10.0)),
+                    ))
+                }
+            }
             Screen::Onboarding => root.child(views::onboarding(
                 &self.state,
                 theme,
