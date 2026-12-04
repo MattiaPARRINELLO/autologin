@@ -195,6 +195,8 @@ pub struct AppState {
     pub dashboard_signature: Vec<SignaturePoint>,
     /// Debut du trace anime de la signature, quand elle vient d'etre chargee.
     pub signature_animation_start: Option<std::time::Instant>,
+    /// Derniere signature envoyee, image du canvas et nom du diagnostic.
+    pub last_sent_signature: Option<(std::path::PathBuf, String)>,
 }
 
 impl Default for AppState {
@@ -215,6 +217,7 @@ impl Default for AppState {
             update_checked: false,
             dashboard_signature: Vec::new(),
             signature_animation_start: None,
+            last_sent_signature: None,
         }
     }
 }
@@ -626,7 +629,14 @@ impl AppState {
                 Effect::None
             }
             SetupStep::Credentials => Effect::TestLogin,
-            SetupStep::Signature => Effect::ShowSignatureConfirmation,
+            SetupStep::Signature => {
+                if self.form.has_signature() && crate::signature::is_usable(&self.form.signature) {
+                    Effect::ShowSignatureConfirmation
+                } else {
+                    self.error = Some("Dessine ou importe d'abord une signature.".to_owned());
+                    Effect::None
+                }
+            }
             SetupStep::Schedule => Effect::SaveSchedule,
             SetupStep::Finish => Effect::Finish,
         }

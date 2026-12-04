@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, SharedString, div, ease_out_quint, px,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, SharedString, div, ease_out_quint, px,
 };
 
 use checkmate_core::actions::ActionKind;
@@ -95,22 +95,24 @@ pub fn header(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -
                     ))
                 }),
         )
-        .child(
-            components::button(
-                theme,
-                "header-settings",
-                "Parametres",
-                ButtonKind::Secondary,
-                true,
+        .when(state.screen == Screen::Dashboard, |header| {
+            header.child(
+                components::button(
+                    theme,
+                    "header-settings",
+                    "Parametres",
+                    ButtonKind::Secondary,
+                    true,
+                )
+                .debug_selector(|| "header-settings".to_owned())
+                .when(state.focus == FocusId::OpenSettings, |button| {
+                    button.border_2().border_color(theme.focus_ring)
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_settings(window, cx);
+                })),
             )
-            .debug_selector(|| "header-settings".to_owned())
-            .when(state.focus == FocusId::OpenSettings, |button| {
-                button.border_2().border_color(theme.focus_ring)
-            })
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_settings(window, cx);
-            })),
-        )
+        })
 }
 
 fn describe_focus(state: &AppState) -> String {
@@ -476,6 +478,35 @@ fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
 }
 
 fn signature_card(state: &AppState, theme: &Theme) -> Div {
+    if let Some((path, name)) = &state.last_sent_signature {
+        return components::card(theme)
+            .child(components::section_label(
+                theme,
+                "Derniere signature envoyee",
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(170.0))
+                    .rounded(theme.radius_sm())
+                    .overflow_hidden()
+                    .bg(theme.surface_raised)
+                    .child(
+                        gpui::img(path.clone())
+                            .w_full()
+                            .h_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            )
+            .child(components::muted(
+                theme,
+                format!("Image du canvas CESAR, {}.", diagnostic_date(name)),
+            ))
+            .child(components::muted(
+                theme,
+                "Utile pour reperer un trace partiel ou une signature ratee.",
+            ));
+    }
     components::card(theme)
         .child(components::section_label(theme, "Signature enregistree"))
         .child(trace_canvas(
@@ -488,6 +519,24 @@ fn signature_card(state: &AppState, theme: &Theme) -> Div {
             theme,
             "C'est le trace applique a chaque emargement.",
         ))
+}
+
+fn diagnostic_date(name: &str) -> String {
+    let mut parts = name.split('-');
+    let _ = parts.next();
+    let date = parts.next().unwrap_or_default();
+    let time = parts.next().unwrap_or_default();
+    if date.len() == 8 && time.len() >= 4 {
+        return format!(
+            "le {}/{}/{} a {}:{}",
+            &date[6..8],
+            &date[4..6],
+            &date[0..4],
+            &time[0..2],
+            &time[2..4]
+        );
+    }
+    "envoyee recemment".to_owned()
 }
 
 fn mode_label(mode: &str) -> String {
@@ -660,7 +709,7 @@ pub fn onboarding<S, D, U>(
     theme: &Theme,
     cx: &mut Context<CheckmateApp>,
     handlers: SignatureHandlers<S, D, U>,
-) -> Div
+) -> gpui::Stateful<Div>
 where
     S: Fn(&MouseDownEvent, &mut gpui::Window, &mut App) + 'static,
     D: Fn(&MouseMoveEvent, &mut gpui::Window, &mut App) + 'static,
@@ -684,18 +733,29 @@ where
         SetupStep::Schedule => column.child(schedule_step(state, theme, cx)),
         SetupStep::Finish => column.child(finish_step(state, theme)),
     };
-    column.child(navigation(state, theme, cx))
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .w_full()
+        .flex_1()
+        .id("onboarding-scroll")
+        .overflow_y_scroll()
+        .child(column.child(navigation(state, theme, cx)))
 }
 
 fn stepper(state: &AppState, theme: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(theme.spacing.md)
+        .justify_center()
+        .w_full()
+        .gap(theme.spacing.lg)
+        .py(theme.spacing.sm)
         .children(SetupStep::ALL.into_iter().map(|step| {
             let active = step == state.step;
             let done = step.index() < state.step.index();
-            let color = if active || done {
+            let color = if active {
                 theme.accent
             } else {
                 theme.text_muted
@@ -703,10 +763,13 @@ fn stepper(state: &AppState, theme: &Theme) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .text_size(px(12.0))
-                .text_color(color)
-                .when(active, |item| item.font_weight(Theme::weight_bold()))
+                .gap(px(8.0))
+                .when(active, |item| {
+                    item.rounded(px(999.0))
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .bg(theme.surface_raised)
+                })
                 .child(
                     div()
                         .flex()
@@ -716,13 +779,28 @@ fn stepper(state: &AppState, theme: &Theme) -> Div {
                         .rounded(px(999.0))
                         .border_1()
                         .border_color(color)
-                        .child(if done {
-                            "ok".to_owned()
+                        .when(done || active, |dot| {
+                            dot.bg(theme.accent).border_color(theme.accent)
+                        })
+                        .text_size(px(11.0))
+                        .text_color(if done || active {
+                            theme.on_accent
                         } else {
-                            (step.index() + 1).to_string()
-                        }),
+                            color
+                        })
+                        .child((step.index() + 1).to_string()),
                 )
-                .child(step.title())
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(if active { theme.text } else { color })
+                        .font_weight(if active {
+                            Theme::weight_bold()
+                        } else {
+                            Theme::weight_regular()
+                        })
+                        .child(step.title()),
+                )
         }))
 }
 
@@ -881,7 +959,9 @@ where
             "Dessine ta signature au doigt ou a la souris, ou importe une image PNG ou JPG.",
         ))
         .child(signature_pad(state, theme, cx, handlers))
-        .child(signature_preview(state, theme))
+        .when(state.form.has_signature(), |card| {
+            card.child(signature_preview(state, theme))
+        })
         .child(signature_tools(state, theme, cx))
         .child(signature_buttons(state, theme, cx))
 }
@@ -904,7 +984,7 @@ where
         .flex()
         .items_center()
         .justify_center()
-        .h(px(140.0))
+        .h(px(120.0))
         .w_full()
         .rounded(theme.radius_md())
         .border_1()
@@ -966,33 +1046,15 @@ fn signature_tools(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateAp
 }
 
 fn signature_buttons(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -> Div {
-    div()
-        .flex()
-        .gap(theme.spacing.sm)
-        .child(
-            components::button(theme, "signature-clear", "Effacer", ButtonKind::Ghost, true)
-                .when(state.focus == FocusId::SignatureClear, |button| {
-                    button.border_2().border_color(theme.focus_ring)
-                })
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.clear_signature(window, cx);
-                })),
-        )
-        .child(
-            components::button(
-                theme,
-                "signature-confirm",
-                "Valider la signature",
-                ButtonKind::Primary,
-                signature::is_usable(&state.form.signature),
-            )
-            .when(state.focus == FocusId::SignatureConfirm, |button| {
+    div().flex().gap(theme.spacing.sm).child(
+        components::button(theme, "signature-clear", "Effacer", ButtonKind::Ghost, true)
+            .when(state.focus == FocusId::SignatureClear, |button| {
                 button.border_2().border_color(theme.focus_ring)
             })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.confirm_signature(window, cx);
+                this.clear_signature(window, cx);
             })),
-        )
+    )
 }
 
 fn signature_preview(state: &AppState, theme: &Theme) -> Div {
@@ -1234,7 +1296,7 @@ fn navigation(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -
     let next_label = match state.step {
         SetupStep::Presentation => "Commencer",
         SetupStep::Credentials => "Tester et continuer",
-        SetupStep::Signature => "Valider",
+        SetupStep::Signature => "Valider la signature",
         SetupStep::Schedule => "Enregistrer le planning",
         SetupStep::Finish => "Terminer",
     };

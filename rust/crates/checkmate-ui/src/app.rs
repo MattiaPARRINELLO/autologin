@@ -96,9 +96,15 @@ impl CheckmateApp {
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let (result, signature) = cx
+            let (result, signature, last_sent) = cx
                 .background_executor()
-                .spawn(async move { (backend.status(), backend.signature().ok()) })
+                .spawn(async move {
+                    (
+                        backend.status(),
+                        backend.signature().ok(),
+                        backend.last_sent_signature(),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 let redraw = app.apply_status(result);
@@ -110,8 +116,12 @@ impl CheckmateApp {
                     app.state.signature_animation_start = Some(std::time::Instant::now());
                     true
                 });
+                let sent_changed = app.state.last_sent_signature != last_sent;
+                if sent_changed {
+                    app.state.last_sent_signature = last_sent;
+                }
                 app.maybe_check_updates(cx);
-                if redraw || signature_changed {
+                if redraw || signature_changed || sent_changed {
                     cx.notify();
                 }
             });

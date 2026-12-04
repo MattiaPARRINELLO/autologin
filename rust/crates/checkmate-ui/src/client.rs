@@ -163,6 +163,11 @@ pub trait Backend: Send + Sync + 'static {
             message: "signature indisponible".to_owned(),
         })
     }
+
+    /// Derniere signature reellement envoyee, lue dans les diagnostics.
+    fn last_sent_signature(&self) -> Option<(PathBuf, String)> {
+        None
+    }
 }
 
 /// Operations de l'assistant de configuration.
