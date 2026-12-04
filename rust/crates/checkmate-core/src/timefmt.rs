@@ -173,7 +173,7 @@ fn primitive(stamp: LocalStamp) -> Option<time::PrimitiveDateTime> {
 
 #[cfg(test)]
 mod tests {
-    use super::{date, date_time, remaining, uptime, LocalStamp};
+    use super::{LocalStamp, date, date_time, remaining, uptime};
 
     #[test]
     fn analyse_une_date_complete() {
