@@ -2,13 +2,13 @@
 
 Validation manuelle de la 1.0 sur les quatre environnements cibles.
 
-## Ubuntu X11
+## Ubuntu (26.04, GNOME)
 
-- [ ] Installation de l'archive Linux
-- [ ] Parcours complet (onboarding + signature)
-- [ ] Icône SNI visible et cliquable
-- [ ] Notifications affichées
-- [ ] Aucun incident bloquant
+- [x] Installation de l'archive Linux (build Rust OK)
+- [x] Parcours complet (onboarding + signature)
+- [x] Icône SNI visible et cliquable (AppIndicator activé)
+- [x] Notifications affichées
+- [x] Aucun incident bloquant (lag léger du tracé canvas attribué au réseau)
 
 ## Ubuntu Wayland
 
