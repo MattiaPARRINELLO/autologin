@@ -490,7 +490,7 @@ fn signature_card(state: &AppState, theme: &Theme) -> Div {
                     .h(px(170.0))
                     .rounded(theme.radius_sm())
                     .overflow_hidden()
-                    .bg(theme.surface_raised)
+                    .bg(gpui::rgb(0x00F7_F4EE))
                     .child(
                         gpui::img(path.clone())
                             .w_full()
