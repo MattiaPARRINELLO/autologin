@@ -94,9 +94,27 @@ pub fn uptime(seconds: u64) -> String {
     format!("{} j", hours / 24)
 }
 
+/// Delai lisible entre `now` et `next`, ou `None` si l'une des dates est illisible.
+pub fn remaining(next: &str, now: &str) -> Option<String> {
+    let next = primitive(LocalStamp::parse(next)?)?;
+    let now = primitive(LocalStamp::parse(now)?)?;
+    let seconds = (next - now).whole_seconds();
+    if seconds <= 0 {
+        return Some("maintenant".to_owned());
+    }
+    Some(uptime(u64::try_from(seconds).unwrap_or(0)))
+}
+
+fn primitive(stamp: LocalStamp) -> Option<time::PrimitiveDateTime> {
+    let month = time::Month::try_from(stamp.month).ok()?;
+    let date = time::Date::from_calendar_date(stamp.year, month, stamp.day).ok()?;
+    let time = time::Time::from_hms(stamp.hour, stamp.minute, stamp.second).ok()?;
+    Some(time::PrimitiveDateTime::new(date, time))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LocalStamp, date, date_time, uptime};
+    use super::{LocalStamp, date, date_time, remaining, uptime};
 
     #[test]
     fn analyse_une_date_complete() {
@@ -136,5 +154,22 @@ mod tests {
         assert_eq!(uptime(60), "1 min");
         assert_eq!(uptime(3_600), "1 h 00");
         assert_eq!(uptime(90_000), "1 j");
+    }
+
+    #[test]
+    fn calcule_le_delai_jusqu_au_prochain_creneau() {
+        assert_eq!(
+            remaining("2026-11-27T15:05:00", "2026-11-27T14:05:00").as_deref(),
+            Some("1 h 00")
+        );
+        assert_eq!(
+            remaining("2026-11-27T14:05:00", "2026-11-27T14:05:00").as_deref(),
+            Some("maintenant")
+        );
+        assert_eq!(
+            remaining("2026-11-20T14:05:00", "2026-11-27T14:05:00").as_deref(),
+            Some("maintenant")
+        );
+        assert_eq!(remaining("illisible", "2026-11-27T14:05:00"), None);
     }
 }
