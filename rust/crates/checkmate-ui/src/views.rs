@@ -73,8 +73,7 @@ pub fn header(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) -
                         format!("canal {channel}"),
                         checkmate_core::status::Tone::Neutral,
                     ))
-                })
-                .child(components::muted(theme, describe_focus(state))),
+                }),
         )
         .child(
             components::button(
@@ -238,14 +237,19 @@ fn dashboard_ready(
     let mut column = components::content_column(theme)
         .child(
             components::card(theme)
-                .child(
-                    div()
+                .child({
+                    let mode = mode_label(&status.mode);
+                    let header = div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(components::title(theme, status.label.clone()))
-                        .child(components::badge(theme, mode_label(&status.mode), tone)),
-                )
+                        .child(components::title(theme, status.label.clone()));
+                    if mode == status.label {
+                        header
+                    } else {
+                        header.child(components::badge(theme, mode, tone))
+                    }
+                })
                 .child(components::muted(
                     theme,
                     format!(
@@ -379,25 +383,40 @@ fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
     );
     div()
         .flex()
-        .flex_wrap()
-        .gap(theme.spacing.xl)
-        .child(detail(
-            theme,
-            "Derniere signature",
-            status
-                .last_signed_at
-                .as_deref()
-                .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
-        ))
-        .child(detail(
-            theme,
-            "Derniere detection",
-            status
-                .last_detection_at
-                .as_deref()
-                .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
-        ))
-        .child(detail(theme, "Dernier probleme", last_error))
+        .flex_col()
+        .gap(theme.spacing.md)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(theme.spacing.xl)
+                .child(detail(
+                    theme,
+                    "Derniere signature",
+                    status
+                        .last_signed_at
+                        .as_deref()
+                        .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
+                ))
+                .child(detail(
+                    theme,
+                    "Derniere detection",
+                    status
+                        .last_detection_at
+                        .as_deref()
+                        .map_or_else(|| "aucune".to_owned(), timefmt::date_time),
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .w_full()
+                .min_w(px(0.0))
+                .child(components::section_label(theme, "Dernier probleme"))
+                .child(components::body(theme, last_error)),
+        )
 }
 
 fn signature_card(state: &AppState, theme: &Theme) -> Div {
