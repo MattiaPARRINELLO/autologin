@@ -23,7 +23,32 @@ fn native_backend(args: &[String]) -> NativeBackend {
     config_argument(args).map_or_else(NativeBackend::discover, NativeBackend::new)
 }
 
+/// Force le backend X11, utile pour les stylet qui n'emettent pas d'evenements
+/// pointeur Wayland. GPUI 0.2 ne gere pas le protocole tablet-v2.
+///
+/// Le processus se relance une seule fois sans `WAYLAND_DISPLAY`.
+#[cfg(unix)]
+fn force_x11_if_requested() {
+    use std::os::unix::process::CommandExt;
+
+    if std::env::var_os("CHECKMATE_X11").is_none() || std::env::var_os("WAYLAND_DISPLAY").is_none()
+    {
+        return;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let _ = std::process::Command::new(executable)
+        .args(std::env::args().skip(1))
+        .env_remove("WAYLAND_DISPLAY")
+        .exec();
+}
+
+#[cfg(not(unix))]
+fn force_x11_if_requested() {}
+
 fn main() {
+    force_x11_if_requested();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args
         .iter()
