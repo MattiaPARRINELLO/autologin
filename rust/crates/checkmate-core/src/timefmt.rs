@@ -105,6 +105,58 @@ pub fn remaining(next: &str, now: &str) -> Option<String> {
     Some(uptime(u64::try_from(seconds).unwrap_or(0)))
 }
 
+/// `jeudi 4 decembre a 13:35`, ou la valeur brute si elle n'est pas analysable.
+pub fn date_long(value: &str) -> String {
+    let Some(stamp) = LocalStamp::parse(value) else {
+        return value.to_owned();
+    };
+    let Some(date) = long_date(stamp) else {
+        return value.to_owned();
+    };
+    format!(
+        "{} {} {} a {:02}:{:02}",
+        weekday_fr(date.weekday()),
+        stamp.day,
+        month_fr(date.month()),
+        stamp.hour,
+        stamp.minute
+    )
+}
+
+fn long_date(stamp: LocalStamp) -> Option<time::Date> {
+    let month = time::Month::try_from(stamp.month).ok()?;
+    time::Date::from_calendar_date(stamp.year, month, stamp.day).ok()
+}
+
+fn weekday_fr(weekday: time::Weekday) -> &'static str {
+    match weekday {
+        time::Weekday::Monday => "lundi",
+        time::Weekday::Tuesday => "mardi",
+        time::Weekday::Wednesday => "mercredi",
+        time::Weekday::Thursday => "jeudi",
+        time::Weekday::Friday => "vendredi",
+        time::Weekday::Saturday => "samedi",
+        time::Weekday::Sunday => "dimanche",
+    }
+}
+
+fn month_fr(month: time::Month) -> &'static str {
+    match month {
+        time::Month::January => "janvier",
+        time::Month::February => "fevrier",
+        time::Month::March => "mars",
+        time::Month::April => "avril",
+        time::Month::May => "mai",
+        time::Month::June => "juin",
+        time::Month::July => "juillet",
+        time::Month::August => "aout",
+        time::Month::September => "septembre",
+        time::Month::October => "octobre",
+        time::Month::November => "novembre",
+        time::Month::December => "decembre",
+    }
+}
+
 /// Age en secondes de `at` par rapport a `now`, negatif si `at` est futur.
 pub fn age_seconds(at: &str, now: &str) -> Option<i64> {
     let at = primitive(LocalStamp::parse(at)?)?;
@@ -121,7 +173,7 @@ fn primitive(stamp: LocalStamp) -> Option<time::PrimitiveDateTime> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalStamp, date, date_time, remaining, uptime};
+    use super::{date, date_time, remaining, uptime, LocalStamp};
 
     #[test]
     fn analyse_une_date_complete() {
@@ -178,6 +230,19 @@ mod tests {
             Some("maintenant")
         );
         assert_eq!(remaining("illisible", "2026-11-27T14:05:00"), None);
+    }
+
+    #[test]
+    fn affiche_une_date_longue_francaise() {
+        assert_eq!(
+            super::date_long("2026-12-04T13:35:00"),
+            "vendredi 4 decembre a 13:35"
+        );
+        assert_eq!(
+            super::date_long("2026-12-07T09:00:00"),
+            "lundi 7 decembre a 09:00"
+        );
+        assert_eq!(super::date_long("inconnue"), "inconnue");
     }
 
     #[test]
