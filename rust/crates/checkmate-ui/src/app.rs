@@ -796,29 +796,30 @@ impl Render for CheckmateApp {
             }))
             .child(views::header(&self.state, theme, cx));
 
-        root = match self.state.overlay.clone() {
-            Some(overlay) => root.child(views::modal(&self.state, theme, &overlay, cx)),
-            None => match self.state.screen {
-                Screen::Dashboard => root.child(views::dashboard(&self.state, theme, cx)),
-                Screen::Onboarding => root.child(views::onboarding(
-                    &self.state,
-                    theme,
-                    cx,
-                    views::SignatureHandlers {
-                        start: cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            this.start_signature(event, window, cx);
-                        }),
-                        draw: cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                            this.draw_signature(event, cx);
-                        }),
-                        end: cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                            this.end_signature(event, cx);
-                        }),
-                    },
-                )),
-            },
+        root = match self.state.screen {
+            Screen::Dashboard => root.child(views::dashboard(&self.state, theme, cx)),
+            Screen::Onboarding => root.child(views::onboarding(
+                &self.state,
+                theme,
+                cx,
+                views::SignatureHandlers {
+                    start: cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        this.start_signature(event, window, cx);
+                    }),
+                    draw: cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        this.draw_signature(event, cx);
+                    }),
+                    end: cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                        this.end_signature(event, cx);
+                    }),
+                },
+            )),
         };
-        root.child(views::footer(&self.state, theme))
+        root = root.child(views::footer(&self.state, theme));
+        match self.state.overlay.clone() {
+            Some(overlay) => root.child(views::modal(&self.state, theme, &overlay, cx)),
+            None => root,
+        }
     }
 }
 
