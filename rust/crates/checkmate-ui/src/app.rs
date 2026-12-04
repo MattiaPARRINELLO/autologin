@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Application, Context, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Render, Task, Window, WindowOptions,
+    App, Application, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Task, Window, WindowOptions,
 };
 
 use checkmate_core::actions::{ActionKind, ActionRequest};
@@ -794,10 +794,15 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
         instance,
         checkmate_platform::instance::Acquisition::Existing
     ) {
-        let _ = checkmate_platform::instance::request_focus();
+        if setup {
+            let _ = checkmate_platform::instance::request_setup();
+        } else {
+            let _ = checkmate_platform::instance::request_focus();
+        }
         return;
     }
     Application::new().run(move |cx: &mut App| {
+        let mut window_app: Option<Entity<CheckmateApp>> = None;
         let spec = checkmate_platform::DASHBOARD_WINDOW;
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
@@ -825,6 +830,7 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
             }
             let focus = app.read(cx).focus.clone();
             window.focus(&focus);
+            window_app = Some(app.clone());
             app
         });
         if let Err(error) = window {
@@ -832,29 +838,42 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
             cx.quit();
         }
         if let checkmate_platform::instance::Acquisition::Primary(guard) = instance {
-            watch_instance(guard, cx);
+            if let Some(app) = window_app {
+                watch_instance(guard, app, cx);
+            }
         }
         cx.on_window_closed(|cx| cx.quit()).detach();
         cx.activate(true);
     });
 }
 
-/// Ramene la fenetre au premier plan quand un second lancement le demande.
-fn watch_instance(guard: checkmate_platform::instance::InstanceGuard, cx: &mut App) {
+/// Repond aux demandes d'un second lancement : focus ou assistant.
+fn watch_instance(
+    guard: checkmate_platform::instance::InstanceGuard,
+    app: Entity<CheckmateApp>,
+    cx: &mut App,
+) {
+    use checkmate_platform::instance::InstanceRequest;
+
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(250))
                 .await;
-            let requested = guard.take_focus_request();
-            if !requested {
+            let Some(request) = guard.take_request() else {
                 continue;
-            }
+            };
             let updated = cx.update(|cx| {
                 cx.activate(true);
-                if let Some(window) = cx.active_window() {
-                    let _ = window.update(cx, |_, window, _| window.activate_window());
-                }
+                let Some(window) = cx.active_window() else {
+                    return;
+                };
+                let _ = window.update(cx, |_, window, cx| {
+                    if request == InstanceRequest::Setup {
+                        app.update(cx, |app, cx| app.open_onboarding(window, cx));
+                    }
+                    window.activate_window();
+                });
             });
             if updated.is_err() {
                 break;
