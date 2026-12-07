@@ -342,3 +342,18 @@ fn le_bouton_autostart_bascule_au_clic(cx: &mut TestAppContext) {
         "le clic n'a pas bascule le demarrage automatique"
     );
 }
+
+#[gpui::test]
+fn la_banniere_de_redemarrage_propose_le_bouton(cx: &mut TestAppContext) {
+    let (view, visual) = harness(cx);
+    draw(visual);
+    assert!(visual.debug_bounds("restart-now").is_none());
+    view.update(&mut visual.cx, |app, cx| {
+        if let Loadable::Ready(status) = &mut app.state.status {
+            status.restart_required = true;
+        }
+        cx.notify();
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("restart-now").is_some());
+}
