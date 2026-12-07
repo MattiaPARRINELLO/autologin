@@ -945,7 +945,7 @@ mod tests {
     fn colle_le_presse_papiers_dans_le_champ_actif() {
         let mut state = AppState::default();
         state.focus = FocusId::Field(Field::Password);
-        state.form.password = "an".to_owned();
+        state.form.password.push_str("an");
 
         state.handle_key(Key::Paste("cien".to_owned()));
 
