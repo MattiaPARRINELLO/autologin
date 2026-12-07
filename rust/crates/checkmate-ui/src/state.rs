@@ -55,10 +55,10 @@ pub enum FocusId {
     OpenSettings,
     SettingsReconfigure,
     SettingsCheckUpdate,
-    SettingsTestNotification,
     SettingsOpenLogs,
     SettingsSupportBundle,
     SettingsQuit,
+    ExitReconfigure,
     SupportProposal,
     Retry,
     Channel(String),
@@ -119,6 +119,8 @@ pub enum Effect {
     Finish,
     DismissRelease,
     OpenOnboarding,
+    OpenReconfigure,
+    ExitOnboarding,
     CloseOverlay,
     Quit,
 }
@@ -202,6 +204,8 @@ pub struct AppState {
     pub show_password: bool,
     /// Vrai apres une tentative de lancement automatique du moteur.
     pub auto_start_attempted: bool,
+    /// Etape d'entree quand on reconfigure depuis les reglages.
+    pub reconfigure_from: Option<SetupStep>,
     /// Signature enregistree, affichee en apercu sur le tableau de bord.
     pub dashboard_signature: Vec<SignaturePoint>,
     /// Debut du trace anime de la signature, quand elle vient d'etre chargee.
@@ -228,6 +232,7 @@ impl Default for AppState {
             update_checked: false,
             show_password: false,
             auto_start_attempted: false,
+            reconfigure_from: None,
             dashboard_signature: Vec::new(),
             signature_animation_start: None,
             last_sent_signature: None,
@@ -357,7 +362,6 @@ impl AppState {
             order.push(FocusId::Channel("stable".to_owned()));
             order.push(FocusId::Channel("beta".to_owned()));
         }
-        order.push(FocusId::SettingsTestNotification);
         order.push(FocusId::SettingsOpenLogs);
         order.push(FocusId::SettingsSupportBundle);
         order.push(FocusId::SettingsQuit);
@@ -469,6 +473,9 @@ impl AppState {
     }
 
     fn escape(&mut self) -> Effect {
+        if self.overlay.is_none() && self.reconfigure_from.is_some() {
+            return Effect::ExitOnboarding;
+        }
         if self.overlay.is_some() {
             self.overlay = None;
             self.focus = self
@@ -557,12 +564,16 @@ impl AppState {
             FocusId::Retry => Effect::Refresh,
             FocusId::Channel(channel) => Effect::SetChannel(channel),
             FocusId::Back => {
+                if self.reconfigure_from == Some(self.step) {
+                    return Effect::ExitOnboarding;
+                }
                 if let Some(previous) = self.step.previous() {
                     self.step = previous;
                     self.reset_focus();
                 }
                 Effect::None
             }
+            FocusId::ExitReconfigure => Effect::ExitOnboarding,
             FocusId::Next => self.next_step(),
             FocusId::Day(index) => {
                 self.toggle_day(index);
@@ -587,7 +598,6 @@ impl AppState {
             FocusId::ImportSignature => Effect::ImportSignature,
             FocusId::SettingsReconfigure
             | FocusId::SettingsCheckUpdate
-            | FocusId::SettingsTestNotification
             | FocusId::SettingsOpenLogs
             | FocusId::SettingsSupportBundle
             | FocusId::SettingsQuit
@@ -603,15 +613,11 @@ impl AppState {
         match self.focus.clone() {
             FocusId::SettingsReconfigure => {
                 self.overlay = None;
-                Effect::OpenOnboarding
+                Effect::OpenReconfigure
             }
             FocusId::SettingsCheckUpdate => {
                 self.overlay = None;
                 Effect::Run(ActionKind::CheckUpdate)
-            }
-            FocusId::SettingsTestNotification => {
-                self.overlay = None;
-                Effect::Run(ActionKind::TestNotification)
             }
             FocusId::SettingsOpenLogs => {
                 self.overlay = None;
@@ -703,6 +709,17 @@ impl AppState {
     }
 
     /// Passe a l'ecran d'onboarding et charge son etat.
+    /// Ouvre l'assistant sur une etape precise, en reconfiguration.
+    pub fn open_reconfigure(&mut self) {
+        let step = SetupStep::Credentials;
+        self.screen = Screen::Onboarding;
+        self.step = step;
+        self.overlay = None;
+        self.show_password = false;
+        self.reconfigure_from = Some(step);
+        self.reset_focus();
+    }
+
     pub fn open_onboarding(&mut self) {
         self.screen = Screen::Onboarding;
         self.step = SetupStep::Presentation;
@@ -719,6 +736,7 @@ impl AppState {
 
     /// Revient au tableau de bord apres la fin de l'assistant.
     pub fn finish_onboarding(&mut self) {
+        self.reconfigure_from = None;
         self.screen = Screen::Dashboard;
         self.overlay = None;
         self.step = SetupStep::Finish;
@@ -766,6 +784,29 @@ mod tests {
             state.focus,
             FocusId::DashboardAction(ActionKind::InstallUpdate)
         );
+    }
+
+    #[test]
+    fn reconfiguration_commence_aux_identifiants_et_sort() {
+        let mut state = AppState::default();
+        state.open_reconfigure();
+        assert_eq!(state.screen, super::Screen::Onboarding);
+        assert_eq!(state.step, SetupStep::Credentials);
+        assert_eq!(state.reconfigure_from, Some(SetupStep::Credentials));
+
+        assert_eq!(state.handle_key(Key::Escape), Effect::ExitOnboarding);
+
+        state.finish_onboarding();
+        assert_eq!(state.screen, super::Screen::Dashboard);
+        assert_eq!(state.reconfigure_from, None);
+    }
+
+    #[test]
+    fn retour_depuis_l_entree_de_reconfiguration_sort() {
+        let mut state = AppState::default();
+        state.open_reconfigure();
+        state.focus = FocusId::Back;
+        assert_eq!(state.handle_key(Key::Enter), Effect::ExitOnboarding);
     }
 
     #[test]
