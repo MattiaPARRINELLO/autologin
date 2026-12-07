@@ -25,7 +25,7 @@ dependencies = [
   "keyring>=25.7.0",
   "pillow>=13.0.0",
   "platformdirs>=4.14.7",
-  "playwright==1.65.2",
+  "playwright==1.65.3",
   "pystray>=0.19.5",
   "pywebview>=5.4",
   "tomli-w>=1.2.0",
