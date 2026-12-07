@@ -94,6 +94,10 @@ pub enum Key {
     Space,
     Escape,
     Backspace,
+    /// Copier le champ actif.
+    Copy,
+    /// Coller le texte du presse-papiers.
+    Paste(String),
     Char(String),
 }
 
@@ -436,6 +440,11 @@ impl AppState {
                 });
                 Effect::None
             }
+            Key::Copy => Effect::None,
+            Key::Paste(text) => {
+                self.edit_text(|field| field.push_str(&text));
+                Effect::None
+            }
             Key::Char(text) => {
                 self.edit_text(|field| field.push_str(&text));
                 Effect::None
@@ -458,6 +467,18 @@ impl AppState {
 
     fn edits_text(&self) -> bool {
         matches!(&self.focus, FocusId::Field(_) | FocusId::Window(_))
+    }
+
+    /// Texte du champ actif, pour l'action copier.
+    pub fn focused_text(&self) -> Option<&str> {
+        match &self.focus {
+            FocusId::Field(Field::BaseUrl) => Some(&self.form.base_url),
+            FocusId::Field(Field::Username) => Some(&self.form.username),
+            FocusId::Field(Field::Password) => Some(&self.form.password),
+            FocusId::Field(Field::ImportPath) => Some(&self.form.import_path),
+            FocusId::Window(index) => self.form.windows.get(*index).map(String::as_str),
+            _ => None,
+        }
     }
 
     fn edit_text(&mut self, edit: impl FnOnce(&mut String)) {
@@ -914,6 +935,30 @@ mod tests {
                 .dashboard_actions()
                 .contains(&ActionKind::InstallUpdate)
         );
+    }
+
+    #[test]
+    fn colle_le_presse_papiers_dans_le_champ_actif() {
+        let mut state = AppState::default();
+        state.focus = FocusId::Field(Field::Password);
+        state.form.password = "an".to_owned();
+
+        state.handle_key(Key::Paste("cien".to_owned()));
+
+        assert_eq!(state.form.password, "ancien");
+        assert_eq!(state.focused_text(), Some("ancien"));
+    }
+
+    #[test]
+    fn la_copie_lit_le_champ_actif() {
+        let mut state = AppState::default();
+        state.focus = FocusId::Field(Field::Username);
+        state.form.username = "eleve".to_owned();
+
+        assert_eq!(state.focused_text(), Some("eleve"));
+
+        state.focus = FocusId::OpenSettings;
+        assert_eq!(state.focused_text(), None);
     }
 
     fn status_with_mode(mode: &str) -> Loadable<checkmate_core::status::StatusSnapshot> {
