@@ -965,6 +965,26 @@ fn to_f32(value: u32) -> f32 {
     f32::from(u16::try_from(value).unwrap_or(u16::MAX))
 }
 
+/// Taille d'ouverture de la fenetre, bornee a 90 % de l'ecran.
+///
+/// Sans taille explicite, Windows ouvrait la fenetre presque plein ecran sans
+/// passer par l'etat plein ecran officiel. On garde la taille voulue par la
+/// specification, reduite si l'ecran est plus petit.
+fn fitted_window_size(
+    spec: checkmate_platform::WindowSpec,
+    available: Option<(f32, f32)>,
+) -> (f32, f32) {
+    let width = to_f32(spec.width);
+    let height = to_f32(spec.height);
+    let Some((available_width, available_height)) = available else {
+        return (width, height);
+    };
+    (
+        width.min((available_width * 0.9).max(to_f32(spec.min_width))),
+        height.min((available_height * 0.9).max(to_f32(spec.min_height))),
+    )
+}
+
 fn finish_message(response: &SetupResult) -> String {
     match response.autostart.as_deref() {
         Some("installed") => {
@@ -1121,8 +1141,20 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
         } else {
             "CheckMate"
         };
+        let available = cx.primary_display().map(|display| {
+            let size = display.bounds().size;
+            (f32::from(size.width), f32::from(size.height))
+        });
+        let (width, height) = fitted_window_size(spec, available);
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
+            window_bounds: Some(gpui::WindowBounds::centered(
+                gpui::Size {
+                    width: px(width),
+                    height: px(height),
+                },
+                cx,
+            )),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(title.into()),
                 ..gpui::TitlebarOptions::default()
@@ -1246,7 +1278,7 @@ pub use crate::views::reference_lines;
 
 #[cfg(test)]
 mod tests {
-    use super::{describe, headless_summary};
+    use super::{describe, fitted_window_size, headless_summary};
     use crate::client::{ApiError, Backend, SetupBackend};
     use crate::state::{AppState, Screen};
     use checkmate_core::setup::{
@@ -1309,6 +1341,25 @@ mod tests {
             },
             is_held: false,
         }
+    }
+
+    #[test]
+    fn la_fenetre_s_ouvre_a_la_taille_prevue() {
+        let spec = checkmate_platform::DASHBOARD_WINDOW;
+        assert_eq!(
+            fitted_window_size(spec, None),
+            (1000.0, 880.0),
+            "sans ecran connu, la taille de la specification s'applique"
+        );
+        assert_eq!(
+            fitted_window_size(spec, Some((1920.0, 1080.0))),
+            (1000.0, 880.0)
+        );
+        assert_eq!(
+            fitted_window_size(spec, Some((1280.0, 720.0))),
+            (1000.0, 648.0),
+            "sur un petit ecran, la fenetre reste sous 90 % de la hauteur"
+        );
     }
 
     #[test]
