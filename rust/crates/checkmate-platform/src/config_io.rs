@@ -42,10 +42,29 @@ pub fn load_text(text: &str, require_password: bool) -> Result<Config, ConfigErr
         text,
         &defaults,
         checkmate_core::VERSION,
-        &|name| std::env::var(name).ok(),
+        &|name| std::env::var(name).ok().or_else(|| legacy_env(name)),
         &|service, username| credentials::get_password(service, username),
         require_password,
     )
+}
+
+/// Lit une variable dans l'ancien fichier `env` de l'installation Python.
+fn legacy_env(name: &str) -> Option<String> {
+    legacy_env_at(&crate::paths::config_dir().join("env"), name)
+}
+
+fn legacy_env_at(path: &std::path::Path, name: &str) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != name {
+            continue;
+        }
+        return Some(value.trim().trim_matches('"').to_owned());
+    }
+    None
 }
 
 /// Ecrit la configuration, secret inclus si demande.
@@ -285,6 +304,19 @@ mod tests {
         assert!(saved.contains("# intervalle court"));
         assert!(saved.contains("# canal par défaut"));
         assert!(saved.contains("channel = \"beta\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lit_l_ancien_fichier_env() {
+        let dir = directory("legacy-env");
+        let path = dir.join("env");
+        fs::write(&path, "AUTRE=1\nCHECKMATE_PASSWORD=\"secret\"\n").expect("ecriture");
+        assert_eq!(
+            legacy_env_at(&path, "CHECKMATE_PASSWORD").as_deref(),
+            Some("secret")
+        );
+        assert_eq!(legacy_env_at(&path, "INCONNUE"), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
