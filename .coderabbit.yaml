@@ -1,0 +1,8 @@
+# Configuration temporaire pour rejouer la revue CodeRabbit de la PR #354.
+# Cette branche de revue ne sera jamais fusionnee.
+language: fr
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - "review/354-base"
