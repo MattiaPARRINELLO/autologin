@@ -36,13 +36,54 @@ pub fn keyring_available() -> bool {
 /// Lit un mot de passe, trousseau d'abord, repli chiffre ensuite.
 #[must_use]
 pub fn get_password(service: &str, username: &str) -> Option<String> {
-    if let Ok(entry) = entry(service, username)
-        && let Ok(value) = entry.get_password()
-        && !value.is_empty()
-    {
+    if let Some(value) = current_password(service, username) {
+        return Some(value);
+    }
+    // Migration depuis le keyring Python : la cible Windows etait le service
+    // seul. Recopier la valeur dans le format courant evite de la relire a
+    // chaque demarrage.
+    if let Some(value) = legacy_password(service, username) {
+        if let Ok(entry) = entry(service, username) {
+            let _ = entry.set_password(&value);
+        }
         return Some(value);
     }
     fallback_get(service, username)
+}
+
+fn current_password(service: &str, username: &str) -> Option<String> {
+    let entry = entry(service, username).ok()?;
+    let value = entry.get_password().ok()?;
+    (!value.is_empty()).then_some(value)
+}
+
+/// Lit l'entree du keyring Python, dont la cible etait le service seul.
+#[cfg(target_os = "windows")]
+fn legacy_password(service: &str, username: &str) -> Option<String> {
+    let mut modifiers = std::collections::HashMap::new();
+    modifiers.insert("target", service);
+    let entry = keyring_core::Entry::new_with_modifiers(service, username, &modifiers).ok()?;
+    entry.get_password().ok().filter(|value| !value.is_empty())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn legacy_password(_service: &str, _username: &str) -> Option<String> {
+    None
+}
+
+fn legacy_delete(service: &str, username: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let mut modifiers = std::collections::HashMap::new();
+        modifiers.insert("target", service);
+        if let Ok(entry) = keyring_core::Entry::new_with_modifiers(service, username, &modifiers) {
+            let _ = entry.delete_credential();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (service, username);
+    }
 }
 
 /// Emplacement qui a accepte le mot de passe.
@@ -64,6 +105,7 @@ pub fn store_password(service: &str, username: &str, password: &str) -> Option<S
         && entry.get_password().ok().as_deref() == Some(password)
     {
         let _ = fallback_delete(service, username);
+        legacy_delete(service, username);
         if get_password(service, username).as_deref() == Some(password) {
             return Some(StoreTarget::Keyring);
         }
@@ -75,6 +117,7 @@ pub fn store_password(service: &str, username: &str, password: &str) -> Option<S
     if let Ok(entry) = entry(service, username) {
         let _ = entry.delete_credential();
     }
+    legacy_delete(service, username);
     (get_password(service, username).as_deref() == Some(password)).then_some(StoreTarget::Fallback)
 }
 
@@ -96,6 +139,7 @@ pub fn delete_password(service: &str, username: &str) -> bool {
         Err(_) => true,
     };
     let fallback_gone = fallback_delete(service, username).is_ok();
+    legacy_delete(service, username);
     keyring_gone && fallback_gone
 }
 
