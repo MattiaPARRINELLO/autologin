@@ -347,6 +347,21 @@ plus récente te sera proposée.
 L'ancienne clé `include_prerelease = true` reste acceptée et équivaut à
 `channel = "beta"` si `channel` est absent.
 
+### Installation automatique
+
+CheckMate vérifie les mises à jour au démarrage puis toutes les 24 heures. Si
+une version est disponible, il l'installe silencieusement, sans redémarrer
+pendant un créneau de cours ni pendant une signature. L'application redémarre
+ensuite sur la nouvelle version.
+
+Pour garder la main et installer uniquement depuis le bouton du tableau de
+bord :
+
+```toml
+[updates]
+automatic = false
+```
+
 ### Mise à jour obligatoire
 
 Si une release impose une version minimale, CheckMate ne démarre pas la
