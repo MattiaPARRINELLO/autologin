@@ -478,6 +478,15 @@ fn show_dialog(title: &str, body: &str) -> bool {
 fn spawn_detached(mut command: std::process::Command) -> bool {
     match command.spawn() {
         Ok(mut child) => {
+            // Un binaire present mais incapable d'ouvrir une fenetre sort tout
+            // de suite : laisser une courte chance de le detecter et d'essayer
+            // le candidat suivant.
+            for _ in 0..5 {
+                if child.try_wait().ok().flatten().is_some() {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
