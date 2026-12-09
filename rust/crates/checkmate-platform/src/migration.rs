@@ -52,6 +52,9 @@ pub fn migrate(config_path: &Path, state_path: &Path) -> Result<Report, String> 
 /// Une sauvegarde partielle ne suffit pas : les deux fichiers doivent etre
 /// presents avant que le premier fichier vivant soit modifie.
 pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
+    if same_file(config_path, state_path) {
+        return Err("la configuration et l'etat doivent etre deux fichiers distincts".to_owned());
+    }
     let Some(stamp) = common_stamp(config_path, state_path) else {
         return Err("aucune sauvegarde complete a restaurer".to_owned());
     };
@@ -108,6 +111,13 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         .iter()
         .map(|(_, target)| (*target).to_path_buf())
         .collect())
+}
+
+fn same_file(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
 }
 
 fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
@@ -341,6 +351,16 @@ mod tests {
         rollback(&config, &state).expect("restauration");
         assert_eq!(lecture(&config), CONFIG_0_7);
         assert_eq!(lecture(&state), STATE_0_7);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_refuse_des_chemins_identiques() {
+        let (dir, config, state) = installation_0_7("chemins-identiques");
+        migrate(&config, &state).expect("migration");
+        let error = rollback(&config, &config).expect_err("chemins identiques");
+        assert!(error.contains("distincts"), "message : {error}");
+        assert_eq!(lecture(&config), CONFIG_0_7);
         let _ = fs::remove_dir_all(&dir);
     }
 
