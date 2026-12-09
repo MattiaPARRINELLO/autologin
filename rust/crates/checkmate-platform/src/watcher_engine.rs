@@ -93,7 +93,7 @@ impl BackgroundTasks {
 
     /// Installe une version disponible, hors creneau et hors signature.
     fn maybe_update(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
-        if !config.updates.enabled || !config.updates.automatic {
+        if !auto_update_allowed(config) {
             self.next_update = Instant::now() + UPDATE_INTERVAL;
             return;
         }
@@ -160,6 +160,11 @@ impl BackgroundTasks {
 
 /// Intervalle de verification des mises a jour.
 const UPDATE_INTERVAL: Duration = Duration::from_hours(24);
+
+/// Les betas sont des versions de test : jamais installees automatiquement.
+fn auto_update_allowed(config: &Config) -> bool {
+    config.updates.enabled && config.updates.automatic && config.updates.channel != "beta"
+}
 
 /// Lance l'installation silencieuse dans un processus separe.
 fn spawn_update(config_path: &std::path::Path) {
@@ -1066,4 +1071,22 @@ fn now_iso() -> String {
 fn format_moment(moment: PrimitiveDateTime) -> String {
     let pattern = format_description!("[day]/[month] [hour]:[minute]");
     moment.format(&pattern).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_update_allowed;
+    use checkmate_core::config::{DefaultPaths, default_config};
+
+    #[test]
+    fn les_betas_ne_sont_jamais_automatiques() {
+        let mut config = default_config(&DefaultPaths::placeholder(), "1.0.1");
+        config.updates.channel = "beta".to_owned();
+        config.updates.automatic = true;
+        assert!(!auto_update_allowed(&config));
+        config.updates.channel = "stable".to_owned();
+        assert!(auto_update_allowed(&config));
+        config.updates.automatic = false;
+        assert!(!auto_update_allowed(&config));
+    }
 }
