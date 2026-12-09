@@ -50,14 +50,40 @@ pub fn load_text(text: &str, require_password: bool) -> Result<Config, ConfigErr
     if !current.cesar.password.is_empty() {
         return Ok(current);
     }
-    config::load_config(
-        text,
-        &defaults,
-        checkmate_core::VERSION,
-        &|name| std::env::var(name).ok().or_else(|| legacy_env(name)),
-        &|service, username| credentials::get_password(service, username),
-        require_password,
-    )
+    if let Some(name) = password_env_name(text)
+        && legacy_env(&name).is_some()
+    {
+        return config::load_config(
+            text,
+            &defaults,
+            checkmate_core::VERSION,
+            &|name| std::env::var(name).ok().or_else(|| legacy_env(name)),
+            &|service, username| credentials::get_password(service, username),
+            require_password,
+        );
+    }
+    if require_password {
+        // Relancer avec la meme source pour produire le message d'erreur standard.
+        return config::load_config(
+            text,
+            &defaults,
+            checkmate_core::VERSION,
+            &|name| std::env::var(name).ok(),
+            &|service, username| credentials::get_password(service, username),
+            true,
+        );
+    }
+    Ok(current)
+}
+
+/// Nom de la variable d'environnement configuree, sans charger toute la config.
+fn password_env_name(text: &str) -> Option<String> {
+    let value: toml::Value = toml::from_str(text).ok()?;
+    value
+        .get("cesar")?
+        .get("password_env")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Lit une variable dans l'ancien fichier `env` de l'installation Python.
@@ -317,6 +343,16 @@ mod tests {
         assert!(saved.contains("# canal par défaut"));
         assert!(saved.contains("channel = \"beta\""));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lit_le_nom_de_variable_de_mot_de_passe() {
+        let text = "[cesar]\npassword_env = \"CHECKMATE_PASSWORD\"\n";
+        assert_eq!(
+            password_env_name(text).as_deref(),
+            Some("CHECKMATE_PASSWORD")
+        );
+        assert_eq!(password_env_name("[cesar]\nusername = \"x\"\n"), None);
     }
 
     #[test]
