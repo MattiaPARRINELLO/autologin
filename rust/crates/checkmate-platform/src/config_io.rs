@@ -38,6 +38,18 @@ pub fn load_with(path: &Path, require_password: bool) -> Result<Config, ConfigEr
 /// Charge la configuration depuis un texte deja lu.
 pub fn load_text(text: &str, require_password: bool) -> Result<Config, ConfigError> {
     let defaults = crate::paths::config_defaults();
+    let current = config::load_config(
+        text,
+        &defaults,
+        checkmate_core::VERSION,
+        &|name| std::env::var(name).ok(),
+        &|service, username| credentials::get_password(service, username),
+        false,
+    )?;
+    // Le fichier `env` Python ne sert que si aucun mot de passe courant n'existe.
+    if !current.cesar.password.is_empty() {
+        return Ok(current);
+    }
     config::load_config(
         text,
         &defaults,
