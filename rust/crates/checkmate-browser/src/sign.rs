@@ -13,6 +13,7 @@ use checkmate_core::setup::SignaturePoint;
 use checkmate_core::signature;
 use chromiumoxide::element::Element;
 use chromiumoxide::page::Page;
+use serde_json::json;
 
 use crate::confirm;
 use crate::diagnostics::Diagnostics;
@@ -35,6 +36,10 @@ pub const CONFIRM_RETRY_DELAY: Duration = Duration::from_secs(3);
 pub const RELOAD_VERIFY_DELAY: Duration = Duration::from_secs(1);
 /// Delai de connexion après navigation.
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
+/// Delai d'apparition du conteneur de calendrier.
+pub const CALENDAR_TIMEOUT: Duration = Duration::from_secs(10);
+/// Stabilisation apres le conteneur, avant de conclure a l'absence du bouton.
+pub const CALENDAR_SETTLE: Duration = Duration::from_secs(1);
 
 /// Selecteurs qui prouvent que la page CESAR est utilisable.
 const READY_SELECTORS: [&str; 2] = [".toastui-calendar-day-view", "div.toastui-calendar-layout"];
@@ -104,7 +109,7 @@ struct Failure {
 pub async fn sign(options: &SignOptions) -> Result<Outcome, SignError> {
     let points =
         signature::load(&options.config.signature.file).map_err(|error| SignError::new(error.0))?;
-    let executable = executable(options)?;
+    let executable = executable(options).await?;
     let mut retried = false;
     loop {
         match attempt(options, &executable, &points).await {
@@ -118,7 +123,7 @@ pub async fn sign(options: &SignOptions) -> Result<Outcome, SignError> {
     }
 }
 
-fn executable(options: &SignOptions) -> Result<PathBuf, SignError> {
+async fn executable(options: &SignOptions) -> Result<PathBuf, SignError> {
     if let Some(configured) = &options.config.watcher.executable_path {
         let path = PathBuf::from(configured);
         if path.is_file() {
@@ -129,7 +134,13 @@ fn executable(options: &SignOptions) -> Result<PathBuf, SignError> {
             path.display()
         )));
     }
-    download::ensure(&options.chromium_root).map_err(|error| SignError::new(error.0))
+    let root = options.chromium_root.clone();
+    tokio::task::spawn_blocking(move || download::ensure(&root))
+        .await
+        .map_err(|error| {
+            SignError::new(format!("installation du navigateur interrompue : {error}"))
+        })?
+        .map_err(|error| SignError::new(error.0))
 }
 
 async fn attempt(
@@ -177,6 +188,14 @@ async fn run_session(
         login(session, options).await?;
         open_dashboard(session, options).await?;
     }
+    // Le calendrier est interactif avant d'avoir rendu les donnees du creneau :
+    // attendre son conteneur evite de conclure a tort que le bouton est absent.
+    let calendar: Vec<String> = READY_SELECTORS
+        .iter()
+        .map(|selector| (*selector).to_owned())
+        .collect();
+    let _ = session::wait_visible(page, &calendar, CALENDAR_TIMEOUT).await;
+    tokio::time::sleep(CALENDAR_SETTLE).await;
     let buttons = &options.config.selectors.attendance_button;
     let Ok(selector) = session::wait_visible(page, buttons, session::FIND_TIMEOUT).await else {
         return Ok(Outcome::absent());
@@ -223,6 +242,12 @@ async fn login_required(page: &Page, options: &SignOptions) -> Result<bool, Brow
 async fn login(session: &BrowserSession, options: &SignOptions) -> Result<(), BrowserError> {
     let page = &session.page;
     session::navigate(page, &options.config.cesar.login_url()).await?;
+    let current = session::current_url(page).await;
+    if !same_origin(&current, &options.config.cesar.base_url) {
+        return Err(BrowserError::new(format!(
+            "page de connexion hors origine CESAR refusee : {current}"
+        )));
+    }
     let user = session::wait_visible(
         page,
         &options.config.selectors.login_username,
@@ -262,11 +287,46 @@ async fn fill(page: &Page, selector: &str, value: &str) -> Result<(), BrowserErr
         .click()
         .await
         .map_err(|error| BrowserError::new(format!("champ de connexion refusé : {error}")))?;
-    element
-        .type_str(value)
-        .await
-        .map_err(|error| BrowserError::new(format!("saisie du champ impossible : {error}")))?;
+    let filled = session::evaluate(page, FILL_JS, vec![json!(selector), json!(value)]).await?;
+    if filled.as_bool() != Some(true) {
+        return Err(BrowserError::new("saisie du champ impossible"));
+    }
     Ok(())
+}
+
+/// Remplace la valeur du champ sans passer par la table de clavier US.
+const FILL_JS: &str = "function(selector, value) {
+  const element = document.querySelector(selector);
+  if (!element) return false;
+  element.focus();
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(element, value);
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+  element.dispatchEvent(new Event('change', { bubbles: true }));
+  return element.value === value;
+}";
+
+/// Compare le schema, l'hote et le port de deux URL absolues.
+fn same_origin(left: &str, right: &str) -> bool {
+    origin_parts(left) == origin_parts(right)
+}
+
+fn origin_parts(url: &str) -> Option<(String, String, Option<u16>)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "https" => Some(443),
+        "http" => Some(80),
+        _ => return None,
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, value)) if value.chars().all(|c| c.is_ascii_digit()) && !value.is_empty() => {
+            (host, value.parse::<u16>().ok().or(default_port))
+        }
+        _ => (authority, default_port),
+    };
+    Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase(), port))
 }
 
 async fn sign_canvas(
@@ -302,8 +362,10 @@ async fn sign_canvas(
     let save =
         session::wait_visible(page, &options.config.selectors.signature_save, SAVE_TIMEOUT).await?;
     overlay::remove(page).await?;
-    click_save(page, &save).await?;
+    // Une erreur pendant ce clic ne prouve pas que le site n'a rien recu : ne
+    // jamais rejouer toute la signature apres l'avoir tente.
     *after_confirmation = true;
+    click_save(page, &save).await?;
     let confirmation = confirm_after_click(page, options, &previous).await?;
     if !confirm::is_success(&confirmation) {
         return Err(BrowserError::new(format!(
