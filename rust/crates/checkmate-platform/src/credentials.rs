@@ -69,11 +69,12 @@ pub fn store_password(service: &str, username: &str, password: &str) -> Option<S
         }
     }
     // Une ancienne valeur du trousseau survivrait au repli et resterait lue en
-    // priorite : la supprimer avant d'annoncer que le repli prend le relais.
+    // priorite. La supprimer seulement apres l'ecriture du repli : un echec de
+    // ce dernier laisse le mot de passe precedent intact.
+    fallback_set(service, username, password).ok()?;
     if let Ok(entry) = entry(service, username) {
         let _ = entry.delete_credential();
     }
-    fallback_set(service, username, password).ok()?;
     (get_password(service, username).as_deref() == Some(password)).then_some(StoreTarget::Fallback)
 }
 
