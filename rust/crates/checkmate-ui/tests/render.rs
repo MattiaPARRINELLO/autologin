@@ -357,14 +357,27 @@ fn echap_ferme_la_modale_au_clavier(cx: &mut TestAppContext) {
 #[gpui::test]
 fn le_focus_se_deplace_au_clavier(cx: &mut TestAppContext) {
     let (view, visual) = harness(cx);
+    view.update(&mut visual.cx, |app, cx| {
+        // Un creneau ouvert affiche l'action de premier plan « Pointer », ce qui
+        // donne une cible observable en plus de Parametres.
+        app.state.status = Loadable::Ready(StatusSnapshot {
+            mode: "open".to_owned(),
+            ..StatusSnapshot::default()
+        });
+        app.state.ensure_focus();
+        cx.notify();
+    });
     draw(visual);
     let focus = view.read_with(&visual.cx, |app, _| app.focus_handle());
     visual.update(|window, _| window.focus(&focus));
     visual.simulate_keystrokes("tab");
     view.update(&mut visual.cx, |app, _| {
-        // Le statut de reference est « signed » : aucune action de premier plan,
-        // donc Tab reste sur le bouton Parametres qui est la seule cible.
-        assert_eq!(app.state.focus, checkmate_ui::state::FocusId::OpenSettings);
+        assert_eq!(
+            app.state.focus,
+            checkmate_ui::state::FocusId::DashboardAction(
+                checkmate_core::actions::ActionKind::MarkSigned
+            )
+        );
     });
 }
 
