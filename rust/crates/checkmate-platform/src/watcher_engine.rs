@@ -47,27 +47,36 @@ const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
 /// Intervalle de lecture des messages diffuses par le tableau de bord.
 const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Lit les messages diffuses et les notifie, y compris pendant une pause.
-struct BroadcastPoller {
+/// Taches de fond : messages diffuses et mise a jour automatique.
+struct BackgroundTasks {
     client: Http,
-    next_at: Instant,
     notify_enabled: bool,
+    config_path: std::path::PathBuf,
+    next_broadcast: Instant,
+    next_update: Instant,
 }
 
-impl BroadcastPoller {
-    fn new(notify_enabled: bool) -> Self {
+impl BackgroundTasks {
+    fn new(notify_enabled: bool, config_path: std::path::PathBuf) -> Self {
         Self {
             client: Http::default_client(),
-            next_at: Instant::now(),
             notify_enabled,
+            config_path,
+            next_broadcast: Instant::now(),
+            next_update: Instant::now(),
         }
     }
 
-    fn maybe_check(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
-        if Instant::now() < self.next_at {
+    fn maybe_run(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        self.maybe_broadcast(config, state, logger);
+        self.maybe_update(config, state, logger);
+    }
+
+    fn maybe_broadcast(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        if Instant::now() < self.next_broadcast {
             return;
         }
-        self.next_at = Instant::now() + BROADCAST_INTERVAL;
+        self.next_broadcast = Instant::now() + BROADCAST_INTERVAL;
         // Recharger avant d'ecrire : pendant une pause, une autre instance peut
         // avoir pose `stop_requested` que la sauvegarde ecraserait.
         let _ = state.reload();
@@ -82,7 +91,46 @@ impl BroadcastPoller {
         }
     }
 
-    /// Attend en verifiant les messages, meme si le delai est long.
+    /// Installe une version disponible, hors creneau et hors signature.
+    fn maybe_update(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        if !config.updates.enabled || !config.updates.automatic {
+            self.next_update = Instant::now() + UPDATE_INTERVAL;
+            return;
+        }
+        if Instant::now() < self.next_update {
+            return;
+        }
+        if state.meta("signing_started_at").is_some() {
+            self.next_update = Instant::now() + Duration::from_mins(30);
+            return;
+        }
+        if config.schedule.active_window(local_now()).is_some() {
+            // Ne jamais redemarrer pendant un creneau de cours.
+            self.next_update = Instant::now() + Duration::from_hours(1);
+            return;
+        }
+        let Ok(releases) =
+            releases_io::releases(&self.client, &paths::default_releases_cache_file())
+        else {
+            self.next_update = Instant::now() + Duration::from_hours(1);
+            return;
+        };
+        let policy =
+            policy::update_policy(checkmate_core::VERSION, &config.updates.channel, &releases);
+        let Some(target) = policy.install_target() else {
+            self.next_update = Instant::now() + UPDATE_INTERVAL;
+            return;
+        };
+        logger.info(
+            "mise a jour",
+            &format!("installation automatique de {}", target.version_text()),
+        );
+        // Reessayer plus tard si l'installation echoue ou est reportee.
+        self.next_update = Instant::now() + Duration::from_hours(6);
+        spawn_update(&self.config_path);
+    }
+
+    /// Attend en verifiant les messages et les mises a jour.
     fn sleep_polling(
         &mut self,
         seconds: f64,
@@ -97,14 +145,41 @@ impl BroadcastPoller {
             if remaining.is_zero() {
                 return;
             }
-            self.maybe_check(config, state, logger);
-            let until_check = self.next_at.saturating_duration_since(Instant::now());
-            let chunk = remaining.min(until_check).min(Duration::from_secs(30));
+            self.maybe_run(config, state, logger);
+            let next_wake = self
+                .next_broadcast
+                .min(self.next_update)
+                .saturating_duration_since(Instant::now());
+            let chunk = remaining.min(next_wake).min(Duration::from_secs(30));
             if !chunk.is_zero() {
                 sleep_seconds(chunk.as_secs_f64(), stop);
             }
         }
     }
+}
+
+/// Intervalle de verification des mises a jour.
+const UPDATE_INTERVAL: Duration = Duration::from_hours(24);
+
+/// Lance l'installation silencieuse dans un processus separe.
+fn spawn_update(config_path: &std::path::Path) {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = std::process::Command::new(executable);
+    command
+        .args(["update", "now", "--yes", "--automatic", "--path"])
+        .arg(config_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::hide_console(&mut command);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let _ = command.spawn();
 }
 
 /// Point d'entree de la boucle. Rend le code de sortie du processus.
@@ -145,7 +220,10 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     }
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
-    let mut broadcasts = BroadcastPoller::new(config.notifications.enabled && !options.dry_run);
+    let mut background = BackgroundTasks::new(
+        config.notifications.enabled && !options.dry_run,
+        options.config_path.clone(),
+    );
     if !options.dry_run
         && let Some(note) =
             release_notes_io::prepare_celebration(state.state_mut(), checkmate_core::VERSION)
@@ -244,7 +322,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 started_at,
                 Some(&blocked),
             );
-            broadcasts.sleep_polling(
+            background.sleep_polling(
                 engine::BLOCKED_POLL_SECONDS,
                 &stop,
                 &config,
@@ -284,7 +362,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             tray.as_mut(),
             logger,
             &mut state,
-            &mut broadcasts,
+            &mut background,
         );
         if stop.load(Ordering::Relaxed) {
             return stop_exit_code(sigint.load(Ordering::Relaxed));
@@ -305,7 +383,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         // StateStore : sans relecture, la boucle garde son instantane et ne
         // voit jamais le creneau marque.
         let _ = state.reload();
-        broadcasts.maybe_check(&config, &mut state, logger);
+        background.maybe_run(&config, &mut state, logger);
         if state.meta("stop_requested") == Some("1") {
             logger.info("watcher", "arrêt demandé par l'interface");
             // Sans effacement, un service relancé automatiquement s'arreterait
@@ -341,7 +419,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 tray.as_mut(),
                 logger,
                 &mut state,
-                &mut broadcasts,
+                &mut background,
             );
             continue;
         }
@@ -362,7 +440,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                     } else {
                         poll_seconds(&config)
                     };
-                    broadcasts.sleep_polling(attente, &stop, &config, &mut state, logger);
+                    background.sleep_polling(attente, &stop, &config, &mut state, logger);
                     continue;
                 }
             }
@@ -455,7 +533,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         if options.once {
             return 0;
         }
-        broadcasts.sleep_polling(poll_seconds(&config), &stop, &config, &mut state, logger);
+        background.sleep_polling(poll_seconds(&config), &stop, &config, &mut state, logger);
     }
 }
 
@@ -736,14 +814,14 @@ fn wait_for_new_window(
     tray: Option<&mut TrayGuard>,
     logger: &Logger,
     state: &mut StateStore,
-    broadcasts: &mut BroadcastPoller,
+    background: &mut BackgroundTasks,
 ) {
     let mut tray = tray;
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        broadcasts.maybe_check(config, state, logger);
+        background.maybe_run(config, state, logger);
         let now = local_now();
         let schedule = &config.schedule;
         let changed = match current_key {

@@ -313,6 +313,31 @@ pub fn update_now(
     Ok(release.version_text())
 }
 
+/// Comme `update_now`, mais renonce si un creneau a commence pendant le
+/// telechargement. Utilise pour les installations automatiques.
+pub fn update_now_respecting_schedule(
+    config: &Config,
+    client: &Http,
+    cache_path: &Path,
+) -> Result<String, UpdateError> {
+    let (release, archive) = prepare(config, client, cache_path)?;
+    if schedule_active(config) {
+        return Err(UpdateError(
+            "un creneau est en cours, installation reportee".to_owned(),
+        ));
+    }
+    install(&archive, None)?;
+    Ok(release.version_text())
+}
+
+fn schedule_active(config: &Config) -> bool {
+    let Ok(now) = time::OffsetDateTime::now_local() else {
+        return false;
+    };
+    let moment = time::PrimitiveDateTime::new(now.date(), now.time());
+    config.schedule.active_window(moment).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
