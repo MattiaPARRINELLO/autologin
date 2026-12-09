@@ -20,6 +20,7 @@ use checkmate_core::updates::Release;
 use time::PrimitiveDateTime;
 use time::macros::format_description;
 
+use crate::broadcast_io;
 use crate::cesar_http::CesarHttp;
 use crate::config_io;
 use crate::instance::{self, Acquisition};
@@ -43,6 +44,41 @@ pub struct Options {
 }
 
 const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
+/// Intervalle de lecture des messages diffuses par le tableau de bord.
+const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Lit les messages diffuses et les notifie, y compris pendant une pause.
+struct BroadcastPoller {
+    client: Http,
+    next_at: Instant,
+    notify_enabled: bool,
+}
+
+impl BroadcastPoller {
+    fn new(notify_enabled: bool) -> Self {
+        Self {
+            client: Http::default_client(),
+            next_at: Instant::now(),
+            notify_enabled,
+        }
+    }
+
+    fn maybe_check(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        if Instant::now() < self.next_at {
+            return;
+        }
+        self.next_at = Instant::now() + BROADCAST_INTERVAL;
+        let messages =
+            broadcast_io::check_broadcast(&self.client, config, state, self.notify_enabled);
+        for message in messages {
+            logger.info(
+                "diffusion",
+                &format!("message {} : {}", message.id, message.title),
+            );
+            notify(config, &message.title, &message.text, NoticeUrgency::Normal);
+        }
+    }
+}
 
 /// Point d'entree de la boucle. Rend le code de sortie du processus.
 #[allow(clippy::too_many_lines)]
@@ -82,6 +118,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     }
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
+    let mut broadcasts = BroadcastPoller::new(config.notifications.enabled && !options.dry_run);
     if !options.dry_run
         && let Some(note) =
             release_notes_io::prepare_celebration(state.state_mut(), checkmate_core::VERSION)
@@ -213,6 +250,8 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             &stop,
             tray.as_mut(),
             logger,
+            &mut state,
+            &mut broadcasts,
         );
         if stop.load(Ordering::Relaxed) {
             return stop_exit_code(sigint.load(Ordering::Relaxed));
@@ -233,6 +272,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         // StateStore : sans relecture, la boucle garde son instantane et ne
         // voit jamais le creneau marque.
         let _ = state.reload();
+        broadcasts.maybe_check(&config, &mut state, logger);
         if state.meta("stop_requested") == Some("1") {
             logger.info("watcher", "arrêt demandé par l'interface");
             // Sans effacement, un service relancé automatiquement s'arreterait
@@ -267,6 +307,8 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 &stop,
                 tray.as_mut(),
                 logger,
+                &mut state,
+                &mut broadcasts,
             );
             continue;
         }
@@ -660,12 +702,15 @@ fn wait_for_new_window(
     stop: &AtomicBool,
     tray: Option<&mut TrayGuard>,
     logger: &Logger,
+    state: &mut StateStore,
+    broadcasts: &mut BroadcastPoller,
 ) {
     let mut tray = tray;
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
         }
+        broadcasts.maybe_check(config, state, logger);
         let now = local_now();
         let schedule = &config.schedule;
         let changed = match current_key {

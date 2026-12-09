@@ -67,6 +67,7 @@ pub fn check_broadcast(
     if state.meta(INITIALIZED_KEY) != Some(INITIALIZED_VALUE) {
         let _ = state.set_meta(LAST_ID_KEY, broadcast::newest_id(&messages).to_string());
         let _ = state.set_meta(INITIALIZED_KEY, INITIALIZED_VALUE);
+        let _ = state.save();
         return Vec::new();
     }
     if !notify {
@@ -76,9 +77,13 @@ pub fn check_broadcast(
         .into_iter()
         .take(MAX_NOTICES)
         .collect();
+    if pending.is_empty() {
+        return pending;
+    }
     for message in &pending {
         let _ = state.set_meta(LAST_ID_KEY, message.id.to_string());
     }
+    let _ = state.save();
     pending
 }
 
