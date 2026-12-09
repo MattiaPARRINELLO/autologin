@@ -71,8 +71,12 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         }
         prepared.push(temporary);
     }
-    let mut originals = Vec::new();
+    let mut originals: Vec<(Option<PathBuf>, PathBuf)> = Vec::new();
     for (_, target) in &pairs {
+        if !target.exists() {
+            originals.push((None, (*target).to_path_buf()));
+            continue;
+        }
         let original = side_path(target, "original", stamp);
         if let Err(error) = fs::rename(target, &original) {
             restore_originals(&originals);
@@ -82,7 +86,7 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
                 target.display()
             ));
         }
-        originals.push((original, (*target).to_path_buf()));
+        originals.push((Some(original), (*target).to_path_buf()));
     }
     for ((_, target), temporary) in pairs.iter().zip(&prepared) {
         if let Err(error) = fs::rename(temporary, target) {
@@ -96,7 +100,9 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         }
     }
     for (original, _) in &originals {
-        let _ = fs::remove_file(original);
+        if let Some(original) = original {
+            let _ = fs::remove_file(original);
+        }
     }
     Ok(pairs
         .iter()
@@ -104,9 +110,16 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         .collect())
 }
 
-fn restore_originals(originals: &[(PathBuf, PathBuf)]) {
+fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
     for (original, target) in originals {
-        let _ = fs::rename(original, target);
+        match original {
+            Some(original) => {
+                let _ = fs::rename(original, target);
+            }
+            None => {
+                let _ = fs::remove_file(target);
+            }
+        }
     }
 }
 
@@ -312,6 +325,18 @@ mod tests {
         migrate(&config, &state).expect("migration");
         fs::write(&config, "modifiee").expect("config modifiee");
         fs::write(&state, "modifie").expect("etat modifie");
+
+        rollback(&config, &state).expect("restauration");
+        assert_eq!(lecture(&config), CONFIG_0_7);
+        assert_eq!(lecture(&state), STATE_0_7);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_recree_un_fichier_vivant_absent() {
+        let (dir, config, state) = installation_0_7("vivant-absent");
+        migrate(&config, &state).expect("migration");
+        fs::remove_file(&state).expect("etat supprime");
 
         rollback(&config, &state).expect("restauration");
         assert_eq!(lecture(&config), CONFIG_0_7);
