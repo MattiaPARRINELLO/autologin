@@ -235,6 +235,8 @@ pub struct NotificationConfig {
 pub struct UpdatesConfig {
     pub enabled: bool,
     pub channel: String,
+    /// Installe les mises a jour trouvees sans demander confirmation.
+    pub automatic: bool,
 }
 
 /// Statistiques anonymes.
@@ -279,6 +281,7 @@ fn default_updates(enabled: bool, version: &str) -> UpdatesConfig {
     UpdatesConfig {
         enabled,
         channel: default_channel(version),
+        automatic: true,
     }
 }
 
@@ -758,6 +761,7 @@ fn load_updates(root: &toml::Table, version: &str) -> Result<UpdatesConfig, Conf
     Ok(UpdatesConfig {
         enabled: boolean(raw, "enabled", true)?,
         channel: parse_updates_channel(raw, version)?,
+        automatic: boolean(raw, "automatic", true)?,
     })
 }
 
@@ -1008,6 +1012,7 @@ pub fn config_to_toml(
                 "channel",
                 toml::Value::String(config.updates.channel.clone()),
             ),
+            ("automatic", toml::Value::Boolean(config.updates.automatic)),
         ]),
     );
     root.insert(
@@ -1244,6 +1249,7 @@ fn patch_updates(doc: &mut toml_edit::DocumentMut, config: &Config) {
     };
     set_bool(table, "enabled", config.updates.enabled);
     set_string(table, "channel", &config.updates.channel);
+    set_bool(table, "automatic", config.updates.automatic);
 }
 
 fn patch_analytics(doc: &mut toml_edit::DocumentMut, config: &Config) {
@@ -1314,6 +1320,14 @@ mod tests {
             "button.buttonPresent"
         );
         assert_eq!(config.updates.channel, "beta");
+        assert!(config.updates.automatic);
+    }
+
+    #[test]
+    fn la_mise_a_jour_automatique_peut_etre_coupee() {
+        let text = format!("{MINIMAL}[updates]\nautomatic = false\n");
+        let config = load(&text).expect("config");
+        assert!(!config.updates.automatic);
     }
 
     #[test]
