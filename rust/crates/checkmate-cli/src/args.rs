@@ -335,7 +335,7 @@ fn watchdog(args: &WatchdogArgs) -> i32 {
                 .status()
                 .is_ok_and(|status| status.success())
         {
-            return wait_for_engine();
+            return wait_for_engine(None);
         }
     }
     let mut command = std::process::Command::new(executable);
@@ -347,17 +347,35 @@ fn watchdog(args: &WatchdogArgs) -> i32 {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     checkmate_platform::hide_console(&mut command);
-    let _ = command.spawn();
-    wait_for_engine()
+    let Ok(mut child) = command.spawn() else {
+        return report_start_failure();
+    };
+    wait_for_engine(Some(&mut child))
 }
 
-fn wait_for_engine() -> i32 {
-    for _ in 0..20 {
-        if checkmate_platform::instance::watcher_alive() {
-            return 0;
+/// Attend que le moteur soit stable, pas seulement son socket d'instance.
+fn wait_for_engine(mut child: Option<&mut std::process::Child>) -> i32 {
+    let mut stable_since: Option<std::time::Instant> = None;
+    for _ in 0..80 {
+        if let Some(child) = child.as_mut()
+            && let Ok(Some(_status)) = child.try_wait()
+        {
+            break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if checkmate_platform::instance::watcher_alive() {
+            let since = stable_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= std::time::Duration::from_secs(3) {
+                return 0;
+            }
+        } else {
+            stable_since = None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
     }
+    report_start_failure()
+}
+
+fn report_start_failure() -> i32 {
     let notice = checkmate_platform::notify::Notice::new(
         "CheckMate ne demarre pas",
         "La surveillance n'a pas pu demarrer. Ouvre CheckMate pour voir l'erreur.",
