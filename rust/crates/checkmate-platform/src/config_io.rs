@@ -38,14 +38,71 @@ pub fn load_with(path: &Path, require_password: bool) -> Result<Config, ConfigEr
 /// Charge la configuration depuis un texte deja lu.
 pub fn load_text(text: &str, require_password: bool) -> Result<Config, ConfigError> {
     let defaults = crate::paths::config_defaults();
-    config::load_config(
+    let current = config::load_config(
         text,
         &defaults,
         checkmate_core::VERSION,
         &|name| std::env::var(name).ok(),
         &|service, username| credentials::get_password(service, username),
-        require_password,
-    )
+        false,
+    )?;
+    // Le fichier `env` Python ne sert que si aucun mot de passe courant n'existe.
+    if !current.cesar.password.is_empty() {
+        return Ok(current);
+    }
+    if let Some(name) = password_env_name(text)
+        && legacy_env(&name).is_some()
+    {
+        return config::load_config(
+            text,
+            &defaults,
+            checkmate_core::VERSION,
+            &|name| std::env::var(name).ok().or_else(|| legacy_env(name)),
+            &|service, username| credentials::get_password(service, username),
+            require_password,
+        );
+    }
+    if require_password {
+        // Relancer avec la meme source pour produire le message d'erreur standard.
+        return config::load_config(
+            text,
+            &defaults,
+            checkmate_core::VERSION,
+            &|name| std::env::var(name).ok(),
+            &|service, username| credentials::get_password(service, username),
+            true,
+        );
+    }
+    Ok(current)
+}
+
+/// Nom de la variable d'environnement configuree, sans charger toute la config.
+fn password_env_name(text: &str) -> Option<String> {
+    let value: toml::Value = toml::from_str(text).ok()?;
+    value
+        .get("cesar")?
+        .get("password_env")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Lit une variable dans l'ancien fichier `env` de l'installation Python.
+fn legacy_env(name: &str) -> Option<String> {
+    legacy_env_at(&crate::paths::config_dir().join("env"), name)
+}
+
+fn legacy_env_at(path: &std::path::Path, name: &str) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != name {
+            continue;
+        }
+        return Some(value.trim().trim_matches('"').to_owned());
+    }
+    None
 }
 
 /// Ecrit la configuration, secret inclus si demande.
@@ -285,6 +342,29 @@ mod tests {
         assert!(saved.contains("# intervalle court"));
         assert!(saved.contains("# canal par défaut"));
         assert!(saved.contains("channel = \"beta\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lit_le_nom_de_variable_de_mot_de_passe() {
+        let text = "[cesar]\npassword_env = \"CHECKMATE_PASSWORD\"\n";
+        assert_eq!(
+            password_env_name(text).as_deref(),
+            Some("CHECKMATE_PASSWORD")
+        );
+        assert_eq!(password_env_name("[cesar]\nusername = \"x\"\n"), None);
+    }
+
+    #[test]
+    fn lit_l_ancien_fichier_env() {
+        let dir = directory("legacy-env");
+        let path = dir.join("env");
+        fs::write(&path, "AUTRE=1\nCHECKMATE_PASSWORD=\"secret\"\n").expect("ecriture");
+        assert_eq!(
+            legacy_env_at(&path, "CHECKMATE_PASSWORD").as_deref(),
+            Some("secret")
+        );
+        assert_eq!(legacy_env_at(&path, "INCONNUE"), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
