@@ -5,7 +5,16 @@
 //! manque, une fenetre de confirmation s'affiche et l'absence est journalisee,
 //! sans nouvelle tentative en boucle.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use notify_rust::{Notification, Urgency};
+
+/// Identifiants de notification par titre, pour remplacer au lieu d'empiler.
+fn last_ids() -> &'static Mutex<HashMap<String, u32>> {
+    static IDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    IDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// Urgence d'une notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -102,10 +111,28 @@ pub enum NotifyOutcome {
 
 /// Envoie une notification sans attendre un clic.
 pub fn send(notice: &Notice) -> NotifyOutcome {
-    match build(notice).show() {
+    match show_registered(notice) {
         Ok(_handle) => NotifyOutcome::Shown,
         Err(error) => unavailable(notice, &error.to_string()),
     }
+}
+
+/// Affiche la notification en remplacant la precedente de meme titre.
+fn show_registered(notice: &Notice) -> notify_rust::error::Result<notify_rust::NotificationHandle> {
+    let key = notice.title.clone();
+    let previous = last_ids()
+        .lock()
+        .ok()
+        .and_then(|ids| ids.get(&key).copied());
+    let mut notification = build(notice);
+    if let Some(id) = notice.replace_id.or(previous) {
+        notification.id(id);
+    }
+    let handle = notification.show()?;
+    if let Ok(mut ids) = last_ids().lock() {
+        ids.insert(key, handle.id());
+    }
+    Ok(handle)
 }
 
 /// Envoie une notification puis attend l'action sur Windows.
@@ -114,7 +141,7 @@ pub fn send(notice: &Notice) -> NotifyOutcome {
 /// suffit et l'appelant garde son propre cycle de vie.
 #[cfg(target_os = "windows")]
 pub fn send_and_wait(notice: &Notice) -> NotifyOutcome {
-    match build(notice).show() {
+    match show_registered(notice) {
         Ok(handle) => {
             if notice.action.is_some() {
                 handle.wait_for_action(|action| {
@@ -143,9 +170,6 @@ fn build(notice: &Notice) -> Notification {
         .appname(checkmate_core::NAME)
         .icon("dialog-information")
         .urgency(notice.urgency.to_notify());
-    if let Some(id) = notice.replace_id {
-        notification.id(id);
-    }
     if let Some((id, label)) = &notice.action {
         notification.action(id, label);
     }
@@ -158,6 +182,11 @@ fn unavailable(notice: &Notice, reason: &str) -> NotifyOutcome {
     crate::log::warn(&format!(
         "service de notification indisponible ({reason}), repli sur une fenêtre"
     ));
+    // Un exces de notifications similaires est un throttling du bureau : ouvrir
+    // une fenetre de repli pour chaque evenement saturerait l'ecran et le moteur.
+    if reason.contains("ExcessNotificationGeneration") || reason.contains("too many similar") {
+        return NotifyOutcome::Unavailable(reason.to_owned());
+    }
     if show_dialog(&notice.title, &notice.body) {
         return NotifyOutcome::FallbackShown;
     }
@@ -456,20 +485,30 @@ fn show_dialog(title: &str, body: &str) -> bool {
         ("xmessage", vec!["-center", body]),
     ];
     for (binary, arguments) in attempts {
-        let Ok(child) = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .args(&arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-        else {
-            continue;
-        };
-        if child.success() {
+            .stderr(Stdio::null());
+        if spawn_detached(command) {
             return true;
         }
     }
     false
+}
+
+/// Lance une fenetre sans bloquer la boucle de surveillance.
+fn spawn_detached(mut command: std::process::Command) -> bool {
+    match command.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -489,10 +528,7 @@ fn show_dialog(title: &str, body: &str) -> bool {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         crate::hide_console(&mut command);
-        let Ok(status) = command.status() else {
-            continue;
-        };
-        if status.success() {
+        if spawn_detached(command) {
             return true;
         }
     }
@@ -508,13 +544,13 @@ fn show_dialog(title: &str, body: &str) -> bool {
         applescript(body),
         applescript(title)
     );
-    Command::new("osascript")
+    let mut command = Command::new("osascript");
+    command
         .args(["-e", &script])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    spawn_detached(command)
 }
 
 #[cfg(target_os = "macos")]
