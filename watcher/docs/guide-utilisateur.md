@@ -246,9 +246,10 @@ locale, sans créer de fenêtre.
 ## Messages de l'équipe
 
 Le mainteneur peut diffuser un court message à toutes les installations :
-annonce, panne CESAR, clin d'œil. CheckMate regarde ce canal au démarrage puis
-toutes les 5 minutes, et notifie seulement les messages qu'il n'a pas encore
-montrés. Un message déjà affiché ne revient pas après un redémarrage.
+annonce, panne CESAR, clin d'œil. CheckMate regarde ce canal au démarrage,
+toutes les minutes, et aussi pendant une pause ou hors plage. Il notifie
+seulement les messages qu'il n'a pas encore montrés. Un message déjà affiché ne
+revient pas après un redémarrage.
 
 Le canal est public et ne transmet aucune donnée personnelle : l'application ne
 fait que lire la liste des messages. Pour le couper :
