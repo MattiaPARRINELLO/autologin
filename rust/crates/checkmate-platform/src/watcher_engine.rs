@@ -68,6 +68,9 @@ impl BroadcastPoller {
             return;
         }
         self.next_at = Instant::now() + BROADCAST_INTERVAL;
+        // Recharger avant d'ecrire : pendant une pause, une autre instance peut
+        // avoir pose `stop_requested` que la sauvegarde ecraserait.
+        let _ = state.reload();
         let messages =
             broadcast_io::check_broadcast(&self.client, config, state, self.notify_enabled);
         for message in messages {
