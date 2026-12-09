@@ -176,7 +176,11 @@ fn is_loopback_url(url: &str) -> bool {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     let host = authority.split(':').next().unwrap_or(authority);
-    host == "localhost" || host == "127.0.0.1" || host == "::1" || host.starts_with("127.")
+    if host == "localhost" {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 /// URL courante, sans erreur bloquante pour les messages.

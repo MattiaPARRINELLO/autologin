@@ -378,7 +378,11 @@ fn split_authority(authority: &str) -> Result<(String, Option<u16>), TransportEr
 }
 
 fn is_loopback(host: &str) -> bool {
-    host == "localhost" || host == "::1" || host == "127.0.0.1" || host.starts_with("127.")
+    if host == "localhost" {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 /// Hote d'une URL absolue, sans port ni identifiants.
@@ -480,7 +484,9 @@ mod tests {
     fn http_reste_limite_a_la_boucle_locale() {
         assert!(is_loopback("localhost"));
         assert!(is_loopback("127.0.0.1"));
+        assert!(is_loopback("127.0.0.2"));
         assert!(is_loopback("::1"));
+        assert!(!is_loopback("127.cesar.example.fr"));
         assert!(!is_loopback("cesar.example.fr"));
     }
 }
