@@ -50,7 +50,8 @@ pub enum Acquisition {
     Primary(InstanceGuard),
     /// Une autre instance possede deja la fenetre.
     Existing,
-    /// Aucun port n'est disponible, le lancement continue sans verrou.
+    /// Aucun port n'est disponible pour une raison autre qu'une instance
+    /// existante ; le moteur doit s'arreter, l'interface peut continuer.
     Unavailable,
 }
 
@@ -174,16 +175,21 @@ fn ports_for_base(base: u16, seed: &str) -> Vec<u16> {
 
 fn acquire_on(ports: &[u16], authoritative: bool) -> Acquisition {
     for port in ports {
-        let Ok(listener) = bind(*port) else {
-            // Un port deja pris peut appartenir a l'instance qui vient de
-            // demarrer : on lui demande le focus avant d'essayer le suivant.
-            // Sans ce passage par `focus_on`, deux lancements simultanes
-            // pouvaient chacun lier un port different et ouvrir deux fenetres.
-            let focused = focus_on(*port);
-            if focused || authoritative {
-                return Acquisition::Existing;
+        let listener = match bind(*port) {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                // Un port deja pris peut appartenir a l'instance qui vient de
+                // demarrer : on lui demande le focus avant d'essayer le suivant.
+                // Sans ce passage par `focus_on`, deux lancements simultanes
+                // pouvaient chacun lier un port different et ouvrir deux fenetres.
+                let focused = focus_on(*port);
+                if focused || authoritative {
+                    return Acquisition::Existing;
+                }
+                continue;
             }
-            continue;
+            Err(_) if authoritative => return Acquisition::Unavailable,
+            Err(_) => continue,
         };
         let (events, receiver) = channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -332,16 +338,12 @@ mod tests {
     fn le_moteur_ne_glisse_pas_sur_un_port_occupe() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("port occupe");
         let port = listener.local_addr().expect("adresse").port();
-        let worker = std::thread::spawn(move || {
-            let _keep = listener;
-            std::thread::sleep(Duration::from_millis(800));
-        });
         assert!(matches!(acquire_on(&[port], true), Acquisition::Existing));
         assert!(matches!(
             acquire_on(&[port], false),
             Acquisition::Unavailable
         ));
-        worker.join().expect("fil");
+        drop(listener);
     }
 
     #[test]
