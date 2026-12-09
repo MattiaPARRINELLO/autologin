@@ -150,19 +150,33 @@ pub async fn set_session_cookie(
     base_url: &str,
     value: &str,
 ) -> Result<(), BrowserError> {
+    let secure_transport = base_url.starts_with("https://");
+    if !secure_transport && !is_loopback_url(base_url) {
+        return Err(BrowserError::new(
+            "session CESAR refusee : HTTPS obligatoire hors emulateur local",
+        ));
+    }
     let cookie = CookieParam::builder()
         .name(SESSION_COOKIE)
         .value(value)
         .url(base_url)
         .path("/")
         .http_only(true)
-        .secure(base_url.starts_with("https://"))
+        .secure(secure_transport)
         .build()
         .map_err(|error| BrowserError::new(format!("cookie de session invalide : {error}")))?;
     page.set_cookie(cookie).await.map_err(|error| {
         BrowserError::new(format!("injection du cookie de session refusée : {error}"))
     })?;
     Ok(())
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = authority.split(':').next().unwrap_or(authority);
+    host == "localhost" || host == "127.0.0.1" || host == "::1" || host.starts_with("127.")
 }
 
 /// URL courante, sans erreur bloquante pour les messages.
