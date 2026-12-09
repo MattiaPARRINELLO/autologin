@@ -112,6 +112,7 @@ impl BackgroundTasks {
         let Ok(releases) =
             releases_io::releases(&self.client, &paths::default_releases_cache_file())
         else {
+            self.next_update = Instant::now() + Duration::from_hours(1);
             return;
         };
         let policy =
