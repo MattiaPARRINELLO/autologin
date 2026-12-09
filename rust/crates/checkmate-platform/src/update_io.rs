@@ -320,6 +320,11 @@ pub fn update_now_respecting_schedule(
     client: &Http,
     cache_path: &Path,
 ) -> Result<String, UpdateError> {
+    if config.updates.channel == "beta" {
+        return Err(UpdateError(
+            "canal beta : installation manuelle requise".to_owned(),
+        ));
+    }
     let (release, archive) = prepare(config, client, cache_path)?;
     if schedule_active(config) {
         return Err(UpdateError(
@@ -346,6 +351,20 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn refuse_les_betas_en_automatique() {
+        let mut config = checkmate_core::config::default_config(
+            &checkmate_core::config::DefaultPaths::placeholder(),
+            "1.0.1",
+        );
+        config.updates.channel = "beta".to_owned();
+        let client = Http::default_client();
+        let error =
+            update_now_respecting_schedule(&config, &client, Path::new("/tmp/inutile.json"))
+                .expect_err("beta refusee");
+        assert!(error.0.contains("beta"));
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
