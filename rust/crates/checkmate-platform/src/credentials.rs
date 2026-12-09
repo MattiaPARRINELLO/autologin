@@ -87,11 +87,16 @@ pub fn set_password(service: &str, username: &str, password: &str) -> bool {
 ///
 /// Rend `true` seulement si plus aucune source ne le restitue.
 pub fn delete_password(service: &str, username: &str) -> bool {
-    if let Ok(entry) = entry(service, username) {
-        let _ = entry.delete_credential();
-    }
-    let _ = fallback_delete(service, username);
-    get_password(service, username).is_none()
+    let keyring_gone = match entry(service, username) {
+        Ok(entry) => match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => true,
+            Err(_) => entry.get_password().is_ok_and(|value| value.is_empty()),
+        },
+        // Aucun backend disponible : rien a supprimer de ce cote.
+        Err(_) => true,
+    };
+    let fallback_gone = fallback_delete(service, username).is_ok();
+    keyring_gone && fallback_gone
 }
 
 fn fallback_path() -> PathBuf {
@@ -127,17 +132,20 @@ fn nonce(bytes: &[u8]) -> Nonce {
 }
 
 fn read_store(path: &Path) -> BTreeMap<String, String> {
-    let Ok(bytes) = fs::read(path) else {
-        return BTreeMap::new();
-    };
+    read_store_checked(path).unwrap_or_default()
+}
+
+fn read_store_checked(path: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    let bytes = fs::read(path)?;
     if bytes.len() <= 12 {
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
     let (nonce_bytes, ciphertext) = bytes.split_at(12);
-    let Ok(plaintext) = cipher().decrypt(&nonce(nonce_bytes), ciphertext) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_slice(&plaintext).unwrap_or_default()
+    let plaintext = cipher()
+        .decrypt(&nonce(nonce_bytes), ciphertext)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "repli illisible"))?;
+    serde_json::from_slice(&plaintext)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "repli illisible"))
 }
 
 fn write_store(path: &Path, store: &BTreeMap<String, String>) -> std::io::Result<()> {
@@ -193,7 +201,7 @@ fn fallback_delete(service: &str, username: &str) -> std::io::Result<()> {
     if !path.is_file() {
         return Ok(());
     }
-    let mut store = read_store(&path);
+    let mut store = read_store_checked(&path)?;
     store.remove(&store_key(service, username));
     write_store(&path, &store)
 }
