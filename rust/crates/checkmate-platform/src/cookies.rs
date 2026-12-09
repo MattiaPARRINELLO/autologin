@@ -138,7 +138,12 @@ impl CookieJar {
         let payload = Value::Array(self.cookies.iter().map(Cookie::to_json).collect());
         let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "[]".to_owned());
         let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        write_private(&temporary, text.as_bytes())?;
+        if let Err(error) = write_private(&temporary, text.as_bytes()) {
+            if error.kind() != io::ErrorKind::AlreadyExists {
+                let _ = fs::remove_file(&temporary);
+            }
+            return Err(error);
+        }
         fs::rename(&temporary, path).inspect_err(|_| {
             let _ = fs::remove_file(&temporary);
         })
@@ -186,7 +191,8 @@ impl CookieJar {
         };
         self.cookies.retain(|existing| {
             !(existing.name == cookie.name
-                && existing.domain == cookie.domain
+                && domain_key(&existing.domain) == domain_key(&cookie.domain)
+                && existing.host_only == cookie.host_only
                 && existing.path == cookie.path)
         });
         if !cookie.expired(now()) {
@@ -221,8 +227,12 @@ fn now() -> i64 {
         })
 }
 
+fn domain_key(domain: &str) -> String {
+    domain.trim_start_matches('.').to_lowercase()
+}
+
 fn domain_allowed(host: &str, domain: &str) -> bool {
-    let normalized = domain.trim_start_matches('.').to_lowercase();
+    let normalized = domain_key(domain);
     if normalized.is_empty() {
         return false;
     }
