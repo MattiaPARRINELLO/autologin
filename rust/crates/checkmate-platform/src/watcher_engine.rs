@@ -55,21 +55,9 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         }
     };
     let config = selectors_io::with_remote_selectors(config);
-    // L'instance est acquise avant toute ecriture : un second demarrage ne doit
-    // ni migrer ni modifier l'etat qu'une autre instance utilise deja.
-    let instance = if options.once {
-        if instance::watcher_alive() {
-            // Un cycle unique ne doit pas ecrire l'etat d'une instance active.
-            logger.info(
-                "watcher",
-                "une instance surveille deja, cycle unique ignore",
-            );
-            return 0;
-        }
-        None
-    } else {
-        Some(instance::acquire_watcher())
-    };
+    // L'instance est acquise avant toute ecriture, y compris pour un cycle
+    // unique : deux processus ne doivent jamais enregistrer d'etat en parallele.
+    let instance = Some(instance::acquire_watcher());
     if matches!(instance, Some(Acquisition::Existing)) {
         logger.info("watcher", "une instance surveille déjà, tableau de bord");
         let _ = instance::request_focus();
