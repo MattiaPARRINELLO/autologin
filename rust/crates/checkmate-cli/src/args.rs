@@ -310,16 +310,30 @@ fn watchdog(args: &WatchdogArgs) -> i32 {
         return 0;
     }
     let config = config_path(args.config.clone());
+    // Un arret explicite depuis l'interface ne doit pas etre annule.
+    if let Ok(loaded) = checkmate_platform::config_io::load_with(&config, false) {
+        let store = checkmate_platform::state_io::StateStore::open(
+            &loaded.watcher.state_file,
+            loaded.watcher.dedupe_ttl,
+        );
+        if store.meta(checkmate_platform::STOP_BY_USER_KEY) == Some("1") {
+            return 0;
+        }
+    }
     let Ok(executable) = std::env::current_exe() else {
         return 1;
     };
     #[cfg(target_os = "linux")]
     {
         // Sous systemd, passer par l'unite garde le redemarrage automatique.
-        if std::process::Command::new("systemctl")
-            .args(["--user", "start", "checkmate-watcher.service"])
-            .status()
-            .is_ok_and(|status| status.success())
+        // Un fichier de configuration explicite different de celui de l'unite
+        // doit etre lance directement, sinon il serait ignore.
+        let default_config = checkmate_platform::paths::default_config_path();
+        if config == default_config
+            && std::process::Command::new("systemctl")
+                .args(["--user", "start", "checkmate-watcher.service"])
+                .status()
+                .is_ok_and(|status| status.success())
         {
             return wait_for_engine();
         }
