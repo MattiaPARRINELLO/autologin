@@ -45,6 +45,8 @@ tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
 tray-icon = { version = "=0.27.0", default-features = false }
 # Winit fournit la boucle de messages Win32 sans unsafe dans notre crate.
 winit = { version = "=0.30.12", default-features = false }
+# Remplacement atomique de fichier lors du retour arriere de migration.
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 
 [lints]
 workspace = true

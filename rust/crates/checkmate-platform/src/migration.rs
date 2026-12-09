@@ -84,8 +84,9 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         }
         let original = side_path(target, "original", stamp);
         if let Err(error) = fs::copy(target, &original) {
+            // Rien n'a encore ete remplace : aucun fichier vivant a restaurer.
             cleanup(&prepared);
-            let _ = restore_originals(&originals);
+            cleanup_originals(&originals);
             return Err(format!(
                 "sauvegarde de {} impossible : {error}",
                 target.display()
@@ -115,15 +116,49 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         .collect())
 }
 
-/// Remplace un fichier vivant, atomiquement sous Unix.
+/// Remplace un fichier vivant, atomiquement sous Unix et sous Windows.
 fn replace_path(source: &Path, target: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        if target.exists() {
-            fs::remove_file(target)?;
+        use std::os::windows::ffi::OsStrExt;
+
+        let source: Vec<u16> = source
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let target_wide: Vec<u16> = target
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let flags = windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
+            | windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH;
+        // SAFETY: les deux chaines sont terminees par un zero et vivent pendant l'appel.
+        let result = unsafe {
+            windows_sys::Win32::Storage::FileSystem::MoveFileExW(
+                source.as_ptr(),
+                target_wide.as_ptr(),
+                flags,
+            )
+        };
+        if result == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(source, target)
+    }
+}
+
+fn cleanup_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
+    for (original, _) in originals {
+        if let Some(original) = original {
+            let _ = fs::remove_file(original);
         }
     }
-    fs::rename(source, target)
 }
 
 fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) -> Result<(), String> {
