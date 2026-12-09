@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use checkmate_core::config::Config;
 use checkmate_core::schedule::SituationReason;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use time::macros::format_description;
 
@@ -434,7 +434,7 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
     match action {
         "quit" | "stop" => {
             let mut store = crate::state_io::StateStore::open(
-                &context.config.watcher.state_file,
+                &context.state_path,
                 context.config.watcher.dedupe_ttl,
             );
             let _ = store.set_meta("stop_requested", "1");
