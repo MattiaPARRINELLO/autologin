@@ -244,8 +244,9 @@ async fn login(session: &BrowserSession, options: &SignOptions) -> Result<(), Br
     session::navigate(page, &options.config.cesar.login_url()).await?;
     let current = session::current_url(page).await;
     if !same_origin(&current, &options.config.cesar.base_url) {
+        let origin = origin_text(&current).unwrap_or_else(|| "origine inconnue".to_owned());
         return Err(BrowserError::new(format!(
-            "page de connexion hors origine CESAR refusee : {current}"
+            "page de connexion hors origine CESAR refusee ({origin})"
         )));
     }
     let user = session::wait_visible(
@@ -260,8 +261,20 @@ async fn login(session: &BrowserSession, options: &SignOptions) -> Result<(), Br
         LOGIN_TIMEOUT,
     )
     .await?;
-    fill(page, &user, &options.config.cesar.username).await?;
-    fill(page, &password, &options.config.cesar.password).await?;
+    fill(
+        page,
+        &user,
+        &options.config.cesar.username,
+        &options.config.cesar.base_url,
+    )
+    .await?;
+    fill(
+        page,
+        &password,
+        &options.config.cesar.password,
+        &options.config.cesar.base_url,
+    )
+    .await?;
     let submit =
         session::wait_visible(page, &options.config.selectors.login_submit, LOGIN_TIMEOUT).await?;
     page.find_element(submit)
@@ -278,7 +291,12 @@ async fn login(session: &BrowserSession, options: &SignOptions) -> Result<(), Br
     .await
 }
 
-async fn fill(page: &Page, selector: &str, value: &str) -> Result<(), BrowserError> {
+async fn fill(
+    page: &Page,
+    selector: &str,
+    value: &str,
+    base_url: &str,
+) -> Result<(), BrowserError> {
     let element = page
         .find_element(selector)
         .await
@@ -287,7 +305,14 @@ async fn fill(page: &Page, selector: &str, value: &str) -> Result<(), BrowserErr
         .click()
         .await
         .map_err(|error| BrowserError::new(format!("champ de connexion refusé : {error}")))?;
-    let filled = session::evaluate(page, FILL_JS, vec![json!(selector), json!(value)]).await?;
+    let origin =
+        origin_text(base_url).ok_or_else(|| BrowserError::new("origine CESAR invalide"))?;
+    let filled = session::evaluate(
+        page,
+        FILL_JS,
+        vec![json!(selector), json!(value), json!(origin)],
+    )
+    .await?;
     if filled.as_bool() != Some(true) {
         return Err(BrowserError::new("saisie du champ impossible"));
     }
@@ -295,7 +320,11 @@ async fn fill(page: &Page, selector: &str, value: &str) -> Result<(), BrowserErr
 }
 
 /// Remplace la valeur du champ sans passer par la table de clavier US.
-const FILL_JS: &str = "function(selector, value) {
+///
+/// La verification d'origine est faite dans la meme evaluation que l'ecriture :
+/// une redirection survenue entre-temps ne peut pas recevoir le mot de passe.
+const FILL_JS: &str = "function(selector, value, expected) {
+  if (location.origin !== expected) return false;
   const element = document.querySelector(selector);
   if (!element) return false;
   element.focus();
@@ -305,6 +334,17 @@ const FILL_JS: &str = "function(selector, value) {
   element.dispatchEvent(new Event('change', { bubbles: true }));
   return element.value === value;
 }";
+
+/// Origine normalisee, sans chemin, requete ni fragment.
+fn origin_text(url: &str) -> Option<String> {
+    let (scheme, host, port) = origin_parts(url)?;
+    let default =
+        (scheme == "https" && port == Some(443)) || (scheme == "http" && port == Some(80));
+    match port {
+        Some(port) if !default => Some(format!("{scheme}://{host}:{port}")),
+        _ => Some(format!("{scheme}://{host}")),
+    }
+}
 
 /// Compare le schema, l'hote et le port de deux URL absolues.
 fn same_origin(left: &str, right: &str) -> bool {
@@ -359,13 +399,17 @@ async fn sign_canvas(
     diagnostics.save(&canvas, page).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let previous = confirm::confirmation_text(page, &options.config.selectors.confirmation).await?;
-    let save =
+    let save_selector =
         session::wait_visible(page, &options.config.selectors.signature_save, SAVE_TIMEOUT).await?;
+    let save = page
+        .find_element(save_selector)
+        .await
+        .map_err(|error| BrowserError::new(error.to_string()))?;
     overlay::remove(page).await?;
     // Une erreur pendant ce clic ne prouve pas que le site n'a rien recu : ne
     // jamais rejouer toute la signature apres l'avoir tente.
     *after_confirmation = true;
-    click_save(page, &save).await?;
+    click_save(&save).await?;
     let confirmation = confirm_after_click(page, options, &previous).await?;
     if !confirm::is_success(&confirmation) {
         return Err(BrowserError::new(format!(
@@ -377,11 +421,8 @@ async fn sign_canvas(
     Ok(Outcome::signed_with(confirmation))
 }
 
-async fn click_save(page: &Page, selector: &str) -> Result<(), BrowserError> {
-    page.find_element(selector)
-        .await
-        .map_err(|error| BrowserError::new(error.to_string()))?
-        .click()
+async fn click_save(save: &Element) -> Result<(), BrowserError> {
+    save.click()
         .await
         .map_err(|error| BrowserError::new(format!("clic de confirmation refusé : {error}")))?;
     Ok(())
@@ -417,7 +458,10 @@ async fn click_save_again(page: &Page, options: &SignOptions) -> bool {
     let Ok(selector) = session::wait_visible(page, save, CONFIRM_RETRY_DELAY).await else {
         return false;
     };
-    click_save(page, &selector).await.is_ok()
+    let Ok(element) = page.find_element(selector).await else {
+        return false;
+    };
+    click_save(&element).await.is_ok()
 }
 
 async fn draw_signature(
