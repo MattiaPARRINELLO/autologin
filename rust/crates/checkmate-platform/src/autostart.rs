@@ -11,6 +11,12 @@ use std::process::{Command, Output};
 
 /// Nom de l'unite systemd utilisateur.
 pub const UNIT_NAME: &str = "checkmate-watcher.service";
+/// Unite systemd qui relance le moteur si besoin.
+pub const ENSURE_UNIT_NAME: &str = "checkmate-watcher-ensure.service";
+/// Timer systemd qui declenche la relance.
+pub const ENSURE_TIMER_NAME: &str = "checkmate-watcher-ensure.timer";
+/// Tache planifiee Windows qui relance le moteur si besoin.
+pub const ENSURE_TASK: &str = "CheckMate-Ensure";
 /// Valeur historique du registre et ancienne tache planifiee.
 pub const RUN_VALUE: &str = "CheckMate";
 
@@ -58,6 +64,27 @@ impl AutostartSpec {
             self.executable.display(),
             self.config.display()
         )
+    }
+
+    /// Commande de relance, sans effet si le moteur tourne deja.
+    #[must_use]
+    pub fn watchdog_command(&self) -> String {
+        #[cfg(not(target_os = "windows"))]
+        {
+            format!(
+                "{} watchdog --config {}",
+                quote(&self.executable),
+                quote(&self.config)
+            )
+        }
+        #[cfg(target_os = "windows")]
+        {
+            format!(
+                "\"{}\" watchdog --config \"{}\"",
+                self.executable.display(),
+                self.config.display()
+            )
+        }
     }
 }
 
@@ -223,7 +250,8 @@ mod linux {
     use std::path::Path;
 
     use super::{
-        AutostartError, AutostartSpec, UNIT_NAME, env_file, failure, home_dir, quote, run,
+        AutostartError, AutostartSpec, ENSURE_TIMER_NAME, ENSURE_UNIT_NAME, UNIT_NAME, env_file,
+        failure, home_dir, quote, run,
     };
 
     const TEMPLATE: &str = "[Unit]\n\
@@ -242,8 +270,43 @@ mod linux {
         [Install]\n\
         WantedBy=graphical-session.target\n";
 
+    const ENSURE_TEMPLATE: &str = "[Unit]\n\
+        Description=Relance CheckMate si le moteur ne tourne pas\n\
+        \n\
+        [Service]\n\
+        Type=oneshot\n\
+        WorkingDirectory=%h\n\
+        EnvironmentFile=-{env_file}\n\
+        ExecStart={command}\n\
+        KillMode=process\n";
+
+    const TIMER_TEMPLATE: &str = "[Unit]\n\
+        Description=Relance CheckMate si besoin\n\
+        \n\
+        [Timer]\n\
+        OnBootSec=3min\n\
+        OnUnitActiveSec=5min\n\
+        Persistent=true\n\
+        \n\
+        [Install]\n\
+        WantedBy=timers.target\n";
+
     pub(super) fn unit_path() -> Option<PathBuf> {
         home_dir().map(|home| home.join(".config/systemd/user").join(UNIT_NAME))
+    }
+
+    fn ensure_unit_path() -> Option<PathBuf> {
+        home_dir().map(|home| home.join(".config/systemd/user").join(ENSURE_UNIT_NAME))
+    }
+
+    fn ensure_timer_path() -> Option<PathBuf> {
+        home_dir().map(|home| home.join(".config/systemd/user").join(ENSURE_TIMER_NAME))
+    }
+
+    fn ensure_unit_contents(spec: &AutostartSpec) -> String {
+        ENSURE_TEMPLATE
+            .replace("{env_file}", &env_file().display().to_string())
+            .replace("{command}", &spec.watchdog_command())
     }
 
     fn unit_contents(spec: &AutostartSpec) -> String {
@@ -260,6 +323,14 @@ mod linux {
         }
         std::fs::write(&path, unit_contents(spec))
             .map_err(|error| AutostartError::new(format!("écriture de l'unite : {error}")))?;
+        let unit =
+            ensure_unit_path().ok_or_else(|| AutostartError::new("dossier personnel absent"))?;
+        let timer =
+            ensure_timer_path().ok_or_else(|| AutostartError::new("dossier personnel absent"))?;
+        std::fs::write(&unit, ensure_unit_contents(spec))
+            .map_err(|error| AutostartError::new(format!("ecriture de la relance : {error}")))?;
+        std::fs::write(&timer, TIMER_TEMPLATE)
+            .map_err(|error| AutostartError::new(format!("ecriture du timer : {error}")))?;
         let Some(reload) = run("systemctl", &["--user", "daemon-reload"]) else {
             return Err(AutostartError::new("systemctl introuvable"));
         };
@@ -269,14 +340,27 @@ mod linux {
         let Some(output) = run("systemctl", &["--user", "enable", "--now", UNIT_NAME]) else {
             return Err(AutostartError::new("systemctl introuvable"));
         };
-        if output.status.success() {
+        if !output.status.success() {
+            return Err(failure("activation systemd", &output));
+        }
+        let Some(timer_output) = run(
+            "systemctl",
+            &["--user", "enable", "--now", ENSURE_TIMER_NAME],
+        ) else {
+            return Err(AutostartError::new("systemctl introuvable"));
+        };
+        if timer_output.status.success() {
             Ok(())
         } else {
-            Err(failure("activation systemd", &output))
+            Err(failure("activation du timer de relance", &timer_output))
         }
     }
 
     pub(super) fn disable() -> Result<(), AutostartError> {
+        let _ = run(
+            "systemctl",
+            &["--user", "disable", "--now", ENSURE_TIMER_NAME],
+        );
         let Some(output) = run("systemctl", &["--user", "disable", "--now", UNIT_NAME]) else {
             return Err(AutostartError::new("systemctl introuvable"));
         };
@@ -284,6 +368,13 @@ mod linux {
             if let Some(path) = unit_path() {
                 let _ = std::fs::remove_file(path);
             }
+            if let Some(path) = ensure_unit_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            if let Some(path) = ensure_timer_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            let _ = run("systemctl", &["--user", "daemon-reload"]);
             Ok(())
         } else {
             Err(failure("desactivation systemd", &output))
@@ -322,6 +413,16 @@ mod linux {
     pub(super) fn contents_for(path: &Path, config: &Path) -> String {
         unit_contents(&AutostartSpec::new(path, config))
     }
+
+    #[cfg(test)]
+    pub(super) fn ensure_contents_for(path: &Path, config: &Path) -> String {
+        ensure_unit_contents(&AutostartSpec::new(path, config))
+    }
+
+    #[cfg(test)]
+    pub(super) fn timer_contents() -> &'static str {
+        TIMER_TEMPLATE
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -329,13 +430,118 @@ mod windows {
     #[cfg(test)]
     use std::path::Path;
 
-    use super::{AutostartError, AutostartSpec, RUN_KEY, RUN_VALUE, failure, run};
+    use super::{AutostartError, AutostartSpec, ENSURE_TASK, RUN_KEY, RUN_VALUE, failure, run};
 
     const LEGACY_TASK: &str = "CheckMate";
 
     fn remove_legacy_task() {
         let _ = run("schtasks", &["/Delete", "/F", "/TN", LEGACY_TASK]);
     }
+
+    /// Tache planifiee qui relance le moteur toutes les cinq minutes.
+    fn install_task(spec: &AutostartSpec) -> Result<(), AutostartError> {
+        let user = user_identity()?;
+        let xml = task_xml(spec, &user);
+        let path =
+            std::env::temp_dir().join(format!("checkmate-ensure-{}.xml", std::process::id()));
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in xml.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        std::fs::write(&path, bytes)
+            .map_err(|error| AutostartError::new(format!("ecriture de la tache : {error}")))?;
+        let path_text = path.to_string_lossy().to_string();
+        let output = run(
+            "schtasks",
+            &["/Create", "/XML", &path_text, "/TN", ENSURE_TASK, "/F"],
+        );
+        let _ = std::fs::remove_file(&path);
+        let Some(output) = output else {
+            return Err(AutostartError::new("schtasks introuvable"));
+        };
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(failure("creation de la tache de relance", &output))
+        }
+    }
+
+    fn remove_task() {
+        let _ = run("schtasks", &["/Delete", "/F", "/TN", ENSURE_TASK]);
+    }
+
+    fn user_identity() -> Result<String, AutostartError> {
+        let user = std::env::var("USERNAME")
+            .map_err(|_| AutostartError::new("nom d'utilisateur introuvable"))?;
+        let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+        if domain.is_empty() {
+            return Ok(user);
+        }
+        Ok(format!("{domain}\\{user}"))
+    }
+
+    fn xml_escape(value: &str) -> String {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+
+    fn task_xml(spec: &AutostartSpec, user: &str) -> String {
+        let exe = xml_escape(&spec.executable.display().to_string());
+        let arguments = xml_escape(&format!("watchdog --config \"{}\"", spec.config.display()));
+        TASK_TEMPLATE
+            .replace("{user}", &xml_escape(user))
+            .replace("{exe}", &exe)
+            .replace("{arguments}", &arguments)
+    }
+
+    const TASK_TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Relance CheckMate si le moteur ne tourne pas</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+      <Delay>PT5M</Delay>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exe}</Command>
+      <Arguments>{arguments}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#;
 
     pub(super) fn enable(spec: &AutostartSpec) -> Result<(), AutostartError> {
         remove_legacy_task();
@@ -349,15 +555,15 @@ mod windows {
         ) else {
             return Err(AutostartError::new("reg.exe introuvable"));
         };
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(failure("écriture du démarrage automatique", &output))
+        if !output.status.success() {
+            return Err(failure("écriture du démarrage automatique", &output));
         }
+        install_task(spec)
     }
 
     pub(super) fn disable() -> Result<(), AutostartError> {
         remove_legacy_task();
+        remove_task();
         if !is_enabled() {
             return Ok(());
         }
@@ -380,6 +586,11 @@ mod windows {
     #[cfg(test)]
     pub(super) fn command_for(path: &Path, config: &Path) -> String {
         AutostartSpec::new(path, config).command()
+    }
+
+    #[cfg(test)]
+    pub(super) fn task_xml_for(path: &Path, config: &Path) -> String {
+        task_xml(&AutostartSpec::new(path, config), "DOMAIN\\test")
     }
 }
 
@@ -434,5 +645,39 @@ mod tests {
             command,
             r#""C:\CheckMate\checkmate-watcher.exe" run --config "C:\Users\test\config.toml""#
         );
+    }
+
+    #[test]
+    fn la_commande_de_relance_lance_watchdog() {
+        let spec = AutostartSpec::new(
+            std::path::Path::new("/opt/checkmate/checkmate"),
+            std::path::Path::new("/home/test/.config/checkmate-watcher/config.toml"),
+        );
+        assert!(spec.watchdog_command().contains("watchdog --config"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn le_timer_de_relance_s_execute_toutes_les_cinq_minutes() {
+        let unit = super::linux::ensure_contents_for(
+            std::path::Path::new("/opt/checkmate/checkmate"),
+            std::path::Path::new("/home/test/.config/checkmate-watcher/config.toml"),
+        );
+        assert!(unit.contains("watchdog --config"));
+        assert!(unit.contains("KillMode=process"));
+        assert!(super::linux::timer_contents().contains("OnUnitActiveSec=5min"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn la_tache_de_relance_lance_watchdog() {
+        let xml = super::windows::task_xml_for(
+            std::path::Path::new(r"C:\CheckMate\checkmate-watcher.exe"),
+            std::path::Path::new(r"C:\Users\test\config.toml"),
+        );
+        assert!(xml.contains("watchdog --config"));
+        assert!(xml.contains("PT5M"));
+        assert!(xml.contains("IgnoreNew"));
+        assert!(xml.contains("InteractiveToken"));
     }
 }
