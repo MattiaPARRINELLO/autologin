@@ -64,11 +64,17 @@ pub fn store_password(service: &str, username: &str, password: &str) -> Option<S
         && entry.get_password().ok().as_deref() == Some(password)
     {
         let _ = fallback_delete(service, username);
-        return Some(StoreTarget::Keyring);
+        if get_password(service, username).as_deref() == Some(password) {
+            return Some(StoreTarget::Keyring);
+        }
     }
-    fallback_set(service, username, password)
-        .ok()
-        .map(|()| StoreTarget::Fallback)
+    // Une ancienne valeur du trousseau survivrait au repli et resterait lue en
+    // priorite : la supprimer avant d'annoncer que le repli prend le relais.
+    if let Ok(entry) = entry(service, username) {
+        let _ = entry.delete_credential();
+    }
+    fallback_set(service, username, password).ok()?;
+    (get_password(service, username).as_deref() == Some(password)).then_some(StoreTarget::Fallback)
 }
 
 /// Ecrit un mot de passe. Rend `true` si une source a accepte la valeur.
@@ -77,12 +83,14 @@ pub fn set_password(service: &str, username: &str, password: &str) -> bool {
 }
 
 /// Supprime un mot de passe des deux sources.
+///
+/// Rend `true` seulement si plus aucune source ne le restitue.
 pub fn delete_password(service: &str, username: &str) -> bool {
-    let keyring_ok = entry(service, username)
-        .and_then(|entry| entry.delete_credential())
-        .is_ok();
-    let fallback_ok = fallback_delete(service, username).is_ok();
-    keyring_ok || fallback_ok
+    if let Ok(entry) = entry(service, username) {
+        let _ = entry.delete_credential();
+    }
+    let _ = fallback_delete(service, username);
+    get_password(service, username).is_none()
 }
 
 fn fallback_path() -> PathBuf {
