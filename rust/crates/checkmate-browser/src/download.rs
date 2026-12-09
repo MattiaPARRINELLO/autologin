@@ -8,7 +8,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
@@ -22,6 +22,8 @@ const DOWNLOAD_BASE: &str = "https://storage.googleapis.com/chrome-for-testing-p
 
 /// Taille minimale libre exigee avant de telecharger, au-dela de l'archive.
 const DISK_MARGIN: u64 = 128 * 1024 * 1024;
+/// Attente maximale du verrou d'installation tenu par une autre instance.
+const INSTALL_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Archive et executable d'une plateforme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,9 +179,21 @@ fn install_lock(root: &Path, release: &Release) -> Result<File, BrowserError> {
         .truncate(false)
         .open(&path)
         .map_err(|error| clean_error(release, root, &error))?;
-    file.lock_exclusive()
-        .map_err(|error| clean_error(release, root, &error))?;
-    Ok(file)
+    let deadline = Instant::now() + INSTALL_LOCK_TIMEOUT;
+    loop {
+        match file.try_lock_exclusive() {
+            Ok(()) => return Ok(file),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    let error =
+                        io::Error::new(io::ErrorKind::TimedOut, "verrou d'installation occupe");
+                    return Err(clean_error(release, root, &error));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => return Err(clean_error(release, root, &error)),
+        }
+    }
 }
 
 fn clean_error(release: &Release, root: &Path, error: &io::Error) -> BrowserError {
@@ -376,15 +390,89 @@ fn unzip(archive: &Path, destination: &Path) -> io::Result<()> {
         let Some(relative) = entry.enclosed_name() else {
             continue;
         };
-        let target = destination.join(relative);
-        if entry.is_dir() {
+        let target = destination.join(&relative);
+        let mode = entry.unix_mode();
+        if is_symlink(mode) {
+            #[cfg(unix)]
+            write_symlink(&mut entry, destination, &target)?;
+        } else if entry.is_dir() {
             fs::create_dir_all(&target)?;
+            apply_mode(&target, mode);
         } else {
             write_entry(&mut entry, &target)?;
+            apply_mode(&target, mode);
         }
-        apply_mode(&target, entry.unix_mode());
     }
     Ok(())
+}
+
+fn is_symlink(mode: Option<u32>) -> bool {
+    mode.is_some_and(|mode| mode & 0o170_000 == 0o120_000)
+}
+
+/// Cree un lien symbolique dont la cible reste dans le dossier d'installation.
+#[cfg(unix)]
+fn write_symlink<R: Read + ?Sized>(
+    entry: &mut zip::read::ZipFile<'_, R>,
+    destination: &Path,
+    target: &Path,
+) -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let mut link = String::new();
+    entry.read_to_string(&mut link)?;
+    let link = Path::new(&link);
+    if link.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique absolu refuse",
+        ));
+    }
+    let Some(base) = target.parent() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique sans dossier parent",
+        ));
+    };
+    let Some(resolved) = normalize_lexically(&base.join(link)) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique hors installation",
+        ));
+    };
+    if !resolved.starts_with(destination) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique hors installation",
+        ));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if target.symlink_metadata().is_ok() {
+        fs::remove_file(target)?;
+    }
+    symlink(link, target)
+}
+
+/// Normalise `.` et `..` sans toucher au disque.
+#[cfg(unix)]
+fn normalize_lexically(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Some(normalized)
 }
 
 fn write_entry<R: Read + ?Sized>(
