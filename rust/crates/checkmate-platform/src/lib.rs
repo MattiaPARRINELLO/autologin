@@ -48,6 +48,11 @@ pub const APP_NAME: &str = "checkmate-watcher";
 /// Identifiant de bureau, utilise pour regrouper la fenetre.
 pub const APP_ID: &str = "fr.checkmate.CheckMate";
 
+/// Marqueur d'un arret demande explicitement par l'utilisateur.
+///
+/// Le watchdog ne relance pas le moteur tant que ce marqueur est present.
+pub const STOP_BY_USER_KEY: &str = "stop.by_user";
+
 /// Icone de l'application, partagee avec l'installeur Python.
 pub const ICON_PNG: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
 
