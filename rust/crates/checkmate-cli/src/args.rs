@@ -47,6 +47,8 @@ pub enum Command {
     Status(StatusArgs),
     /// Verifie la configuration, la signature et la session CESAR
     SelfTest(SelfTestArgs),
+    /// Relance le moteur s'il ne tourne pas et previent en cas d'echec
+    Watchdog(WatchdogArgs),
     /// Marque le creneau courant comme signe a la main sur CESAR
     MarkSigned(MarkSignedArgs),
     /// Sauvegarde les fichiers 0.7.x ou restaure la derniere sauvegarde
@@ -126,6 +128,14 @@ pub struct MigrateArgs {
     pub purge: bool,
 }
 
+/// `checkmate watchdog`.
+#[derive(Debug, clap::Args)]
+pub struct WatchdogArgs {
+    /// Fichier de configuration TOML
+    #[arg(long, value_name = "FICHIER")]
+    pub config: Option<PathBuf>,
+}
+
 /// `checkmate self-test`.
 #[derive(Debug, clap::Args)]
 pub struct SelfTestArgs {
@@ -193,6 +203,7 @@ pub fn run(arguments: Vec<String>) -> i32 {
         }
         Some(Command::Status(args)) => status(&args),
         Some(Command::SelfTest(args)) => self_test(&args),
+        Some(Command::Watchdog(args)) => watchdog(&args),
         Some(Command::MarkSigned(args)) => mark_signed(&args),
         Some(Command::Migrate(args)) => migrate(&args),
         Some(Command::Setup(args)) => setup(&args),
@@ -292,6 +303,83 @@ fn self_test(args: &SelfTestArgs) -> i32 {
     }
     println!("auto-test : ok");
     0
+}
+
+fn watchdog(args: &WatchdogArgs) -> i32 {
+    if checkmate_platform::instance::watcher_alive() {
+        return 0;
+    }
+    let config = config_path(args.config.clone());
+    // Un arret explicite depuis l'interface ne doit pas etre annule.
+    if checkmate_platform::user_stopped() {
+        return 0;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return 1;
+    };
+    #[cfg(target_os = "linux")]
+    {
+        // Sous systemd, passer par l'unite garde le redemarrage automatique.
+        // Un fichier de configuration explicite different de celui de l'unite
+        // doit etre lance directement, sinon il serait ignore.
+        let default_config = checkmate_platform::paths::default_config_path();
+        if config == default_config
+            && std::process::Command::new("systemctl")
+                .args(["--user", "start", "checkmate-watcher.service"])
+                .status()
+                .is_ok_and(|status| status.success())
+        {
+            return wait_for_engine(None);
+        }
+    }
+    let mut command = std::process::Command::new(executable);
+    command
+        .arg("run")
+        .arg("--config")
+        .arg(&config)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    checkmate_platform::hide_console(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        return report_start_failure();
+    };
+    wait_for_engine(Some(&mut child))
+}
+
+/// Attend que le moteur soit stable, pas seulement son socket d'instance.
+fn wait_for_engine(mut child: Option<&mut std::process::Child>) -> i32 {
+    let mut stable_since: Option<std::time::Instant> = None;
+    for _ in 0..80 {
+        if let Some(child) = child.as_mut()
+            && let Ok(Some(_status)) = child.try_wait()
+        {
+            // Un autre lancement a pris le verrou : le moteur est bien la.
+            if checkmate_platform::instance::watcher_alive() {
+                return 0;
+            }
+            break;
+        }
+        if checkmate_platform::instance::watcher_alive() {
+            let since = stable_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= std::time::Duration::from_secs(3) {
+                return 0;
+            }
+        } else {
+            stable_since = None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    report_start_failure()
+}
+
+fn report_start_failure() -> i32 {
+    let notice = checkmate_platform::notify::Notice::new(
+        "CheckMate ne demarre pas",
+        "La surveillance n'a pas pu demarrer. Ouvre CheckMate pour voir l'erreur.",
+    );
+    let _ = checkmate_platform::notify::send(&notice);
+    1
 }
 
 fn mark_signed(args: &MarkSignedArgs) -> i32 {

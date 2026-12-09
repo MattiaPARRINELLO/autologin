@@ -60,6 +60,7 @@ Filename: "{app}\checkmate-ui.exe"; Parameters: "--setup"; Description: "Configu
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM checkmate.exe"; Flags: runhidden; RunOnceId: "KillEngine"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM checkmate-ui.exe"; Flags: runhidden; RunOnceId: "KillUi"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN CheckMate"; Flags: runhidden; RunOnceId: "DeleteOldTask"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN CheckMate-Ensure"; Flags: runhidden; RunOnceId: "DeleteEnsureTask"
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v CheckMate /f"; Flags: runhidden; RunOnceId: "DeleteRunKey"
 
 [Code]

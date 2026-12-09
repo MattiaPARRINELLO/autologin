@@ -25,7 +25,11 @@ use crate::session;
 use crate::trace;
 
 /// Delai d'apparition du canvas apres le clic.
-pub const CANVAS_TIMEOUT: Duration = Duration::from_secs(20);
+/// Delai d'apparition du canvas apres le clic.
+///
+/// Les modales animees peuvent mettre plus de vingt secondes sur une machine
+/// chargee ; trente secondes evitent un faux echec sans masquer une vraie panne.
+pub const CANVAS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delai d'apparition du bouton de confirmation.
 pub const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Delai de confirmation apres le clic.

@@ -113,6 +113,12 @@ pub fn desktop_dir() -> PathBuf {
     dirs::desktop_dir().unwrap_or_else(data_dir)
 }
 
+/// Marqueur d'un arret demande explicitement par l'utilisateur.
+#[must_use]
+pub fn user_stop_marker() -> PathBuf {
+    data_dir().join("stop-by-user")
+}
+
 /// Repli chiffre du trousseau.
 #[must_use]
 pub fn default_credentials_fallback_file() -> PathBuf {

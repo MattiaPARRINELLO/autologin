@@ -38,8 +38,10 @@ moment de signer, puis se referme.
 L'installeur crée un raccourci "CheckMate" dans le menu Démarrer. Le raccourci
 ouvre le tableau de bord. L'installeur active aussi le démarrage automatique à
 l'ouverture de session : une entrée `CheckMate` dans la clé `Run` de
-l'utilisateur. La désinstallation retire cette entrée, sans toucher au reste de
-la configuration.
+l'utilisateur, doublée d'une tâche planifiée `CheckMate-Ensure` qui vérifie
+toutes les cinq minutes que le moteur tourne et le relance sinon. Si la relance
+échoue, une notification invite à ouvrir CheckMate pour voir l'erreur. La
+désinstallation retire les deux, sans toucher au reste de la configuration.
 
 ## Installation sur Linux
 
@@ -56,9 +58,11 @@ utilise `checkmate-ui --setup`.
 L'installateur copie les deux binaires dans `~/.local/bin`, crée une
 configuration initiale dans `~/.config/checkmate-watcher/config.toml` si elle
 manque, et active l'unité systemd utilisateur
-(`checkmate-watcher.service`). Il redémarre aussi le service s'il tournait déjà,
-pour que le nouveau binaire soit réellement utilisé. La désactiver retire
-l'unité proprement :
+(`checkmate-watcher.service`). Un timer `checkmate-watcher-ensure.timer` relance
+le moteur toutes les cinq minutes s'il ne tourne pas, et une notification
+prévient si le démarrage échoue encore. L'installateur redémarre aussi le
+service s'il tournait déjà, pour que le nouveau binaire soit réellement utilisé.
+La désactiver retire l'unité et le timer proprement :
 
 ```bash
 checkmate-ui autostart disable
