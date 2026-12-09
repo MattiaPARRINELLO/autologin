@@ -1,0 +1,76 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/checkmate-core",
+  "crates/checkmate-browser",
+  "crates/checkmate-platform",
+  "crates/checkmate-ui",
+  "crates/checkmate-cli",
+]
+
+[workspace.package]
+version = "1.0.0-rc.7"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/MattiaPARRINELLO/autologin"
+publish = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
+panic = "abort"
+
+[workspace.dependencies]
+checkmate-core = { path = "crates/checkmate-core" }
+checkmate-browser = { path = "crates/checkmate-browser" }
+checkmate-platform = { path = "crates/checkmate-platform" }
+checkmate-ui = { path = "crates/checkmate-ui" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = { version = "3.5.2", features = ["json"] }
+# Tranche T3 : services applicatifs. Toutes les nouvelles dependances externes
+# sont epinglees a une version exacte, comme GPUI, et passent par `cargo deny`.
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "display", "serde"] }
+toml_edit = { version = "=0.25.21", default-features = false, features = ["parse", "display"] }
+fs2 = "=0.4.3"
+time = { version = "=0.3.55", features = ["formatting", "parsing", "macros", "local-offset"] }
+regex = "=1.13.2"
+url = "=2.5.9"
+# Trousseau systeme : Secret Service (zbus) sous Linux, Credential Manager sous
+# Windows, Keychain sous macOS. La feature `v1` garde l'API simple Entry.
+keyring = { version = "=4.2.0", default-features = false, features = ["v1"] }
+chacha20poly1305 = "=0.11.0"
+rand = "=0.10.4"
+sha2 = "=0.11.2"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+dirs = "=7.0.0"
+# Arret propre de la boucle : SIGTERM et SIGINT sans unsafe dans notre crate.
+signal-hook = "=0.3.18"
+# Analyse des commandes et aide en francais.
+clap = { version = "=4.5.20", features = ["derive"] }
+# GPUI est epingle a une version exacte, jamais une branche. Les features
+# plateforme sont ajoutees par crate : x11 et wayland sous Linux,
+# windows-manifest sous Windows, font-kit partout. Procedure de montee dans
+# watcher/docs/architecture.md.
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit"] }
+# T5 : client CDP et telechargement de Chrome for Testing. Versions exactes,
+# comme le reste du workspace ; `cargo deny` verifie les licences.
+chromiumoxide = { version = "=0.9.1", default-features = false }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "time", "sync"] }
+futures = "=0.3.34"
+base64 = "=0.22.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+doc_markdown = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

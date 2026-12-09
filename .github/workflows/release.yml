@@ -21,20 +21,56 @@ jobs:
 
       - name: Detecter le canal du tag
         id: detect
-        env:
-          PYTHONPATH: watcher/src
+        shell: bash
         run: |
-          output="$(python3 -m checkmate_watcher.release_channel "$GITHUB_REF_NAME")"
-          echo "$output"
-          echo "$output" >> "$GITHUB_OUTPUT"
+          # Meme regle que `checkmate release-channel` (updates::channel_for_tag) :
+          # watcher-vX.Y.Z[-beta.N|-rc.N], prerelease sur beta, stable sur main.
+          tag_version="${GITHUB_REF_NAME#watcher-v}"
+          if ! [[ "$tag_version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-(beta|rc)\.?[0-9]+)?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME invalide (attendu watcher-vX.Y.Z[-beta.N|-rc.N])."
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}"
+          version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          if [ -n "${BASH_REMATCH[4]}" ]; then
+            prerelease=true
+            channel=beta
+            branch=beta
+          else
+            prerelease=false
+            channel=stable
+            branch=main
+          fi
+          if [ "$major" -ge 1 ]; then family=rust; else family=python; fi
+          {
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "channel=$channel"
+            echo "branch=$branch"
+            echo "family=$family"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Verifier la version du tag
+        run: |
+          expected="watcher-v$(tr -d '[:space:]' < VERSION)"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME : VERSION contient $expected."
+            exit 1
+          fi
+
+      - name: Verifier la famille d'artefacts
+        run: |
+          family="${{ steps.detect.outputs.family }}"
+          if [ "$family" != "rust" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME : les versions 0.x restent publiees depuis main avec les artefacts Python ; ce workflow ne publie que le Rust 1.x."
+            exit 1
+          fi
 
       - name: Verifier que le tag vient de la bonne branche
         shell: bash
-        env:
-          PYTHONPATH: watcher/src
         run: |
-          branch="$(python3 -m checkmate_watcher.release_channel "$GITHUB_REF_NAME" | sed -n 's/^branch=//p')"
-          channel="$(python3 -m checkmate_watcher.release_channel "$GITHUB_REF_NAME" | sed -n 's/^channel=//p')"
+          branch="${{ steps.detect.outputs.branch }}"
+          channel="${{ steps.detect.outputs.channel }}"
           git fetch --no-tags origin "$branch:refs/remotes/origin/$branch"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$branch"; then
             echo "::error::Tag $GITHUB_REF_NAME : un tag $channel doit etre construit depuis la branche $branch."
@@ -51,15 +87,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: Swatinem/rust-cache@v2
         with:
-          enable-cache: true
-
-      - name: Dependances
-        run: uv sync
-
-      - name: Bundle PyInstaller
-        run: uv run pyinstaller packaging/checkmate.spec --noconfirm --clean
+          workspaces: rust -> target
 
       - name: Inno Setup
         run: choco install innosetup -y --no-progress
@@ -67,8 +97,14 @@ jobs:
       - name: Construire l'installeur
         shell: pwsh
         run: |
-          $version = "${{ needs.channel.outputs.version }}"
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" "packaging\checkmate.iss"
+          ./packaging/build-windows.ps1 -Version "${{ needs.channel.outputs.version }}"
+
+      - name: Verifier l'installeur
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "dist-installer/CheckMate-Setup-*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "installeur introuvable" }
+          ./packaging/verify-installer.ps1 -Installer $installer.FullName
 
       - name: Publier l'installeur non signe
         id: upload
@@ -109,21 +145,82 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
+      - name: Installer les dependances GPUI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev
 
-      - name: Dependances
-        run: uv sync
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Compiler les binaires Rust
+        working-directory: rust
+        run: cargo build --release -p checkmate-cli --bin checkmate --bin checkmate-ui
 
       - name: Archive Linux
         run: bash packaging/build-linux.sh "${{ needs.channel.outputs.version }}"
+
+      - name: Verifier l'archive
+        run: |
+          archive="$(ls dist/CheckMate-linux-*.tar.gz)"
+          tar -tzf "$archive"
+          for name in checkmate checkmate-ui LICENSE README.md; do
+            tar -tzf "$archive" | grep -q "/$name$" || {
+              echo "::error::$name absent de l'archive"
+              exit 1
+            }
+          done
+          if tar -tzf "$archive" | grep -q '\.py$'; then
+            echo "::error::un fichier Python reste dans l'archive"
+            exit 1
+          fi
+          ls -lh "$archive"
 
       - uses: actions/upload-artifact@v7
         with:
           name: linux-archive
           path: watcher/dist/*.tar.gz
           if-no-files-found: error
+
+  benchmark:
+    needs: channel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Dependances systeme
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Benchmark
+        run: python scripts/benchmark.py --runs 10
+
+      - name: Publier le rapport
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-report-${{ matrix.os }}
+          path: rust/benchmarks/report.json
 
   markers:
     runs-on: ubuntu-latest
@@ -136,7 +233,7 @@ jobs:
         run: bash scripts/check-release-markers.sh
 
   release:
-    needs: [channel, windows, linux, markers]
+    needs: [channel, windows, linux, markers, benchmark]
     runs-on: ubuntu-latest
     environment: ${{ needs.markers.outputs.manual == 'true' && 'release-manual' || 'release-auto' }}
 
@@ -148,10 +245,10 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#watcher-v}"
           case "$version" in
-            *-*) suffix=" beta" ;;
-            *) suffix="" ;;
+            *-*) name="CheckMate ${version}" ;;
+            *) name="CheckMate desktop ${version}" ;;
           esac
-          echo "name=CheckMate desktop ${version%%-*}$suffix" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8
         with:
@@ -169,6 +266,11 @@ jobs:
             cp artifacts/windows-installer/*.exe release-assets/
           fi
           cp artifacts/linux-archive/*.tar.gz release-assets/
+          for report in artifacts/benchmark-report-*/report.json; do
+            [ -e "$report" ] || continue
+            os=$(basename "$(dirname "$report")" | sed 's/benchmark-report-//')
+            cp "$report" "release-assets/benchmark-${os}.json"
+          done
           cd release-assets
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt

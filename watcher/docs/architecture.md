@@ -1,169 +1,183 @@
-# Architecture du watcher
+# Architecture de CheckMate 1.0
 
-Cette page decrit l'application Python de `watcher/` : ses modules, le flux d'un
-cycle de surveillance et les frontieres entre les composants. Elle sert de carte
-avant de lire le code.
+Cette page décrit l'application livrée par les releases 1.0 : les deux binaires
+Rust `checkmate` et `checkmate-ui`, le déroulé d'un cycle de surveillance et les
+frontières entre les composants. Elle sert de carte avant de lire le code.
+
+Le code applicatif est entièrement Rust dans `rust/` ; l'émulateur CESAR de
+test reste en Python dans `emulator/`. L'historique de la réécriture est
+consigné dans [migration-rust.md](migration-rust.md).
 
 ## Vue d'ensemble
 
-Le watcher est un processus unique qui :
+Les releases publient deux binaires :
 
-1. charge la configuration TOML et la signature ;
-2. decide si la surveillance est autorisee par le planning ;
-3. detecte les emargements en HTTP leger avec `curl_cffi`, ou dans Chromium en
-   repli ;
-4. demande confirmation a l'utilisateur quand un emargement apparait ;
-5. ouvre Chrome uniquement pour signer, memorise l'emargement traite et attend
-   le cycle suivant ;
-6. expose un tableau de bord local (HTTP sur `127.0.0.1`) et une icone de
-   notification tant qu'il tourne.
+- `checkmate` porte le moteur : configuration, planning, detection HTTP,
+  signature CDP, état, journaux, trousseau, mises à jour et API locale ;
+- `checkmate-ui` porte la fenêtre GPUI, l'icône de zone de notification, les
+  notifications natives et le démarrage automatique.
 
-Aucun service CheckMate n'intervient dans la surveillance : le seul reseau
-sortant va vers CESAR, vers l'API GitHub des releases si les mises a jour sont
-activees, vers le compteur de statistiques anonymes si `[analytics]` reste
-active, et vers les messages diffuses si `[broadcast]` reste active.
+Le moteur tourne en un seul processus. Aucun service CheckMate n'intervient dans
+la surveillance : le seul réseau sortant va vers CESAR, vers l'API GitHub des
+releases, vers le compteur de statistiques anonymes si `[analytics]` reste actif,
+et vers les messages diffusés si `[broadcast]` reste actif.
 
-## Carte des modules
+## Crates
 
-| Module | Role |
-|--------|------|
-| `cli.py` | point d'entree `checkmate-watcher` : commandes `run`, `setup`, `status`, `capture`, `self-test`, `update`, `support-bundle`, etc. |
-| `watcher.py` | boucle de surveillance `run_loop`, orchestration des decisions et des signatures |
-| `cesar.py` | `CesarSession` : navigation Playwright allégée, connexion, detection de l'emargement, trace de la signature |
-| `http_session.py` | `HttpCesarSession` : login CSRF/CVEC, detection HTTP, cookie partage et signature a la demande |
-| `browser.py` | choix du navigateur : config, Chromium de Playwright, navigateur systeme |
-| `config.py` | chargement et validation du TOML (`[cesar]`, `[watcher]`, `[schedule]`, `[notifications]`, `[updates]`, `[selectors]`) |
-| `remote_selectors.py` | correction des selecteurs CESAR à distance, validation stricte et cache local |
-| `schedule.py` | plages horaires, creneau courant, prochaine ouverture |
-| `signature.py` | lecture, mise a l'echelle et sauvegarde des points de signature |
-| `notifications.py` | notifications bureau et fenetre de confirmation, par plateforme |
-| `credentials.py` | mot de passe dans le trousseau systeme quand il est disponible |
-| `state.py` | etat persistant : emargements traites, creneaux signes, compteurs |
-| `local_http.py` | socle HTTP commun : ecoute locale, jeton, en-tetes de securite, lecture JSON |
-| `status_server.py` | serveur HTTP local du tableau de bord (`/api/status`, `/api/action`) et fichier `runtime.json` |
-| `status_ui.py` | page HTML du tableau de bord |
-| `status_data.py` | construction de l'instantane affiche par le tableau de bord |
-| `setup_server.py` | serveur HTTP local de l'onboarding (`/api/state`, `/api/test-login`, `/api/signature`, `/api/schedule`, `/api/finish`, etc.) |
-| `setup_ui.py` | page HTML de l'onboarding |
-| `window.py` | fenetre native pywebview, avec repli navigateur |
-| `tray.py`, `sni.py` | icone de notification : `pystray` et StatusNotifierItem Linux |
-| `autostart.py` | service systemd utilisateur ou tache planifiee Windows |
-| `updates.py` | lecture des releases GitHub, marqueurs de release, canal, version minimale et migration |
-| `release_notes.py` | resumes versionnes des nouveautés et micro-resumes affiches après les mises a jour stables majeures ou mineures |
-| `analytics.py` | compteurs d'usage anonymes : installation et signature |
-| `broadcast.py` | messages diffuses par le mainteneur, derniers vus retenus dans l'etat |
-| `self_update.py` | installation de la cible de mise a jour par un processus detache |
-| `support.py` | archive de diagnostic sans mot de passe ni signature |
-| `paths.py`, `logging_setup.py` | emplacements portables et journalisation avec rotation |
-| `release_channel.py` | classification d'un tag (`stable` ou `beta`) utilisee par la release |
+| Crate | Role |
+|------|------|
+| `checkmate-core` | logique pure : configuration, planning, décisions de boucle, detection du calendrier, état, politique de mise à jour, signature, notes de version |
+| `checkmate-platform` | système : session HTTP CESAR, cookies, boucle, journaux, trousseau, autostart, notifications, icône, migration, API locale, mises à jour |
+| `checkmate-browser` | Chrome for Testing, CDP, tracé de la signature, overlay, confirmation et diagnostics |
+| `checkmate-cli` | analyse des commandes, commandes de service, intégrations système et binaires `checkmate` et `checkmate-ui` |
+| `checkmate-ui` | coquille GPUI : tableau de bord, assistant, fenêtres modales et lecteur de l'API locale |
 
-## Flux principal d'un cycle
+`checkmate-core` ne dépend ni du réseau ni de l'horloge : les décisions y sont
+testables avec des entrées explicites. `checkmate-platform` assemble ces
+décisions avec le système réel.
+
+## Déroulé d'un cycle
 
 ```
-run_loop() [watcher.py]
+checkmate run
   |
-  |-- chargement config + signature
-  |-- demarrage tableau de bord + icone (sauf --once)
-  |-- verification de la politique de mise a jour (si activee)
-  |     REQUIRED au-dessus de la version locale -> mode bloque, run --once code 3
-  |     sinon -> annoncer la migration eventuelle et poursuivre
-  |     puis -> ouvrir le resume des nouveautés si une release stable importante change
-  |-- messages diffuses : premier contact memorise sans notifier
-  |     puis verification en tache de fond toutes les 5 min, meme en pause
-  |     notification des identifiants jamais vus
-  |
-  |-- planning : hors plage ou creneau deja signe ?
-  |     oui -> attendre la prochaine ouverture (tranches de 5 s)
-  |
-  |-- session = HttpCesarSession ou CesarSession [transport]
-  |     HTTP -> login curl_cffi, cookie persistant, aucun Chromium
-  |     navigateur -> CesarSession.open(headless=...)
+  |-- charge config.toml et fusionne les sélecteurs distants
+  |-- sauvegarde puis marque une installation 0.7.x migrée
+  |-- ouvre state.json, acquiert l'instance unique
+  |-- démarre l'API locale et checkmate-ui --tray
+  |-- évalue la politique de mise à jour
+  |     REQUIRED au-dessus de la version locale -> mode bloqué, run --once code 3
+  |     sinon -> annonce la migration éventuelle et poursuit
+  |-- hors plage, créneau signé ou absent -> publie l'instantané puis attend
   |
   v
 boucle toutes les poll_interval secondes
   |
-  |-- planning : fin de plage ou creneau deja signe ?
-  |     oui -> fermer la session, attendre, rouvrir
-  |
-  |-- session.check()  -> AttendanceSignal | None
-  |     HTTP -> GET du tableau de bord, parsing des attributs calendrier
-  |     navigateur -> rechargement et recherche du bouton
-  |     erreur HTTP -> notification et repli navigateur
-  |     identifiant stable de l'emargement
-  |
-  |-- aucun signal -> attendre le cycle suivant
-  |
-  |-- signal deja traite (state.seen) -> ignorer
-  |
-  |-- handle_signal() : dry-run, auto, ou confirmation utilisateur
-  |     PRESENT -> sign_with_visibility()
-  |     ABSENT  -> marquer comme traite
-  |     SANS REPONSE -> reessayer apres prompt_retry
-  |
-  |-- sign_with_visibility() : session.sign(points)
-  |     - HTTP -> ouvrir Chrome et injecter PHPSESSID
-  |     - eventuellement bascule en navigateur visible
-  |     - trace, validation, lecture de la confirmation
-  |     - overlay visuel non interactif retire avant validation
-  |     - HTTP -> refermer Chrome apres la signature
-  |
-  |-- succes -> state.mark(), compteurs, notification
-  |-- erreur Cesar -> compteur d'erreurs, nouvelle tentative plus tard
-  |     (3 erreurs consecutives -> session.restart())
+  |-- relit state.json (une commande externe peut l'avoir modifié)
+  |-- vérifie que l'icône tourne, la relance sinon
+  |-- publie l'instantané pour /api/status
+  |-- hors plage ou créneau terminé -> ferme la session et attend
+  |-- ouvre la session HTTP CESAR si besoin
+  |-- check() -> AttendanceSignal | None
+  |     erreur -> notification, compteur, nouvelle tentative au cycle suivant
+  |-- signal déjà traité (dedupe_ttl) -> ignorer
+  |-- plan_signal() : dry-run, auto, ou confirmation utilisateur
+  |     PRESENT -> sign
+  |     ABSENT  -> marque le créneau terminé avec le motif absent
+  |     SIGNATURE MANUELLE -> marque le créneau terminé
+  |     SANS REPONSE -> repropose après prompt_retry
+  |-- signature CDP : Chrome for Testing, cookie de session, tracé, encre,
+  |     overlay, confirmation, diagnostics
+  |-- succès -> state.mark(), compteurs, notification
   v
 attendre poll_interval puis recommencer
 ```
 
-En mode HTTP, la detection lit les attributs JSON du calendrier dans la reponse
-CESAR. La signature reste toujours rejouee dans Chrome avec la meme session :
-le cookie `PHPSESSID` est injecte dans le contexte Playwright juste avant la
-signature. Le transport `browser` reste disponible et sert de repli automatique
-si le HTTP echoue, est bloque ou renvoie une page inattendue. Ce chemin demande
-une réponse fraîche à chaque navigation, bloque les images, polices, médias et
-domaines d'analytics, tout en conservant CSS et scripts. Des arguments Chromium
-suppriment aussi le GPU, l'audio et les tâches réseau d'arrière-plan.
+Le moteur s'arrête proprement sur SIGTERM et SIGINT. L'arrêt ferme l'API locale,
+l'icône et le navigateur, sans laisser de processus en arrière-plan.
 
-Au demarrage, `remote_selectors.py` charge un fichier JSON HTTPS heberge dans le
-depot. Seules des listes de selecteurs non vides sont acceptees, sans URL ni
-JavaScript. Le fichier valide est mis en cache ; en cas de panne reseau, CheckMate
-utilise ce cache puis les selecteurs locaux. Les valeurs distantes passent avant
-les valeurs locales pour permettre une reprise d'urgence. La variable
-`CHECKMATE_REMOTE_SELECTORS=0` desactive ce mecanisme.
+## Detection CESAR
 
-## Etat et deduplication
+La detection est HTTP : `checkmate-platform::cesar_http` suit le formulaire de
+connexion, conserve les cookies dans `http-cookies.json` en permissions `600`,
+puis lit les attributs du calendrier dans la réponse du tableau de bord. Aucun
+Chromium n'est ouvert pendant l'attente.
 
-`state.py` conserve un fichier JSON dans le dossier de donnees :
+Une erreur de transport, un calendrier absent ou un challenge est journalisé et
+réessayé au cycle suivant. Il n'existe pas de second moteur de detection dans un
+navigateur.
 
-- les cles d'emargements deja traites, avec TTL (`dedupe_ttl`) ;
-- les creneaux deja signes, pour ne pas relancer la surveillance avant le
-  suivant, meme apres un redemarrage ;
+Les sélecteurs CESAR peuvent être corrigés à distance depuis un fichier JSON
+HTTPS du dépôt. Seules des listes de sélecteurs non vides sont acceptées, sans
+URL ni JavaScript. Le fichier validé est mis en cache ; en cas de panne réseau,
+le cache local puis les valeurs locales sont utilisés. La variable
+`CHECKMATE_REMOTE_SELECTORS=0` désactive ce mécanisme.
+
+## Signature CDP
+
+`checkmate-browser` télécharge et épingle une version de Chrome for Testing avec
+son SHA-256, puis la lance par CDP avec un profil dédié. La matrice de versions
+et les prérequis sont dans
+[compatibilite-navigateurs.md](compatibilite-navigateurs.md).
+
+- **Session** : après la detection HTTP, le moteur transmet la valeur de
+  `PHPSESSID` à la session navigateur, qui la pose avant la navigation. La
+  valeur ne passe jamais par un journal ni par un message d'erreur.
+- **Tracé** : chaque point est rejoué en événements souris et pointeur, avec des
+  coordonnées explicites. L'encre est mesurée avant et après ; un tracé réduit à
+  un point ou à une ligne est refusé. Si la librairie du site ignore les
+  événements DOM, le tracé est rejoué par `Input.dispatchMouseEvent`.
+- **Overlay** : un décor non interactif est découpé autour du canvas, donc aucun
+  clic n'est intercepté. Il suit le tracé puis est retiré avant la validation.
+- **Confirmation** : un texte de succès est reconnu accents compris. Un texte
+  différent est un échec. Le bouton d'émargement doit disparaître, sinon la page
+  est rechargée une fois pour vérifier qu'il a été retiré.
+- **Reprise** : un navigateur fermé avant le clic de confirmation déclenche une
+  seule nouvelle tentative. Après le clic, aucune seconde signature n'est
+  envoyée : le cycle suivant tranche et la clé de déduplication empêche un
+  doublon.
+- **Diagnostics** : `diagnostics/signature-AAAAMMJJ-HHMMSS-micro/` contient
+  `diagnostic.json`, `canvas.png` et `page.png`. Le JSON ne contient ni cookie,
+  ni mot de passe, ni valeur du champ caché. Seules les cinq dernières
+  tentatives sont conservées.
+
+## État et déduplication
+
+`state.json` conserve :
+
+- les clés d'émargements déjà traités, avec TTL (`dedupe_ttl`) ;
+- les créneaux déjà signés, pour ne pas relancer la surveillance avant le
+  suivant, même après un redémarrage ;
 - des compteurs et dates pour le tableau de bord.
 
-Un emargement sans reponse n'est pas marque : il revient apres `prompt_retry`.
-Repondre "Absent" marque le creneau comme termine avec le motif `absent` :
-la surveillance reprend au creneau suivant, meme apres un redemarrage.
+Un émargement sans réponse n'est pas marqué : il revient après `prompt_retry`.
+Répondre "Absent" marque le créneau comme terminé avec le motif `absent` : la
+surveillance reprend au créneau suivant, même après un redémarrage.
+`checkmate mark-signed` marque le créneau courant comme signé à la main.
 
-## Tableau de bord et onboarding
+## Interface et API locale
 
-Les deux interfaces sont des pages HTML servies localement par
-`ThreadingHTTPServer`, avec un jeton aleatoire et une ecoute limitee a
-`127.0.0.1`. `window.py` les affiche dans une fenetre pywebview, ou dans le
-navigateur si le moteur natif manque.
+La fenêtre est une coquille GPUI. Le moteur sert une API locale limitée à
+`127.0.0.1`, protégée par un jeton et publiée dans `runtime.json` :
 
-- `status_server.py` expose l'etat courant et les actions (test de notification,
-  verification et installation d'une mise a jour, reconfiguration, logs, arret).
-  Le port et le jeton sont publies dans `runtime.json` pour que `ui/` et la CLI
-  puissent s'y connecter.
-- `setup_server.py` porte l'onboarding : test de connexion CESAR, capture ou
-  import de signature, planning, test de notification, demarrage automatique.
+- `GET /api/status` rend l'instantané affiché par le tableau de bord ;
+- `POST /api/action` couvre `quit`, `configure`, `test-notification`,
+  `check-update`, `install-update`, `dismiss-release`, `open-logs` et
+  `set-channel`.
 
-## Mises a jour
+`checkmate-ui` lit cette API, ne modifie jamais directement `config.toml` ni
+`state.json`, et ne dépend pas de `checkmate-cli`. `checkmate-ui --headless` ou
+`CHECKMATE_HEADLESS=1` lit l'API sans créer de fenêtre ; `--check` sort en erreur
+si le service est absent.
 
-`updates.py` interroge les releases GitHub et filtre les candidates selon
-`updates.channel` (`stable` ou `beta`). Le canal explicite de la configuration
-reste prioritaire ; sans valeur explicite, il suit la version installee.
+La confirmation d'émargement est une fenêtre GPUI séparée, lancée par le moteur
+avec `checkmate-ui --confirm --app-name ... --label ... --timeout ...`. Elle
+affiche le créneau, le compte à rebours et les trois réponses. Le code de sortie
+porte la réponse : `10` présent, `2` absent, `3` signature manuelle, `4` sans
+réponse, `1` fenêtre indisponible. Le code `0` n'est pas accepté : il peut venir
+d'une interface trop ancienne qui ne comprend pas `--confirm`. Le moteur attend
+le processus avec cinq secondes de marge, l'arrête si nécessaire, puis retombe
+sur la boîte système quand la fenêtre n'a pas pu s'ouvrir. La fenêtre est de type
+`PopUp`, sans barre de titre native, et suit le thème clair ou sombre de Windows.
 
-Chaque release peut porter deux marqueurs dans son corps, ajoutes en tete par le
+Le retrait de `runtime.json` et de l'API locale est prévu une fois la lecture
+native de l'état en place, avec un test de contrat avant suppression.
+
+## Onboarding
+
+L'assistant GPUI est natif (`checkmate-ui --setup`, module `native_setup` dans
+`checkmate-ui`). Il ne dépend plus de `setup_server.py` ni d'un service Python
+local. En cas de besoin, la configuration reste éditable à la main dans
+`config.toml` à partir de `config.example.toml`.
+
+## Mises à jour
+
+`checkmate-core::updates` interroge les releases GitHub et filtre les candidates
+selon `updates.channel` (`stable` ou `beta`). Le canal `beta` accepte les betas
+et les release candidates. Le canal explicite de la configuration reste
+prioritaire ; sans valeur explicite, il suit la version installée.
+
+Chaque release peut porter deux marqueurs dans son corps, ajoutés en tête par le
 workflow de release :
 
 ```
@@ -171,59 +185,139 @@ CHECKMATE-MIGRATION: 0
 CHECKMATE-REQUIRED: 0
 ```
 
-`0` signifie non applicable. Sinon, la valeur est une raison courte conservee
+`0` signifie non applicable. Sinon, la valeur est une raison courte conservée
 dans `Release.migration_reason` ou `Release.required_reason`.
 
 `update_policy()` produit un `UpdatePolicy` qui contient :
 
-- `latest` : la version la plus recente du canal courant ;
-- `required` : la release `REQUIRED` la plus recente au-dessus de la version
+- `latest` : la version la plus récente du canal courant ;
+- `required` : la release `REQUIRED` la plus récente au-dessus de la version
   locale ;
-- `migration` : la premiere release `MIGRATION` au-dessus de la version locale ;
-- `available` : vrai si `latest` est plus recente que la version locale ;
-- `install_target` : `migration` si une etape intermediaire existe, sinon
-  `latest` si une mise a jour est disponible.
+- `migration` : la première release `MIGRATION` au-dessus de la version locale ;
+- `available` : vrai si `latest` est plus récente que la version locale ;
+- `install_target` : `migration` si une étape intermédiaire existe, sinon
+  `latest` si une mise à jour est disponible.
 
-Au demarrage, `watcher.py` evalue cette politique avant d'ouvrir CESAR. Si
-`required` existe, la surveillance ne demarre pas : notification, icone en
-attention requise, tableau de bord en mode bloque et code de sortie 3 pour
-`run --once`. L'installation et l'arret restent accessibles depuis le tableau de
-bord. Une erreur reseau ou une verification desactivee laisse l'application
+Au démarrage, le moteur évalue cette politique avant d'ouvrir CESAR. Si
+`required` existe, la surveillance ne démarre pas : notification, icône en
+attention requise, tableau de bord en mode bloqué et code de sortie 3 pour
+`run --once`. L'installation et l'arrêt restent accessibles depuis le tableau de
+bord. Une erreur réseau ou une vérification désactivée laisse l'application
 fonctionner.
 
-`self_update.prepare()` telecharge `install_target`, verifie le SHA256, puis
-`self_update.py` delegue l'installation a un processus detache : installeur Inno
-sous Windows, script shell sous Linux. Une migration est donc installee avant la
-cible finale. Apres redemarrage, elle sort de la fenetre de mise a jour et
-l'etape suivante peut etre proposee.
+`checkmate update now --yes` télécharge `install_target`, vérifie le SHA256, puis
+délègue l'installation à un processus détaché : installeur Inno sous Windows,
+script shell sous Linux. Une migration est donc installée avant la cible finale.
+Après redémarrage, elle sort de la fenêtre de mise à jour et l'étape suivante
+peut être proposée.
 
-`release_notes.py` compare la version precedente a la version courante. Seule une
-release stable majeure ou mineure, ou le passage d'une beta a sa version stable,
-avec un resume present dans le fichier JSON embarque ouvre la fenetre des
-nouveautes. La version lancee et la version fermee sont conservees dans `state.py`.
-Le tableau de bord recoit le resume dans `/api/status`, puis l'action
-`dismiss-release` memorise sa fermeture. Le popup est rendu dans `status_ui.py`
-avec focus piege, touche Echap et mouvement reduit.
+`release_notes.json` compare la version précédente à la version courante. Une
+release stable majeure ou mineure, une release candidate d'une nouvelle version
+majeure ou mineure, ou le passage d'une beta ou d'une release candidate à sa
+version stable, avec un résumé présent dans le fichier embarqué, ouvre la fenêtre
+des nouveautés. Les betas seules ne l'ouvrent pas. La version lancée et la
+version fermée sont conservées dans `state.json`. Le champ `teaser` fournit un
+micro-résumé ajouté aux notes GitHub avec le marqueur `CHECKMATE-SUMMARY`.
 
-Le champ `teaser` du meme fichier fournit un micro-resume court. Le workflow de
-release l'ajoute aux notes GitHub avec le marqueur `CHECKMATE-SUMMARY`. Les
-versions deja installees lisent donc ce marqueur via l'API GitHub et peuvent
-afficher la raison de mettre a jour avant l'installation, sans attendre d'embarquer
-le nouveau resume complet.
-
-Cote publication, `.github/release-markers.txt` porte les deux valeurs de la
+Côté publication, `.github/release-markers.txt` porte les deux valeurs de la
 prochaine release. Le workflow refuse un marqueur absent ou vide. Un marqueur
 non nul passe par l'environnement GitHub `release-manual`, qui exige une
 approbation humaine. Les valeurs `0`/`0` passent par `release-auto`. La
-configuration exacte des environnements est documentee dans
+configuration exacte des environnements est documentée dans
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#environnements-github-de-publication).
 
-## Frontiere de securite
+## Empaquetage
+
+- Linux : `packaging/build-linux.sh` produit
+  `CheckMate-linux-<version>.tar.gz` avec les deux binaires, `LICENSE`,
+  `README.md`, `config.example.toml`, la documentation et un `install.sh` qui
+  copie les binaires dans `~/.local/bin` et active l'unité systemd utilisateur.
+  Aucun fichier Python n'est embarqué et l'archive est refusée si un `.py` y
+  apparaît.
+- Windows : `packaging/build-windows.ps1` compile les deux binaires, les
+  rassemble avec l'icône, la licence et le README, puis appelle Inno Setup.
+  `packaging/checkmate.iss` installe les raccourcis, l'entrée `Run` et
+  l'autostart. `packaging/verify-installer.ps1` vérifie l'installation puis la
+  désinstallation silencieuse en CI.
+
+L'unité systemd utilisateur garde le nom `checkmate-watcher.service` et lance
+`checkmate run --config ...`. L'entrée Windows `CheckMate` de
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` lance la même commande.
+
+## Frontière de sécurité
 
 - Le mot de passe ne passe jamais dans les logs ; il vient du trousseau ou de
   `CHECKMATE_PASSWORD`.
-- Le fichier `http-cookies.json` contient la session CESAR, est limite aux
-  permissions `600` et n'est jamais affiche dans les logs ou les notifications.
-- Les serveurs locaux n'ecoutent que sur `127.0.0.1` et exigent un jeton.
-- La signature est stockee en points, pas en image.
-- Aucun secret n'est ecrit dans la configuration par defaut.
+- Le fichier `http-cookies.json` contient la session CESAR, est limité aux
+  permissions `600` et n'est jamais affiché dans les logs ou les notifications.
+- Les serveurs locaux n'écoutent que sur `127.0.0.1` et exigent un jeton.
+- La signature est stockée en points, pas en image.
+- Aucun secret n'est écrit dans la configuration par défaut.
+
+## Interface native GPUI
+
+### Version épinglée
+
+`gpui` est déclaré dans `rust/Cargo.toml` avec une version exacte, `=0.2.2`, et
+jamais une branche ni `main`. Les features dépendent de la cible :
+
+| Cible | Features | Raison |
+|---|---|---|
+| Linux, FreeBSD | `font-kit`, `x11`, `wayland` | les deux serveurs d'affichage |
+| Windows | `font-kit`, `windows-manifest` | manifeste DPI et exécution |
+| macOS | `font-kit` | backend natif |
+
+`libc` est verrouillé à `0.2.189` et `mio` à `1.2.4` dans `rust/Cargo.lock`. La
+raison est une incompatibilité transitive : `gpui 0.2.2` tire `xattr 0.2.3`, qui
+utilise `libc::ENOATTR`, retiré des définitions Linux dans `libc 0.2.190` ; et
+`mio 1.2.5` exige justement `libc >= 0.2.190`. Les deux verrous disparaîtront
+avec une version de GPUI qui ne dépend plus de cette combinaison.
+
+### Procédure de montée
+
+1. Changer la version dans `rust/Cargo.toml`, jamais la source git.
+2. `cargo update -p gpui` puis vérifier `cargo tree -p checkmate-ui`.
+3. `cargo test` : les tests `gpui::test` couvrent le tableau de bord, les cinq
+   étapes de l'assistant et les fenêtres modales.
+4. Comparer les captures textuelles de `rust/crates/checkmate-ui/tests/` avec le
+   rendu courant. Une différence inattendue est un échec, pas une mise à jour
+   automatique.
+5. Vérifier la matrice : Linux X11, Linux Wayland, Windows, puis macOS
+   manuellement. La CI couvre Linux et Windows, macOS reste manuel jusqu'à la
+   tranche T7.
+6. Vérifier le mode sans fenêtre : `CHECKMATE_HEADLESS=1 cargo run -p
+   checkmate-cli --bin checkmate-ui` ne doit créer aucune fenêtre ni paniquer.
+7. Consigner la version et les écarts dans cette section.
+
+### Lancement
+
+La fenêtre est lancée par la commande `checkmate-ui` ou par le raccourci du menu
+Démarrer. L'assistant s'ouvre avec `checkmate-ui --setup`. Le moteur démarre
+`checkmate-ui --tray` après l'API locale et le relance s'il s'arrête. La
+confirmation d'émargement est une fenêtre séparée ouverte avec
+`checkmate-ui --confirm`.
+
+### Accessibilité
+
+GPUI 0.2.2 n'expose aucune API d'accessibilité : pas de rôle, pas de libellé de
+lecteur d'écran. La coquille fournit donc une navigation clavier complète, un
+ordre de tabulation explicite, des raccourcis, la fermeture par Échap et des
+libellés internes vérifiables par test. La confirmation d'émargement suit le
+même principe : Tab parcourt les trois choix, Entrée valide et Échap ferme sans
+réponse. L'exposition aux lecteurs d'écran est bloquée en amont et suivie dans
+[#163](https://github.com/MattiaPARRINELLO/autologin/issues/163).
+
+### Mode sans fenêtre
+
+`checkmate-ui --headless` ou `CHECKMATE_HEADLESS=1` ne crée aucune fenêtre : le
+binaire lit `runtime.json`, affiche un résumé et sort. `--check` ajoute un code
+de sortie non nul si le service local est absent. Sans ces drapeaux, la fenêtre
+est créée à la demande, détruite à la fermeture, et le processus rend le GPU en
+sortant ; le moteur continue de tourner, donc une nouvelle ouverture ne
+redémarre rien. Le mode sans fenêtre s'applique aussi à la confirmation :
+`checkmate-ui --confirm` rend un code d'indisponibilité sans s'ouvrir, et le
+moteur utilise son repli système.
+
+GPUI 0.2.2 n'expose pas d'icône de fenêtre. L'icône partagée reste
+`watcher/assets/checkmate.png`, référencée par l'installeur, et son intégration
+système est portée par l'icône de barre d'état.

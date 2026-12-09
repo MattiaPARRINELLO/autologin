@@ -1,22 +1,15 @@
 version: 2
 updates:
-  - package-ecosystem: uv
-    directory: /watcher
+  - package-ecosystem: cargo
+    directory: /rust
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
     groups:
-      python-patch:
+      cargo:
         patterns:
           - "*"
-        update-types:
-          - patch
-      python-minor:
-        patterns:
-          - "*"
-        update-types:
-          - minor
     labels:
       - dependencies
 

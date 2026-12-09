@@ -19,7 +19,7 @@ SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\assets\checkmate.ico
 SetupMutex=CheckMateSetupMutex
-UninstallDisplayIcon={app}\CheckMate.exe
+UninstallDisplayIcon={app}\checkmate.ico
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
@@ -30,19 +30,35 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Creer un raccourci sur le Bureau"; GroupDescription: "Raccourcis"; Flags: unchecked
+Name: "autostart"; Description: "Lancer CheckMate au demarrage de la session"; GroupDescription: "Demarrage"
 
 [Files]
-Source: "..\dist\CheckMate\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
+Source: "..\dist\CheckMate\checkmate.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\checkmate-watcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\checkmate-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\checkmate.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\Geist-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\GeistMono-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\CheckMate\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Nettoyer les restes d'une installation PyInstaller 0.7.x lors d'une mise a jour.
+Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\CheckMate.exe"
 
 [Icons]
-Name: "{userprograms}\CheckMate"; Filename: "{app}\CheckMate.exe"; Parameters: "status"; Comment: "Ouvrir CheckMate"; AppUserModelID: "CheckMate.Watcher"; IconFilename: "{app}\CheckMate.exe"
-Name: "{userdesktop}\CheckMate"; Filename: "{app}\CheckMate.exe"; Parameters: "status"; Tasks: desktopicon; AppUserModelID: "CheckMate.Watcher"; IconFilename: "{app}\CheckMate.exe"
+Name: "{userprograms}\CheckMate"; Filename: "{app}\checkmate-ui.exe"; Comment: "Ouvrir CheckMate"; AppUserModelID: "fr.checkmate.CheckMate"; IconFilename: "{app}\checkmate.ico"
+Name: "{userdesktop}\CheckMate"; Filename: "{app}\checkmate-ui.exe"; Tasks: desktopicon; AppUserModelID: "fr.checkmate.CheckMate"; IconFilename: "{app}\checkmate.ico"
 
 [Run]
-Filename: "{app}\CheckMate.exe"; Parameters: "setup"; Description: "Configurer CheckMate"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\checkmate-ui.exe"; Parameters: "autostart enable --executable ""{app}\checkmate-watcher.exe"" --config ""{localappdata}\checkmate-watcher\config.toml"""; Tasks: autostart; Flags: runhidden; StatusMsg: "Installation du demarrage automatique..."
+Filename: "{app}\checkmate-ui.exe"; Parameters: "--setup"; Description: "Configurer CheckMate"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM CheckMate.exe"; Flags: runhidden; RunOnceId: "KillApp"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM checkmate.exe"; Flags: runhidden; RunOnceId: "KillEngine"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM checkmate-ui.exe"; Flags: runhidden; RunOnceId: "KillUi"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN CheckMate"; Flags: runhidden; RunOnceId: "DeleteOldTask"
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v CheckMate /f"; Flags: runhidden; RunOnceId: "DeleteRunKey"
 
@@ -57,7 +73,23 @@ var
 begin
   Exec(
     ExpandConstant('{sys}\taskkill.exe'),
-    '/F /IM CheckMate.exe',
+    '/F /IM checkmate.exe',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  );
+  Exec(
+    ExpandConstant('{sys}\taskkill.exe'),
+    '/F /IM checkmate-watcher.exe',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  );
+  Exec(
+    ExpandConstant('{sys}\taskkill.exe'),
+    '/F /IM checkmate-ui.exe',
     '',
     SW_HIDE,
     ewWaitUntilTerminated,
@@ -90,7 +122,9 @@ begin
   if CurStep = ssInstall then
     KillRunningApp;
   { Mise a jour silencieuse uniquement : une installation interactive ouvre
-    deja l'assistant de configuration. }
-  if (CurStep = ssPostInstall) and WizardSilent then
+    deja l'assistant de configuration. La relance attend ssDone pour que la
+    section [Run] ait reecrit la cle d'autostart, y compris lors d'une mise a
+    jour depuis une installation 0.7.x qui l'avait supprimee. }
+  if (CurStep = ssDone) and WizardSilent then
     RelaunchApp;
 end;

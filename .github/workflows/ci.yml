@@ -6,51 +6,15 @@ on:
   pull_request:
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: watcher
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-
-      - name: Installer les dependances
-        run: uv sync
-
-      - name: Lint
-        run: uv run ruff check src tests
-
-      - name: Format
-        run: uv run ruff format --check src tests
-
-      - name: Tests
-        run: uv run pytest -q
-
-  lock:
-    name: Lockfile (uv)
+  version:
+    name: Version alignee
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: watcher
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-
-      - name: Verifier uv.lock
-        run: uv lock --check
+      - name: Verifier VERSION et ses copies
+        run: python3 scripts/set_version.py --check
 
   docs:
     name: Docs versions
@@ -100,27 +64,123 @@ jobs:
       - name: Tests
         run: cargo test
 
-  e2e:
-    name: E2E emulateur
-    runs-on: ubuntu-latest
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: watcher
-    env:
-      CHECKMATE_E2E: "1"
+        working-directory: rust
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v7
+      - name: Installer les dependances GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          enable-cache: true
+          workspaces: rust -> target
 
-      - name: Verifier Chromium
-        run: command -v google-chrome || command -v chromium
+      - name: Toolchain epinglee
+        run: rustup show
 
-      - name: Installer les dependances
-        run: uv sync
+      - name: Format
+        run: cargo fmt --check
 
-      - name: Test de bout en bout
-        run: uv run pytest -q -rs tests/test_emulator_e2e.py
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test
+
+      - name: Signature CDP contre l'emulateur
+        if: runner.os == 'Linux'
+        run: |
+          chrome="$(cargo run -q -p checkmate-browser --example install_chromium -- "$PWD/target/chromium")"
+          # Les deux scenarios de signature lancent chacun Chromium et un
+          # emulateur : les executer en parallele sature le runner et rend le
+          # test instable.
+          CHECKMATE_CHROMIUM_TEST=1 CHECKMATE_CHROMIUM_PATH="$chrome" \
+            cargo test -p checkmate-browser \
+            --test launch --test navigation --test trace --test sign_emulator \
+            -- --test-threads=1
+          CHECKMATE_CHROMIUM_TEST=1 CHECKMATE_CHROMIUM_PATH="$chrome" \
+            cargo test -p checkmate-platform --test signature_cdp_emulator \
+            -- --test-threads=1
+
+      - name: Frontieres des crates
+        if: runner.os == 'Linux'
+        run: python3 scripts/check-boundaries.py
+
+  rust-audit:
+    name: Audit Rust
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit
+
+      - name: Licences, bans et sources
+        run: cargo deny check
+
+      - name: Vulnerabilites
+        run: cargo audit
+
+  benchmark:
+    name: Benchmark Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Toolchain epinglee
+        run: rustup show
+
+      - name: Dependances systeme
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Benchmark bloquant
+        run: python scripts/benchmark.py --runs 10
+
+      - name: Publier le rapport
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-report-${{ matrix.os }}
+          path: rust/benchmarks/report.json
+          if-no-files-found: ignore
+
+

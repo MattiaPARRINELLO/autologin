@@ -33,9 +33,11 @@ from urllib.parse import parse_qs, urlparse
 from scenario import Scenario, ScenarioError, load_scenario
 
 COOKIE_NAME = "cesar_session"
+HTTP_COOKIE_NAME = "PHPSESSID"
 SLOW_ANIMATION = "slow-animation"
 MOUSE_EVENTS_ONLY = "mouse-events-only"
-VARIANT_CHOICES = (SLOW_ANIMATION, MOUSE_EVENTS_ONLY)
+CESAR_HTTP = "cesar-http"
+VARIANT_CHOICES = (SLOW_ANIMATION, MOUSE_EVENTS_ONLY, CESAR_HTTP)
 
 
 @dataclass
@@ -56,7 +58,11 @@ class Emulator:
         self.run_id = run_id
         delay = options.get("attendance_close_delay_ms", 0)
         self.attendance_close_delay_ms = max(0, delay)
-        self.variants = frozenset(options.get("variants", frozenset()))
+        # CESAR_HTTP est desormais le comportement par defaut : l'emulateur mime
+        # le CESAR reel (jeton CSRF, champs _username/_password, cookie
+        # PHPSESSID, calendrier, etape CVEC). Le variant reste accepte pour
+        # compatibilite mais n'est plus necessaire.
+        self.variants = frozenset(options.get("variants", frozenset())) | {CESAR_HTTP}
         self._init_state()
 
     def _init_state(self) -> None:
@@ -73,9 +79,7 @@ class Emulator:
         with self.lock:
             if not self.state.open:
                 self.state.session_id += 1
-                self.state.opened_at = datetime.now().isoformat(
-                    timespec="seconds"
-                )
+                self.state.opened_at = datetime.now().isoformat(timespec="seconds")
             self._reset_attendance_state()
             return self.state
 
@@ -369,21 +373,61 @@ def _page_values(title: str, body: str, script: str, style: str) -> dict:
     }
 
 
-def render_page(
-    title: str, body: str, *, script: str = "", style: str = ""
-) -> bytes:
+def render_page(title: str, body: str, *, script: str = "", style: str = "") -> bytes:
     html = PAGE_TEMPLATE.format(**_page_values(title, body, script, style))
     return html.encode("utf-8")
 
 
-def render_login(error: bool = False) -> bytes:
+CSRF_TEMPLATE = '<input type="hidden" name="_csrf_token" value="{token}">'
+
+
+def render_login(
+    error: bool = False, *, cesar_http: bool = False, token: str = ""
+) -> bytes:
     error_block = (
         '<p style="color:#fca5a5;font-weight:700">Identifiants incorrects.</p>'
         if error
         else ""
     )
     body = LOGIN_TEMPLATE.format(error_block=error_block)
+    if cesar_http:
+        body = body.replace('name="username"', 'name="_username"').replace(
+            'name="password"', 'name="_password"'
+        )
+        body = CSRF_TEMPLATE.format(token=token) + body
     return render_page("CESAR - connexion", body)
+
+
+def calendar_markup() -> str:
+    """Attributs de calendrier CESAR avec un emargement ouvert."""
+    server_now = int(time.time())
+    created_at = (server_now - 60) * 1000
+    schedules = [
+        {
+            "uuid": "course-1",
+            "description": "Mathematiques",
+            "attendanceSheetLines": [
+                {
+                    "uuid": "line-1",
+                    "createdAt": created_at,
+                    "signingOff": True,
+                    "signature": {"signed": False},
+                    "planningGroupSubscription": {
+                        "studentRegistration": {"uuid": "student-1"}
+                    },
+                }
+            ],
+        }
+    ]
+    student = {"uuid": "student-1"}
+    escape = lambda value: value.replace('"', "&quot;")
+    return (
+        "<div hidden"
+        f' data-tui-calendar-event-lesson-schedules-value="{escape(json.dumps(schedules))}"'
+        f' data-tui-calendar-student-registration-value="{escape(json.dumps(student))}"'
+        ' data-tui-calendar-max-time-attendance-value="60"'
+        f' data-tui-calendar-time-server-value="{server_now}"></div>'
+    )
 
 
 OPEN_MODAL = """
@@ -560,9 +604,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def cookie_token(self) -> str | None:
         raw = self.headers.get("Cookie", "")
+        names = {COOKIE_NAME}
+        if CESAR_HTTP in self.emulator.variants:
+            names.add(HTTP_COOKIE_NAME)
         for part in raw.split(";"):
             name, _, value = part.strip().partition("=")
-            if name == COOKIE_NAME:
+            if name in names:
                 return value
         return None
 
@@ -574,9 +621,7 @@ class Handler(BaseHTTPRequestHandler):
     ) -> None:
         self.send_bytes(payload, "text/html; charset=utf-8", status, headers)
 
-    def send_bytes(
-        self, payload, content_type, status=200, headers=None
-    ) -> None:
+    def send_bytes(self, payload, content_type, status=200, headers=None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -637,6 +682,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._serve_dashboard()
             return True
+        if path == "/upload/cvec" and CESAR_HTTP in self.emulator.variants:
+            self._serve_cvec()
+            return True
         return False
 
     def _route_public(self, path: str) -> bool:
@@ -658,7 +706,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         page = scenario_page("/connexion")
         if page is None:
-            page = render_login(error="error" in query)
+            page = render_login(
+                error="error" in query,
+                cesar_http=CESAR_HTTP in self.emulator.variants,
+                token=self.emulator.token,
+            )
         self.send_html(page)
 
     def _serve_dashboard(self) -> None:
@@ -671,12 +723,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_html(page)
 
     def _dashboard_page(self) -> bytes:
-        return render_dashboard(
+        page = render_dashboard(
             self.emulator.state,
             self.emulator.run_id,
             self.emulator.attendance_close_delay_ms,
             self.emulator.variants,
         )
+        if CESAR_HTTP in self.emulator.variants:
+            page = page.replace(
+                b"</body>", calendar_markup().encode("utf-8") + b"</body>"
+            )
+        return page
 
     def _serve_asset(self, path: str) -> None:
         asset = scenario_asset(path)
@@ -689,6 +746,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/connexion":
             return self._post_login()
+        if path == "/upload/cvec" and CESAR_HTTP in self.emulator.variants:
+            return self._post_cvec()
         if path == "/api/signature":
             return self._post_signature()
         if path.startswith("/api/attendance/"):
@@ -697,10 +756,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post_login(self) -> None:
         username, password = self._login_fields()
-        if (
-            username != self.emulator.username
-            or password != self.emulator.password
-        ):
+        if username != self.emulator.username or password != self.emulator.password:
             self.redirect("/connexion?error=1")
             return
         self._send_login_cookie()
@@ -714,14 +770,28 @@ class Handler(BaseHTTPRequestHandler):
         password = (form.get("password") or form.get("_password") or [""])[0]
         return username, password
 
-    def _send_login_cookie(self) -> None:
-        cookie = (
-            f"{COOKIE_NAME}={self.emulator.token}; Path=/; "
-            "HttpOnly; SameSite=Lax"
+    def _serve_cvec(self) -> None:
+        page = (
+            '<form method="post" action="/upload/cvec">'
+            '<input name="cvec_file[_token]" value="cvec-token">'
+            "</form>"
         )
+        self.send_html(render_page("CESAR - CVEC", page))
+
+    def _post_cvec(self) -> None:
+        self.redirect("/")
+
+    def _send_login_cookie(self) -> None:
+        cookie = f"{COOKIE_NAME}={self.emulator.token}; Path=/; HttpOnly; SameSite=Lax"
         self.send_response(303)
         self.send_header("Location", "/")
         self.send_header("Set-Cookie", cookie)
+        if CESAR_HTTP in self.emulator.variants:
+            self.send_header(
+                "Set-Cookie",
+                f"{HTTP_COOKIE_NAME}={self.emulator.token}; Path=/; "
+                "HttpOnly; SameSite=Lax",
+            )
         self.end_headers()
 
     def _signature_points_from_payload(self, payload) -> list | None:
@@ -855,7 +925,10 @@ def _add_scenario_arg(parser) -> None:
 VARIANT_HELP = (
     "variante de comportement, repetable : slow-animation anime "
     "lentement la modale de signature, mouse-events-only fait ignorer "
-    "les evenements pointer par le canvas"
+    "les evenements pointer par le canvas. Le comportement CESAR reel "
+    "(jeton CSRF, champs _username/_password, cookie PHPSESSID, etape "
+    "CVEC, calendrier) est desormais actif par defaut ; cesar-http est "
+    "conserve pour compatibilite"
 )
 
 
@@ -870,9 +943,7 @@ def _add_variant_arg(parser) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Emulateur local de CESAR Emineo"
-    )
+    parser = argparse.ArgumentParser(description="Emulateur local de CESAR Emineo")
     _add_network_args(parser)
     _add_session_args(parser)
     _add_delay_arg(parser)
