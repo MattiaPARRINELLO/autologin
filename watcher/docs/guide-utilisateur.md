@@ -350,9 +350,12 @@ L'ancienne clé `include_prerelease = true` reste acceptée et équivaut à
 ### Installation automatique
 
 CheckMate vérifie les mises à jour au démarrage puis toutes les 24 heures. Si
-une version est disponible, il l'installe silencieusement, sans redémarrer
-pendant un créneau de cours ni pendant une signature. L'application redémarre
-ensuite sur la nouvelle version.
+une version stable est disponible, il l'installe silencieusement, sans
+redémarrer pendant un créneau de cours ni pendant une signature. L'application
+redémarre ensuite sur la nouvelle version.
+
+Les versions beta ne sont jamais installées automatiquement : elles restent une
+installation manuelle depuis le tableau de bord.
 
 Pour garder la main et installer uniquement depuis le bouton du tableau de
 bord :
