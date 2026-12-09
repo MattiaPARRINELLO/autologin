@@ -158,6 +158,11 @@ fn unavailable(notice: &Notice, reason: &str) -> NotifyOutcome {
     crate::log::warn(&format!(
         "service de notification indisponible ({reason}), repli sur une fenêtre"
     ));
+    // Un excès de notifications similaires est un throttling du bureau : ouvrir
+    // une fenêtre de repli saturerait l'écran et bloquerait la surveillance.
+    if reason.contains("ExcessNotificationGeneration") || reason.contains("too many similar") {
+        return NotifyOutcome::Unavailable(reason.to_owned());
+    }
     if show_dialog(&notice.title, &notice.body) {
         return NotifyOutcome::FallbackShown;
     }
@@ -456,20 +461,30 @@ fn show_dialog(title: &str, body: &str) -> bool {
         ("xmessage", vec!["-center", body]),
     ];
     for (binary, arguments) in attempts {
-        let Ok(child) = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .args(&arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-        else {
-            continue;
-        };
-        if child.success() {
+            .stderr(Stdio::null());
+        if spawn_detached(command) {
             return true;
         }
     }
     false
+}
+
+/// Lance une fenêtre sans bloquer la boucle de surveillance.
+fn spawn_detached(mut command: std::process::Command) -> bool {
+    match command.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -489,10 +504,7 @@ fn show_dialog(title: &str, body: &str) -> bool {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         crate::hide_console(&mut command);
-        let Ok(status) = command.status() else {
-            continue;
-        };
-        if status.success() {
+        if spawn_detached(command) {
             return true;
         }
     }
@@ -508,13 +520,13 @@ fn show_dialog(title: &str, body: &str) -> bool {
         applescript(body),
         applescript(title)
     );
-    Command::new("osascript")
+    let mut command = Command::new("osascript");
+    command
         .args(["-e", &script])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    spawn_detached(command)
 }
 
 #[cfg(target_os = "macos")]
