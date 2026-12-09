@@ -221,7 +221,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
     // Un demarrage effectif annule l'arret explicite precedent.
-    let _ = state.remove_meta(crate::STOP_BY_USER_KEY);
+    crate::clear_user_stop();
     // Un marqueur de signature laisse par un processus tue ne doit pas
     // bloquer les mises a jour indefiniment.
     let _ = state.remove_meta("signing_started_at");

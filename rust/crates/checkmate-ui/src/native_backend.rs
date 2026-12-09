@@ -150,15 +150,13 @@ impl Backend for NativeBackend {
                 let mut store =
                     StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
                 store.state_mut().set_meta("stop_requested", "1");
-                store
-                    .state_mut()
-                    .set_meta(checkmate_platform::STOP_BY_USER_KEY, "1");
                 store.save().map_err(|error| ApiError::Rejected {
                     status: 500,
                     message: format!("etat non enregistre : {error}"),
                 })?;
                 // Arret explicite : systemd ne relance pas, meme avec
-                // Restart=always. Sans service installe, le marqueur suffit.
+                // Restart=always. Le marqueur empeche le watchdog de relancer.
+                checkmate_platform::mark_user_stop();
                 let _ = checkmate_platform::autostart::stop();
                 Ok(ActionResult {
                     ok: true,
@@ -293,10 +291,7 @@ impl Backend for NativeBackend {
                 })
             }
             "restart" => {
-                let mut store =
-                    StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
-                let _ = store.remove_meta(checkmate_platform::STOP_BY_USER_KEY);
-                let _ = store.save();
+                checkmate_platform::clear_user_stop();
                 #[cfg(target_os = "windows")]
                 {
                     // Pas de gestionnaire de service : demander l'arret au

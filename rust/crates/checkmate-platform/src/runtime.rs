@@ -438,8 +438,8 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
                 context.config.watcher.dedupe_ttl,
             );
             store.state_mut().set_meta("stop_requested", "1");
-            store.state_mut().set_meta(crate::STOP_BY_USER_KEY, "1");
             let _ = store.save();
+            crate::mark_user_stop();
             context.stop.store(true, Ordering::Release);
             Ok(json!({"status": "ok"}))
         }

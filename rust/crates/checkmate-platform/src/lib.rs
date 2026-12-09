@@ -48,10 +48,28 @@ pub const APP_NAME: &str = "checkmate-watcher";
 /// Identifiant de bureau, utilise pour regrouper la fenetre.
 pub const APP_ID: &str = "fr.checkmate.CheckMate";
 
-/// Marqueur d'un arret demande explicitement par l'utilisateur.
+/// Enregistre un arret explicite de l'utilisateur.
 ///
-/// Le watchdog ne relance pas le moteur tant que ce marqueur est present.
-pub const STOP_BY_USER_KEY: &str = "stop.by_user";
+/// Le marqueur vit hors de `state.json` pour qu'un instantane perime du
+/// moteur ne puisse pas l'effacer.
+pub fn mark_user_stop() {
+    let path = paths::user_stop_marker();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, "1");
+}
+
+/// Vrai si l'utilisateur a demande l'arret du moteur.
+#[must_use]
+pub fn user_stopped() -> bool {
+    paths::user_stop_marker().is_file()
+}
+
+/// Efface un arret explicite, lors d'un demarrage volontaire.
+pub fn clear_user_stop() {
+    let _ = std::fs::remove_file(paths::user_stop_marker());
+}
 
 /// Icone de l'application, partagee avec l'installeur Python.
 pub const ICON_PNG: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
