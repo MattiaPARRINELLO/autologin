@@ -374,7 +374,8 @@ impl CheckmateApp {
             Ok(handle) => {
                 // La fenetre est creee par un processus en arriere-plan : sans
                 // activation explicite, Windows la laisse derriere les autres.
-                cx.activate(true);
+                // On n'active que la fenetre, pas toute l'application, pour
+                // limiter la reprise du clavier.
                 let _ = handle.update(cx, |_, window, _| window.activate_window());
                 self.signature_window = Some(handle);
             }
