@@ -257,7 +257,16 @@ fn update_command(args: &[String]) -> i32 {
                 );
                 return 1;
             }
-            match update_io::update_now(&config, &client, &paths::default_releases_cache_file()) {
+            let result = if flag(args, "--automatic") {
+                update_io::update_now_respecting_schedule(
+                    &config,
+                    &client,
+                    &paths::default_releases_cache_file(),
+                )
+            } else {
+                update_io::update_now(&config, &client, &paths::default_releases_cache_file())
+            };
+            match result {
                 Ok(version) => {
                     println!("installation de {version} lancée");
                     0
@@ -266,7 +275,7 @@ fn update_command(args: &[String]) -> i32 {
             }
         }
         _ => {
-            eprintln!("usage : checkmate update check|now [--yes]");
+            eprintln!("usage : checkmate update check|now [--yes] [--automatic]");
             2
         }
     }
