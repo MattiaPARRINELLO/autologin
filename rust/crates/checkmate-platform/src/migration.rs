@@ -74,6 +74,8 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         }
         prepared.push(temporary);
     }
+    // Copier les originaux, sans les deplacer : une interruption laisse les
+    // fichiers vivants en place, dans leur ancienne ou leur nouvelle version.
     let mut originals: Vec<(Option<PathBuf>, PathBuf)> = Vec::new();
     for (_, target) in &pairs {
         if !target.exists() {
@@ -81,25 +83,25 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
             continue;
         }
         let original = side_path(target, "original", stamp);
-        if let Err(error) = fs::rename(target, &original) {
-            restore_originals(&originals);
+        if let Err(error) = fs::copy(target, &original) {
             cleanup(&prepared);
+            let _ = restore_originals(&originals);
             return Err(format!(
-                "restauration de {} impossible : {error}",
+                "sauvegarde de {} impossible : {error}",
                 target.display()
             ));
         }
         originals.push((Some(original), (*target).to_path_buf()));
     }
     for ((_, target), temporary) in pairs.iter().zip(&prepared) {
-        if let Err(error) = fs::rename(temporary, target) {
-            // Un remplacement partiel doit rendre les fichiers vivants d'origine.
-            restore_originals(&originals);
+        if let Err(error) = replace_path(temporary, target) {
+            let recovery = restore_originals(&originals);
             cleanup(&prepared);
-            return Err(format!(
-                "restauration de {} impossible : {error}",
-                target.display()
-            ));
+            let mut message = format!("restauration de {} impossible : {error}", target.display());
+            if let Err(recovery) = recovery {
+                message = format!("{message} ; fichiers vivants non restaures : {recovery}");
+            }
+            return Err(message);
         }
     }
     for (original, _) in &originals {
@@ -113,28 +115,51 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         .collect())
 }
 
-fn same_file(left: &Path, right: &Path) -> bool {
-    match (fs::canonicalize(left), fs::canonicalize(right)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => left == right,
+/// Remplace un fichier vivant, atomiquement sous Unix.
+fn replace_path(source: &Path, target: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        if target.exists() {
+            fs::remove_file(target)?;
+        }
     }
+    fs::rename(source, target)
 }
 
-fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
+fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) -> Result<(), String> {
+    let mut errors = Vec::new();
     for (original, target) in originals {
         match original {
             Some(original) => {
-                let _ = fs::rename(original, target);
+                if let Err(error) = fs::copy(original, target) {
+                    errors.push(format!("{} : {error}", target.display()));
+                }
             }
             None => {
-                let _ = fs::remove_file(target);
+                if target.exists()
+                    && let Err(error) = fs::remove_file(target)
+                {
+                    errors.push(format!("{} : {error}", target.display()));
+                }
             }
         }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join(" ; "))
     }
 }
 
 fn side_path(target: &Path, kind: &str, stamp: u64) -> PathBuf {
     PathBuf::from(format!("{}.{kind}.{stamp}.tmp", target.display()))
+}
+
+fn same_file(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
 }
 
 fn cleanup(paths: &[PathBuf]) {
