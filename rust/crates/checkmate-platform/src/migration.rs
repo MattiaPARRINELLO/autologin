@@ -61,23 +61,57 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
     ];
     let mut prepared = Vec::new();
     for (source, target) in &pairs {
-        let temporary = target.with_extension(format!("restore.{stamp}.tmp"));
-        fs::copy(source, &temporary).map_err(|error| {
+        let temporary = side_path(target, "restore", stamp);
+        if let Err(error) = fs::copy(source, &temporary) {
             cleanup(&prepared);
-            format!("restauration de {} impossible : {error}", target.display())
-        })?;
+            return Err(format!(
+                "restauration de {} impossible : {error}",
+                target.display()
+            ));
+        }
         prepared.push(temporary);
     }
-    for ((_, target), temporary) in pairs.iter().zip(&prepared) {
-        fs::rename(temporary, target).map_err(|error| {
+    let mut originals = Vec::new();
+    for (_, target) in &pairs {
+        let original = side_path(target, "original", stamp);
+        if let Err(error) = fs::rename(target, &original) {
+            restore_originals(&originals);
             cleanup(&prepared);
-            format!("restauration de {} impossible : {error}", target.display())
-        })?;
+            return Err(format!(
+                "restauration de {} impossible : {error}",
+                target.display()
+            ));
+        }
+        originals.push((original, (*target).to_path_buf()));
+    }
+    for ((_, target), temporary) in pairs.iter().zip(&prepared) {
+        if let Err(error) = fs::rename(temporary, target) {
+            // Un remplacement partiel doit rendre les fichiers vivants d'origine.
+            restore_originals(&originals);
+            cleanup(&prepared);
+            return Err(format!(
+                "restauration de {} impossible : {error}",
+                target.display()
+            ));
+        }
+    }
+    for (original, _) in &originals {
+        let _ = fs::remove_file(original);
     }
     Ok(pairs
         .iter()
         .map(|(_, target)| (*target).to_path_buf())
         .collect())
+}
+
+fn restore_originals(originals: &[(PathBuf, PathBuf)]) {
+    for (original, target) in originals {
+        let _ = fs::rename(original, target);
+    }
+}
+
+fn side_path(target: &Path, kind: &str, stamp: u64) -> PathBuf {
+    PathBuf::from(format!("{}.{kind}.{stamp}.tmp", target.display()))
 }
 
 fn cleanup(paths: &[PathBuf]) {
@@ -265,6 +299,23 @@ mod tests {
         assert_eq!(restored, vec![config.clone(), state.clone()]);
         assert_eq!(lecture(&state), "{\"recent\":true}");
         assert_eq!(lecture(&config), "configuration recente");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_gere_des_noms_de_meme_racine() {
+        let dir = directory("meme-racine");
+        let config = dir.join("profile.toml");
+        let state = dir.join("profile.json");
+        fs::write(&config, CONFIG_0_7).expect("config");
+        fs::write(&state, STATE_0_7).expect("etat");
+        migrate(&config, &state).expect("migration");
+        fs::write(&config, "modifiee").expect("config modifiee");
+        fs::write(&state, "modifie").expect("etat modifie");
+
+        rollback(&config, &state).expect("restauration");
+        assert_eq!(lecture(&config), CONFIG_0_7);
+        assert_eq!(lecture(&state), STATE_0_7);
         let _ = fs::remove_dir_all(&dir);
     }
 
