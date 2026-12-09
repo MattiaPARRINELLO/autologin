@@ -32,7 +32,7 @@ signal-hook.workspace = true
 notify-rust = { version = "=4.19.0" }
 # Decodage du logo embarque pour l'icone de la zone de notification. Deja
 # present dans l'arbre via l'interface, version epinglee.
-png = "=0.17.16"
+png = "=0.18.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # StatusNotifierItem en Rust pur, sans pystray ni XEmbed. La feature tokio est
@@ -43,9 +43,9 @@ tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 # Icone de zone de notification native. Les features par defaut (GTK et
 # libappindicator) sont coupees : sous Windows elles ne servent a rien.
-tray-icon = { version = "=0.27.0", default-features = false }
+tray-icon = { version = "=0.28.0", default-features = false }
 # Winit fournit la boucle de messages Win32 sans unsafe dans notre crate.
-winit = { version = "=0.30.12", default-features = false }
+winit = { version = "=0.30.13", default-features = false }
 
 [lints]
 workspace = true
