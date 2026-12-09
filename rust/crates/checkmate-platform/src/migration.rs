@@ -64,15 +64,13 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
     ];
     let mut prepared = Vec::new();
     for (source, target) in &pairs {
-        let temporary = side_path(target, "restore", stamp);
-        if let Err(error) = fs::copy(source, &temporary) {
-            cleanup(&prepared);
-            return Err(format!(
-                "restauration de {} impossible : {error}",
-                target.display()
-            ));
-        }
-        prepared.push(temporary);
+        let Some(parent) = target.parent() else {
+            return Err(format!("dossier de {} introuvable", target.display()));
+        };
+        let file = prepare_replacement(source, parent).map_err(|error| {
+            format!("restauration de {} impossible : {error}", target.display())
+        })?;
+        prepared.push(file);
     }
     // Copier les originaux, sans les deplacer : une interruption laisse les
     // fichiers vivants en place, dans leur ancienne ou leur nouvelle version.
@@ -85,7 +83,6 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         let original = side_path(target, "original", stamp);
         if let Err(error) = fs::copy(target, &original) {
             // Rien n'a encore ete remplace : aucun fichier vivant a restaurer.
-            cleanup(&prepared);
             cleanup_originals(&originals);
             return Err(format!(
                 "sauvegarde de {} impossible : {error}",
@@ -94,71 +91,34 @@ pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, S
         }
         originals.push((Some(original), (*target).to_path_buf()));
     }
-    for ((_, target), temporary) in pairs.iter().zip(&prepared) {
-        if let Err(error) = replace_path(temporary, target) {
+    for ((_, target), temporary) in pairs.iter().zip(prepared) {
+        if let Err(error) = temporary.persist(target) {
             let recovery = restore_originals(&originals);
-            cleanup(&prepared);
-            let mut message = format!("restauration de {} impossible : {error}", target.display());
+            let mut message = format!(
+                "restauration de {} impossible : {}",
+                target.display(),
+                error.error
+            );
             if let Err(recovery) = recovery {
                 message = format!("{message} ; fichiers vivants non restaures : {recovery}");
             }
             return Err(message);
         }
     }
-    for (original, _) in &originals {
-        if let Some(original) = original {
-            let _ = fs::remove_file(original);
-        }
-    }
+    cleanup_originals(&originals);
     Ok(pairs
         .iter()
         .map(|(_, target)| (*target).to_path_buf())
         .collect())
 }
 
-/// Remplace un fichier vivant, atomiquement sous Unix et sous Windows.
-fn replace_path(source: &Path, target: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-
-        let source: Vec<u16> = source
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let target_wide: Vec<u16> = target
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let flags = windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
-            | windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH;
-        // SAFETY: les deux chaines sont terminees par un zero et vivent pendant l'appel.
-        let result = unsafe {
-            windows_sys::Win32::Storage::FileSystem::MoveFileExW(
-                source.as_ptr(),
-                target_wide.as_ptr(),
-                flags,
-            )
-        };
-        if result == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        fs::rename(source, target)
-    }
-}
-
-fn cleanup_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
-    for (original, _) in originals {
-        if let Some(original) = original {
-            let _ = fs::remove_file(original);
-        }
-    }
+/// Prepare un remplacement atomique dans le dossier cible.
+fn prepare_replacement(source: &Path, parent: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut source_file = fs::File::open(source)?;
+    std::io::copy(&mut source_file, temporary.as_file_mut())?;
+    temporary.as_file().sync_all()?;
+    Ok(temporary)
 }
 
 fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) -> Result<(), String> {
@@ -186,6 +146,14 @@ fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) -> Result<(), Str
     }
 }
 
+fn cleanup_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
+    for (original, _) in originals {
+        if let Some(original) = original {
+            let _ = fs::remove_file(original);
+        }
+    }
+}
+
 fn side_path(target: &Path, kind: &str, stamp: u64) -> PathBuf {
     PathBuf::from(format!("{}.{kind}.{stamp}.tmp", target.display()))
 }
@@ -194,12 +162,6 @@ fn same_file(left: &Path, right: &Path) -> bool {
     match (fs::canonicalize(left), fs::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => left == right,
-    }
-}
-
-fn cleanup(paths: &[PathBuf]) {
-    for path in paths {
-        let _ = fs::remove_file(path);
     }
 }
 
