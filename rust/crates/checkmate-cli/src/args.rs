@@ -311,14 +311,8 @@ fn watchdog(args: &WatchdogArgs) -> i32 {
     }
     let config = config_path(args.config.clone());
     // Un arret explicite depuis l'interface ne doit pas etre annule.
-    if let Ok(loaded) = checkmate_platform::config_io::load_with(&config, false) {
-        let store = checkmate_platform::state_io::StateStore::open(
-            &loaded.watcher.state_file,
-            loaded.watcher.dedupe_ttl,
-        );
-        if store.meta(checkmate_platform::STOP_BY_USER_KEY) == Some("1") {
-            return 0;
-        }
+    if checkmate_platform::user_stopped() {
+        return 0;
     }
     let Ok(executable) = std::env::current_exe() else {
         return 1;
@@ -360,6 +354,10 @@ fn wait_for_engine(mut child: Option<&mut std::process::Child>) -> i32 {
         if let Some(child) = child.as_mut()
             && let Ok(Some(_status)) = child.try_wait()
         {
+            // Un autre lancement a pris le verrou : le moteur est bien la.
+            if checkmate_platform::instance::watcher_alive() {
+                return 0;
+            }
             break;
         }
         if checkmate_platform::instance::watcher_alive() {
