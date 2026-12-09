@@ -149,9 +149,10 @@ impl Backend for NativeBackend {
             "quit" | "stop" => {
                 let mut store =
                     StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
-                let _ = store.set_meta("stop_requested", "1");
-                // Empeche le watchdog de relancer le moteur juste apres.
-                let _ = store.set_meta(checkmate_platform::STOP_BY_USER_KEY, "1");
+                store.state_mut().set_meta("stop_requested", "1");
+                store
+                    .state_mut()
+                    .set_meta(checkmate_platform::STOP_BY_USER_KEY, "1");
                 store.save().map_err(|error| ApiError::Rejected {
                     status: 500,
                     message: format!("etat non enregistre : {error}"),
