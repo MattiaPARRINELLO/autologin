@@ -94,12 +94,12 @@ impl BackgroundTasks {
     /// Installe une version disponible, hors creneau et hors signature.
     fn maybe_update(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
         if !config.updates.enabled || !config.updates.automatic {
+            self.next_update = Instant::now() + UPDATE_INTERVAL;
             return;
         }
         if Instant::now() < self.next_update {
             return;
         }
-        self.next_update = Instant::now() + UPDATE_INTERVAL;
         if state.meta("signing_started_at").is_some() {
             self.next_update = Instant::now() + Duration::from_mins(30);
             return;
@@ -117,12 +117,15 @@ impl BackgroundTasks {
         let policy =
             policy::update_policy(checkmate_core::VERSION, &config.updates.channel, &releases);
         let Some(target) = policy.install_target() else {
+            self.next_update = Instant::now() + UPDATE_INTERVAL;
             return;
         };
         logger.info(
             "mise a jour",
             &format!("installation automatique de {}", target.version_text()),
         );
+        // Reessayer plus tard si l'installation echoue ou est reportee.
+        self.next_update = Instant::now() + Duration::from_hours(6);
         spawn_update(&self.config_path);
     }
 
@@ -164,7 +167,7 @@ fn spawn_update(config_path: &std::path::Path) {
     };
     let mut command = std::process::Command::new(executable);
     command
-        .args(["update", "now", "--yes", "--path"])
+        .args(["update", "now", "--yes", "--automatic", "--path"])
         .arg(config_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
