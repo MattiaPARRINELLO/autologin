@@ -98,8 +98,11 @@ impl BroadcastPoller {
                 return;
             }
             self.maybe_check(config, state, logger);
-            let chunk = remaining.min(Duration::from_secs(30));
-            sleep_seconds(chunk.as_secs_f64(), stop);
+            let until_check = self.next_at.saturating_duration_since(Instant::now());
+            let chunk = remaining.min(until_check).min(Duration::from_secs(30));
+            if !chunk.is_zero() {
+                sleep_seconds(chunk.as_secs_f64(), stop);
+            }
         }
     }
 }
