@@ -371,7 +371,14 @@ impl CheckmateApp {
         match cx.open_window(options, |_window, cx| {
             cx.new(|cx| SignaturePopup::new(&app, stage, cx))
         }) {
-            Ok(handle) => self.signature_window = Some(handle),
+            Ok(handle) => {
+                // La fenetre est creee par un processus en arriere-plan : sans
+                // activation explicite, Windows la laisse derriere les autres.
+                // On n'active que la fenetre, pas toute l'application, pour
+                // limiter la reprise du clavier.
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                self.signature_window = Some(handle);
+            }
             Err(error) => checkmate_platform::log::warn(&format!(
                 "fenetre d'animation indisponible : {error}"
             )),
@@ -1549,6 +1556,7 @@ pub fn run_signature(config_path: Option<std::path::PathBuf>) {
         });
         app.update(cx, |app, _| app.disable_auto_start());
         app.update(cx, CheckmateApp::start);
+        cx.activate(true);
         cx.spawn(async move |cx| {
             // Sans fenetre, rien d'autre ne retient l'entite.
             let _app = app.clone();
