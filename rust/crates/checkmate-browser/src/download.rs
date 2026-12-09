@@ -183,7 +183,7 @@ fn install_lock(root: &Path, release: &Release) -> Result<File, BrowserError> {
     loop {
         match file.try_lock_exclusive() {
             Ok(()) => return Ok(file),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            Err(error) if is_lock_contention(&error) => {
                 if Instant::now() >= deadline {
                     let error =
                         io::Error::new(io::ErrorKind::TimedOut, "verrou d'installation occupe");
@@ -194,6 +194,13 @@ fn install_lock(root: &Path, release: &Release) -> Result<File, BrowserError> {
             Err(error) => return Err(clean_error(release, root, &error)),
         }
     }
+}
+
+fn is_lock_contention(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 fn clean_error(release: &Release, root: &Path, error: &io::Error) -> BrowserError {
@@ -440,7 +447,13 @@ fn write_symlink<R: Read + ?Sized>(
             "lien symbolique hors installation",
         ));
     };
-    if !resolved.starts_with(destination) {
+    let Some(destination) = normalize_lexically(destination) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "dossier d'installation invalide",
+        ));
+    };
+    if !resolved.starts_with(&destination) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "lien symbolique hors installation",
