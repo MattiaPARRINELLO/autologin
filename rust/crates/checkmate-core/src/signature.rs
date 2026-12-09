@@ -81,14 +81,29 @@ fn round_centiemes(value: f32) -> f64 {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SignatureError> {
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, bytes)
+    let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    write_private_file(&temporary, bytes)
         .map_err(|error| SignatureError(format!("signature non ecrite : {error}")))?;
-    restrict_permissions(&temporary);
     replace(&temporary, path)
         .map_err(|error| SignatureError(format!("signature non remplacee : {error}")))?;
     restrict_permissions(path);
     Ok(())
+}
+
+/// Cree le temporaire deja en 0600, avant la moindre ecriture.
+fn write_private_file(temporary: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn replace(temporary: &Path, target: &Path) -> std::io::Result<()> {
