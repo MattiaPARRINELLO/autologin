@@ -1126,10 +1126,9 @@ fn remove_key(table: &mut toml_edit::Table, key: &str) {
 pub fn patch_toml_document(
     doc: &mut toml_edit::DocumentMut,
     config: &Config,
-    password: Option<&str>,
-    password_env: Option<&str>,
+    secret: SecretUpdate<'_>,
 ) {
-    patch_cesar(doc, config, password, password_env);
+    patch_cesar(doc, config, secret);
     patch_watcher(doc, config);
     patch_signature(doc, config);
     patch_notifications(doc, config);
@@ -1140,12 +1139,20 @@ pub fn patch_toml_document(
     patch_selectors(doc, config);
 }
 
-fn patch_cesar(
-    doc: &mut toml_edit::DocumentMut,
-    config: &Config,
-    password: Option<&str>,
-    password_env: Option<&str>,
-) {
+/// Nouvelle source de mot de passe a ecrire, ou source existante a conserver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretUpdate<'a> {
+    /// Ne touche pas aux cles `password` et `password_env` deja presentes.
+    Keep,
+    /// Supprime les deux cles, apres stockage confirme dans le trousseau.
+    Clear,
+    /// Ecrit le mot de passe en clair.
+    Password(&'a str),
+    /// Ecrit le nom de la variable d'environnement.
+    Env(&'a str),
+}
+
+fn patch_cesar(doc: &mut toml_edit::DocumentMut, config: &Config, secret: SecretUpdate<'_>) {
     let Ok(table) = ensure_table(doc, "cesar") else {
         return;
     };
@@ -1154,15 +1161,20 @@ fn patch_cesar(
     set_string(table, "dashboard_path", &config.cesar.dashboard_path);
     set_string(table, "username", &config.cesar.username);
     set_string(table, "keyring_service", &config.cesar.keyring_service);
-    if let Some(value) = password {
-        set_string(table, "password", value);
-        remove_key(table, "password_env");
-    } else if let Some(value) = password_env {
-        set_string(table, "password_env", value);
-        remove_key(table, "password");
-    } else {
-        remove_key(table, "password");
-        remove_key(table, "password_env");
+    match secret {
+        SecretUpdate::Keep => {}
+        SecretUpdate::Clear => {
+            remove_key(table, "password");
+            remove_key(table, "password_env");
+        }
+        SecretUpdate::Password(value) => {
+            set_string(table, "password", value);
+            remove_key(table, "password_env");
+        }
+        SecretUpdate::Env(value) => {
+            set_string(table, "password_env", value);
+            remove_key(table, "password");
+        }
     }
 }
 
@@ -1413,7 +1425,7 @@ mod tests {
         let mut doc = text.parse::<toml_edit::DocumentMut>().expect("toml");
         let mut config = load(text).expect("config");
         config.watcher.poll_interval = 60;
-        patch_toml_document(&mut doc, &config, Some("secret"), None);
+        patch_toml_document(&mut doc, &config, SecretUpdate::Password("secret"));
         let saved = doc.to_string();
         assert!(saved.contains("# En-tête"));
         assert!(saved.contains("# Surveillance"));

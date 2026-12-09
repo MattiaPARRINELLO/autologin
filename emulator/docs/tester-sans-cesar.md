@@ -177,9 +177,11 @@ assaini :
 1. verifie qu'aucune donnee personnelle ne reste (`grep` sur le nom,
    l'identifiant, l'UUID) ;
 2. deplace le dossier dans `emulator/scenarios/<nom>/` ;
-3. ajoute un test dans `watcher/tests/test_emulator_e2e.py`, sur le modele de
-   `test_une_capture_de_cesar_devient_un_scenario_jouable` (lancement avec
-   `--scenario`, `run_loop(..., once=True)`, verification de `signed`).
+3. ajoute un test dans la suite Rust, sur le modele de
+   `rust/crates/checkmate-platform/tests/cesar_http_emulator.rs` (transport
+   HTTP) ou `rust/crates/checkmate-browser/tests/sign_emulator.rs` (navigateur).
+   Le test lance `python3 emulator/server.py --scenario <dossier>` puis verifie
+   `signed` dans la reponse de `GET /api/state`.
 
 `captures/` reste ignore par git : une capture brute ne se commite jamais. Le
 HAR assaini n'a plus de cookies, de jetons ni de corps de requete, mais

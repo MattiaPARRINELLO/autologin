@@ -50,7 +50,8 @@ pub enum Acquisition {
     Primary(InstanceGuard),
     /// Une autre instance possede deja la fenetre.
     Existing,
-    /// Aucun port n'est disponible, le lancement continue sans verrou.
+    /// Aucun port n'est disponible pour une raison autre qu'une instance
+    /// existante ; le moteur doit s'arreter, l'interface peut continuer.
     Unavailable,
 }
 
@@ -88,7 +89,7 @@ impl Drop for InstanceGuard {
 /// Tente de devenir l'instance unique de la coquille.
 #[must_use]
 pub fn acquire() -> Acquisition {
-    acquire_on(&candidate_ports())
+    acquire_on(&candidate_ports(), false)
 }
 
 /// Tente de devenir l'instance unique du moteur de surveillance.
@@ -97,7 +98,10 @@ pub fn acquire() -> Acquisition {
 /// s'ouvrir pendant que la surveillance tourne.
 #[must_use]
 pub fn acquire_watcher() -> Acquisition {
-    acquire_on(&watcher_ports())
+    // Le moteur ne doit jamais glisser sur un port suivant quand le premier
+    // est deja tenu : un port occupe prouve qu'une instance existe, meme si
+    // elle repond lentement a la demande de focus.
+    acquire_on(&watcher_ports(), true)
 }
 
 /// Demande a l'instance existante de revenir au premier plan.
@@ -169,24 +173,34 @@ fn ports_for_base(base: u16, seed: &str) -> Vec<u16> {
         .collect()
 }
 
-fn acquire_on(ports: &[u16]) -> Acquisition {
+fn acquire_on(ports: &[u16], authoritative: bool) -> Acquisition {
     for port in ports {
-        let Ok(listener) = bind(*port) else {
-            // Un port deja pris peut appartenir a l'instance qui vient de
-            // demarrer : on lui demande le focus avant d'essayer le suivant.
-            // Sans ce passage par `focus_on`, deux lancements simultanes
-            // pouvaient chacun lier un port different et ouvrir deux fenetres.
-            if focus_on(*port) {
-                return Acquisition::Existing;
+        let listener = match bind(*port) {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                // Un port deja pris peut appartenir a l'instance qui vient de
+                // demarrer : on lui demande le focus avant d'essayer le suivant.
+                // Sans ce passage par `focus_on`, deux lancements simultanes
+                // pouvaient chacun lier un port different et ouvrir deux fenetres.
+                let focused = focus_on(*port);
+                if focused || authoritative {
+                    return Acquisition::Existing;
+                }
+                continue;
             }
-            continue;
+            Err(_) if authoritative => return Acquisition::Unavailable,
+            Err(_) => continue,
         };
         let (events, receiver) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let port = listener
             .local_addr()
             .map_or(*port, |address| address.port());
-        let thread = spawn_listener(listener, events, stop.clone());
+        let (ready, ready_rx) = channel();
+        let thread = spawn_listener(listener, events, stop.clone(), ready);
+        // Attendre que la boucle accept soit prete : un premier lancement ne
+        // doit pas perdre la demande de focus d'un second processus.
+        let _ = ready_rx.recv_timeout(CONNECT_TIMEOUT);
         return Acquisition::Primary(InstanceGuard {
             events: receiver,
             stop,
@@ -206,8 +220,10 @@ fn spawn_listener(
     listener: TcpListener,
     events: Sender<InstanceRequest>,
     stop: Arc<AtomicBool>,
+    ready: Sender<()>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
+        let _ = ready.send(());
         // Accept bloquant : le repos ne coute rien. Le Drop du garde ouvre une
         // connexion locale pour debloquer l'accept et arreter le thread.
         while !stop.load(Ordering::Acquire) {
@@ -319,17 +335,29 @@ mod tests {
     }
 
     #[test]
+    fn le_moteur_ne_glisse_pas_sur_un_port_occupe() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("port occupe");
+        let port = listener.local_addr().expect("adresse").port();
+        assert!(matches!(acquire_on(&[port], true), Acquisition::Existing));
+        assert!(matches!(
+            acquire_on(&[port], false),
+            Acquisition::Unavailable
+        ));
+        drop(listener);
+    }
+
+    #[test]
     fn un_second_lancement_focalise_le_premier() {
         let port = free_port();
-        let Acquisition::Primary(guard) = acquire_on(&[port]) else {
+        let Acquisition::Primary(guard) = acquire_on(&[port], false) else {
             panic!("le premier processus doit posseder le verrou");
         };
         assert!(guard.take_request().is_none());
-        let second = acquire_on(&[port]);
+        let second = acquire_on(&[port], false);
         assert!(matches!(second, Acquisition::Existing));
         assert_eq!(guard.take_request(), Some(InstanceRequest::Focus));
         drop(guard);
-        let after = acquire_on(&[port]);
+        let after = acquire_on(&[port], false);
         assert!(matches!(after, Acquisition::Primary(_)));
     }
 
@@ -344,7 +372,7 @@ mod tests {
             let barrier = Arc::clone(&barrier);
             threads.push(std::thread::spawn(move || {
                 barrier.wait();
-                acquire_on(&[port])
+                acquire_on(&[port], false)
             }));
         }
         let results: Vec<Acquisition> = threads

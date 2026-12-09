@@ -83,6 +83,7 @@ pub struct CesarHttp {
     dashboard_url: String,
     username: String,
     password: String,
+    origin: Origin,
 }
 
 impl CesarHttp {
@@ -92,6 +93,12 @@ impl CesarHttp {
         let login_url = config.cesar.login_url();
         let dashboard_url = config.cesar.dashboard_url();
         let host = host_of(&base_url)?;
+        let origin = origin_of(&base_url)?;
+        if origin.scheme == "http" && !is_loopback(&origin.host) {
+            return Err(TransportError(
+                "CESAR doit utiliser HTTPS hors emulateur local".to_owned(),
+            ));
+        }
         let jar = CookieJar::load(&config.watcher.http_cookies_file, &host);
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -109,6 +116,7 @@ impl CesarHttp {
             dashboard_url,
             username: config.cesar.username.clone(),
             password: config.cesar.password.clone(),
+            origin,
         };
         if session.jar.get(&host, SESSION_COOKIE).is_none() {
             session.login()?;
@@ -120,6 +128,18 @@ impl CesarHttp {
     #[must_use]
     pub fn has_session(&self) -> bool {
         host_of(&self.base_url).is_ok_and(|host| self.jar.get(&host, SESSION_COOKIE).is_some())
+    }
+
+    /// Refuse toute URL qui sort de l'origine CESAR configuree.
+    fn check_origin(&self, url: &str) -> Result<(), TransportError> {
+        let origin = origin_of(url)?;
+        if origin == self.origin {
+            return Ok(());
+        }
+        Err(TransportError(format!(
+            "redirection CESAR hors origine refusee : {}",
+            origin.display()
+        )))
     }
 
     /// Valeur du cookie de session, pour l'injection CDP.
@@ -209,6 +229,7 @@ impl CesarHttp {
         let mut current = url;
         let mut method = method;
         for _ in 0..=MAX_REDIRECTS {
+            self.check_origin(&current)?;
             let host = host_of(&current)?;
             let path = path_of(&current).to_owned();
             let secure = current.starts_with("https://");
@@ -257,6 +278,7 @@ impl CesarHttp {
                 && matches!(status, 301..=303 | 307 | 308)
             {
                 current = resolve_url(&current, &location)?;
+                self.check_origin(&current)?;
                 if matches!(status, 301..=303) {
                     method = Method::Get;
                 }
@@ -287,6 +309,80 @@ fn header_value(response: &ureq::http::Response<ureq::Body>, name: &str) -> Opti
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Origin {
+    scheme: String,
+    host: String,
+    port: Option<u16>,
+}
+
+impl Origin {
+    fn display(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}://{}:{port}", self.scheme, self.host),
+            None => format!("{}://{}", self.scheme, self.host),
+        }
+    }
+}
+
+fn origin_of(url: &str) -> Result<Origin, TransportError> {
+    let (scheme, rest) = url
+        .split_once("://")
+        .ok_or_else(|| TransportError("URL CESAR invalide".to_owned()))?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(TransportError("URL CESAR invalide".to_owned()));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, explicit) = split_authority(authority)?;
+    let port = explicit.or(match scheme.as_str() {
+        "https" => Some(443),
+        _ => Some(80),
+    });
+    Ok(Origin { scheme, host, port })
+}
+
+fn split_authority(authority: &str) -> Result<(String, Option<u16>), TransportError> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, tail) = rest
+            .split_once(']')
+            .ok_or_else(|| TransportError("hote CESAR invalide".to_owned()))?;
+        let port = match tail.strip_prefix(':') {
+            Some(value) => Some(
+                value
+                    .parse::<u16>()
+                    .map_err(|_| TransportError("port CESAR invalide".to_owned()))?,
+            ),
+            None => None,
+        };
+        return Ok((host.to_ascii_lowercase(), port));
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, value)) if value.chars().all(|c| c.is_ascii_digit()) && !value.is_empty() => (
+            host,
+            Some(
+                value
+                    .parse::<u16>()
+                    .map_err(|_| TransportError("port CESAR invalide".to_owned()))?,
+            ),
+        ),
+        _ => (authority, None),
+    };
+    if host.is_empty() {
+        return Err(TransportError("hote CESAR invalide".to_owned()));
+    }
+    Ok((host.to_ascii_lowercase(), port))
+}
+
+fn is_loopback(host: &str) -> bool {
+    if host == "localhost" {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 /// Hote d'une URL absolue, sans port ni identifiants.
@@ -370,6 +466,28 @@ mod tests {
             resolve_url(base, "https://c.fr/y").as_deref(),
             Ok("https://c.fr/y")
         );
+    }
+
+    #[test]
+    fn compare_schema_hote_et_port_de_l_origine() {
+        assert_eq!(origin_of("https://a.fr/x"), origin_of("https://a.fr:443/y"));
+        assert_ne!(
+            origin_of("https://a.fr/x"),
+            origin_of("https://a.fr:8443/y")
+        );
+        assert_ne!(origin_of("https://a.fr/x"), origin_of("http://a.fr/x"));
+        assert_ne!(origin_of("https://a.fr/x"), origin_of("https://b.fr/x"));
+        assert!(origin_of("pas une url").is_err());
+    }
+
+    #[test]
+    fn http_reste_limite_a_la_boucle_locale() {
+        assert!(is_loopback("localhost"));
+        assert!(is_loopback("127.0.0.1"));
+        assert!(is_loopback("127.0.0.2"));
+        assert!(is_loopback("::1"));
+        assert!(!is_loopback("127.cesar.example.fr"));
+        assert!(!is_loopback("cesar.example.fr"));
     }
 }
 

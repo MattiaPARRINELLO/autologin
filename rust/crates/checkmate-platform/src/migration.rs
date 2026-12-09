@@ -36,7 +36,8 @@ pub fn migrate(config_path: &Path, state_path: &Path) -> Result<Report, String> 
             backups: Vec::new(),
         });
     }
-    let backups = vec![backup(config_path)?, backup(state_path)?];
+    let stamp = now_stamp();
+    let backups = vec![backup(config_path, stamp)?, backup(state_path, stamp)?];
     store
         .set_meta(MARKER, "done")
         .map_err(|error| format!("marquage de migration impossible : {error}"))?;
@@ -46,51 +47,170 @@ pub fn migrate(config_path: &Path, state_path: &Path) -> Result<Report, String> 
     })
 }
 
-/// Restaure la sauvegarde la plus recente des deux fichiers.
+/// Restaure la paire de sauvegardes d'un meme horodatage, ou rien.
+///
+/// Une sauvegarde partielle ne suffit pas : les deux fichiers doivent etre
+/// presents avant que le premier fichier vivant soit modifie.
 pub fn rollback(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut restored = Vec::new();
-    for path in [config_path, state_path] {
-        if let Some(backup) = latest_backup(path) {
-            fs::copy(&backup, path).map_err(|error| {
-                format!("restauration de {} impossible : {error}", path.display())
-            })?;
-            restored.push(path.to_path_buf());
+    if same_file(config_path, state_path) {
+        return Err("la configuration et l'etat doivent etre deux fichiers distincts".to_owned());
+    }
+    let Some(stamp) = common_stamp(config_path, state_path) else {
+        return Err("aucune sauvegarde complete a restaurer".to_owned());
+    };
+    let pairs = [
+        (backup_path(config_path, stamp), config_path),
+        (backup_path(state_path, stamp), state_path),
+    ];
+    let mut prepared = Vec::new();
+    for (source, target) in &pairs {
+        let Some(parent) = target.parent() else {
+            return Err(format!("dossier de {} introuvable", target.display()));
+        };
+        let file = prepare_replacement(source, parent).map_err(|error| {
+            format!("restauration de {} impossible : {error}", target.display())
+        })?;
+        prepared.push(file);
+    }
+    // Copier les originaux, sans les deplacer : une interruption laisse les
+    // fichiers vivants en place, dans leur ancienne ou leur nouvelle version.
+    let mut originals: Vec<(Option<PathBuf>, PathBuf)> = Vec::new();
+    for (_, target) in &pairs {
+        if !target.exists() {
+            originals.push((None, (*target).to_path_buf()));
+            continue;
+        }
+        let original = side_path(target, "original", stamp);
+        if let Err(error) = fs::copy(target, &original) {
+            // Rien n'a encore ete remplace : aucun fichier vivant a restaurer.
+            cleanup_originals(&originals);
+            return Err(format!(
+                "sauvegarde de {} impossible : {error}",
+                target.display()
+            ));
+        }
+        originals.push((Some(original), (*target).to_path_buf()));
+    }
+    for ((_, target), temporary) in pairs.iter().zip(prepared) {
+        if let Err(error) = temporary.persist(target) {
+            let recovery = restore_originals(&originals);
+            let mut message = format!(
+                "restauration de {} impossible : {}",
+                target.display(),
+                error.error
+            );
+            if let Err(recovery) = recovery {
+                message = format!("{message} ; fichiers vivants non restaures : {recovery}");
+            }
+            return Err(message);
         }
     }
-    if restored.is_empty() {
-        return Err("aucune sauvegarde a restaurer".to_owned());
-    }
-    Ok(restored)
+    cleanup_originals(&originals);
+    Ok(pairs
+        .iter()
+        .map(|(_, target)| (*target).to_path_buf())
+        .collect())
 }
 
-fn backup(path: &Path) -> Result<PathBuf, String> {
+/// Prepare un remplacement atomique dans le dossier cible.
+fn prepare_replacement(source: &Path, parent: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    let mut source_file = fs::File::open(source)?;
+    std::io::copy(&mut source_file, temporary.as_file_mut())?;
+    temporary.as_file().sync_all()?;
+    Ok(temporary)
+}
+
+fn restore_originals(originals: &[(Option<PathBuf>, PathBuf)]) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for (original, target) in originals {
+        match original {
+            Some(original) => {
+                if let Err(error) = fs::copy(original, target) {
+                    errors.push(format!("{} : {error}", target.display()));
+                }
+            }
+            None => {
+                if target.exists()
+                    && let Err(error) = fs::remove_file(target)
+                {
+                    errors.push(format!("{} : {error}", target.display()));
+                }
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join(" ; "))
+    }
+}
+
+fn cleanup_originals(originals: &[(Option<PathBuf>, PathBuf)]) {
+    for (original, _) in originals {
+        if let Some(original) = original {
+            let _ = fs::remove_file(original);
+        }
+    }
+}
+
+fn side_path(target: &Path, kind: &str, stamp: u64) -> PathBuf {
+    PathBuf::from(format!("{}.{kind}.{stamp}.tmp", target.display()))
+}
+
+fn same_file(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+fn now_stamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+fn backup_path(path: &Path, stamp: u64) -> PathBuf {
+    PathBuf::from(format!("{}.{BACKUP_SUFFIX}{stamp}", path.display()))
+}
+
+fn backup(path: &Path, stamp: u64) -> Result<PathBuf, String> {
     if !path.is_file() {
         return Ok(path.to_path_buf());
     }
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs());
-    let target = PathBuf::from(format!("{}.{BACKUP_SUFFIX}{stamp}", path.display()));
+    let target = backup_path(path, stamp);
     fs::copy(path, &target)
         .map_err(|error| format!("sauvegarde de {} impossible : {error}", path.display()))?;
     Ok(target)
 }
 
-fn latest_backup(path: &Path) -> Option<PathBuf> {
-    let directory = path.parent()?;
-    let prefix = format!("{}.{BACKUP_SUFFIX}", path.file_name()?.to_string_lossy());
-    let mut candidates: Vec<PathBuf> = fs::read_dir(directory)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|candidate| {
-            candidate
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
-        })
-        .collect();
-    candidates.sort();
-    candidates.pop()
+/// Horodatage du couple de sauvegardes le plus recent et complet.
+fn common_stamp(config_path: &Path, state_path: &Path) -> Option<u64> {
+    let mut stamps: Vec<u64> = backups(config_path).chain(backups(state_path)).collect();
+    stamps.sort_unstable();
+    stamps.dedup();
+    stamps.into_iter().rev().find(|stamp| {
+        backup_path(config_path, *stamp).is_file() && backup_path(state_path, *stamp).is_file()
+    })
+}
+
+fn backups(path: &Path) -> impl Iterator<Item = u64> {
+    let directory = path.parent().map(Path::to_path_buf);
+    let prefix = path
+        .file_name()
+        .map(|name| format!("{}.{BACKUP_SUFFIX}", name.to_string_lossy()));
+    let entries = directory
+        .and_then(|directory| fs::read_dir(directory).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    entries.filter_map(move |candidate| {
+        let name = candidate.file_name()?.to_string_lossy().into_owned();
+        let suffix = name.strip_prefix(prefix.as_deref()?)?;
+        suffix.parse::<u64>().ok()
+    })
 }
 
 /// Supprime toutes les sauvegardes `*.bak-*` associees aux deux fichiers.
@@ -121,36 +241,6 @@ pub fn purge(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, Stri
         }
     }
     Ok(removed)
-}
-
-/// Alias de `purge`.
-pub fn purge_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn purge_migrations(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn cleanup(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn cleanup_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn remove_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn delete_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
 }
 
 /// Code d'erreur uniforme pour la CLI.
@@ -243,14 +333,67 @@ mod tests {
     }
 
     #[test]
-    fn rollback_prend_la_sauvegarde_la_plus_recente() {
+    fn rollback_prend_la_paire_la_plus_recente() {
         let (dir, config, state) = installation_0_7("recente");
+        fs::write(dir.join("config.toml.bak-1000"), "ancienne config").expect("ancienne");
         fs::write(dir.join("state.json.bak-1000"), "{\"ancien\":true}").expect("ancienne");
+        fs::write(dir.join("config.toml.bak-2000"), "configuration recente").expect("recente");
         fs::write(dir.join("state.json.bak-2000"), "{\"recent\":true}").expect("recente");
 
         let restored = rollback(&config, &state).expect("restauration");
-        assert_eq!(restored, vec![state.clone()]);
+        assert_eq!(restored, vec![config.clone(), state.clone()]);
         assert_eq!(lecture(&state), "{\"recent\":true}");
+        assert_eq!(lecture(&config), "configuration recente");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_gere_des_noms_de_meme_racine() {
+        let dir = directory("meme-racine");
+        let config = dir.join("profile.toml");
+        let state = dir.join("profile.json");
+        fs::write(&config, CONFIG_0_7).expect("config");
+        fs::write(&state, STATE_0_7).expect("etat");
+        migrate(&config, &state).expect("migration");
+        fs::write(&config, "modifiee").expect("config modifiee");
+        fs::write(&state, "modifie").expect("etat modifie");
+
+        rollback(&config, &state).expect("restauration");
+        assert_eq!(lecture(&config), CONFIG_0_7);
+        assert_eq!(lecture(&state), STATE_0_7);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_recree_un_fichier_vivant_absent() {
+        let (dir, config, state) = installation_0_7("vivant-absent");
+        migrate(&config, &state).expect("migration");
+        fs::remove_file(&state).expect("etat supprime");
+
+        rollback(&config, &state).expect("restauration");
+        assert_eq!(lecture(&config), CONFIG_0_7);
+        assert_eq!(lecture(&state), STATE_0_7);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_refuse_des_chemins_identiques() {
+        let (dir, config, state) = installation_0_7("chemins-identiques");
+        migrate(&config, &state).expect("migration");
+        let error = rollback(&config, &config).expect_err("chemins identiques");
+        assert!(error.contains("distincts"), "message : {error}");
+        assert_eq!(lecture(&config), CONFIG_0_7);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_refuse_une_paire_incomplete() {
+        let (dir, config, state) = installation_0_7("paire-incomplete");
+        fs::write(dir.join("state.json.bak-2000"), "{\"recent\":true}").expect("recente");
+
+        let error = rollback(&config, &state).expect_err("paire incomplete");
+        assert!(error.contains("aucune sauvegarde"), "message : {error}");
+        assert_eq!(lecture(&state), STATE_0_7);
         assert_eq!(lecture(&config), CONFIG_0_7);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -278,13 +421,13 @@ mod tests {
         let report = migrate(&config, &state).expect("migration");
         assert!(report.migrated);
         assert_eq!(report.backups.len(), 2);
-        assert!(latest_backup(&config).is_some());
-        assert!(latest_backup(&state).is_some());
+        assert!(backups(&config).next().is_some());
+        assert!(backups(&state).next().is_some());
 
         let removed = purge(&config, &state).expect("purge");
         assert_eq!(removed.len(), 2);
-        assert!(latest_backup(&config).is_none());
-        assert!(latest_backup(&state).is_none());
+        assert!(backups(&config).next().is_none());
+        assert!(backups(&state).next().is_none());
 
         // Idempotent : une seconde purge ne supprime rien.
         let again = purge(&config, &state).expect("purge");

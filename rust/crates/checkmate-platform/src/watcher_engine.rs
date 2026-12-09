@@ -55,12 +55,30 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         }
     };
     let config = selectors_io::with_remote_selectors(config);
+    // L'instance est acquise avant toute ecriture, y compris pour un cycle
+    // unique : deux processus ne doivent jamais enregistrer d'etat en parallele.
+    let _instance = match instance::acquire_watcher() {
+        Acquisition::Existing => {
+            logger.info("watcher", "une instance surveille déjà, tableau de bord");
+            let _ = instance::request_focus();
+            return 0;
+        }
+        Acquisition::Unavailable => {
+            logger.error("watcher", "verrou d'instance indisponible");
+            return 2;
+        }
+        Acquisition::Primary(guard) => guard,
+    };
     match migration::migrate(&options.config_path, &config.watcher.state_file) {
         Ok(report) if report.migrated => {
             logger.info("watcher", "fichiers 0.7.x sauvegardes puis marques migres");
         }
-        Err(error) => logger.warn("watcher", &error),
         Ok(_) => {}
+        Err(error) => {
+            // Sans sauvegarde complete, continuer ecraserait le point de reprise.
+            logger.error("watcher", &error);
+            return 2;
+        }
     }
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
@@ -100,16 +118,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             started_at,
             None,
         );
-    }
-    let instance = if options.once {
-        None
-    } else {
-        Some(instance::acquire_watcher())
-    };
-    if matches!(instance, Some(Acquisition::Existing)) {
-        logger.info("watcher", "une instance surveille déjà, tableau de bord");
-        let _ = instance::request_focus();
-        return 0;
     }
     let mut tray = if options.once {
         None

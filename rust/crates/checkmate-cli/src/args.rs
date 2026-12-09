@@ -322,18 +322,13 @@ fn mark_signed(args: &MarkSignedArgs) -> i32 {
 
 fn migrate(args: &MigrateArgs) -> i32 {
     let path = config_path(args.config.clone());
-    let config = match load(&path) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("erreur : {error}");
-            return 1;
-        }
-    };
-    let state = args
-        .state
-        .clone()
-        .unwrap_or_else(|| config.watcher.state_file.clone());
     if args.rollback {
+        let state = args.state.clone().unwrap_or_else(|| {
+            checkmate_platform::config_io::load_with(&path, false).map_or_else(
+                |_| checkmate_platform::paths::default_state_file(),
+                |config| config.watcher.state_file.clone(),
+            )
+        });
         return match checkmate_platform::migration::rollback(&path, &state) {
             Ok(restored) => {
                 println!("{} fichier(s) restaure(s)", restored.len());
@@ -345,6 +340,17 @@ fn migrate(args: &MigrateArgs) -> i32 {
             }
         };
     }
+    let config = match load(&path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("erreur : {error}");
+            return 1;
+        }
+    };
+    let state = args
+        .state
+        .clone()
+        .unwrap_or_else(|| config.watcher.state_file.clone());
     if args.purge {
         return match checkmate_platform::migration::purge(&path, &state) {
             Ok(removed) => {
