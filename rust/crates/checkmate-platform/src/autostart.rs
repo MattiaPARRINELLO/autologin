@@ -504,13 +504,13 @@ mod windows {
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
-      <Enabled>true</Enabled>
-      <UserId>{user}</UserId>
-      <Delay>PT5M</Delay>
       <Repetition>
         <Interval>PT5M</Interval>
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+      <Delay>PT5M</Delay>
     </LogonTrigger>
   </Triggers>
   <Principals>
@@ -679,5 +679,8 @@ mod tests {
         assert!(xml.contains("PT5M"));
         assert!(xml.contains("IgnoreNew"));
         assert!(xml.contains("InteractiveToken"));
+        let repetition = xml.find("<Repetition>").expect("repetition");
+        let user_id = xml.find("<UserId>").expect("user id");
+        assert!(repetition < user_id, "ordre XML invalide");
     }
 }
