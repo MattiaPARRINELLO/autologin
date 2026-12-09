@@ -55,12 +55,36 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         }
     };
     let config = selectors_io::with_remote_selectors(config);
+    // L'instance est acquise avant toute ecriture : un second demarrage ne doit
+    // ni migrer ni modifier l'etat qu'une autre instance utilise deja.
+    let instance = if options.once {
+        if instance::watcher_alive() {
+            // Un cycle unique ne doit pas ecrire l'etat d'une instance active.
+            logger.info(
+                "watcher",
+                "une instance surveille deja, cycle unique ignore",
+            );
+            return 0;
+        }
+        None
+    } else {
+        Some(instance::acquire_watcher())
+    };
+    if matches!(instance, Some(Acquisition::Existing)) {
+        logger.info("watcher", "une instance surveille déjà, tableau de bord");
+        let _ = instance::request_focus();
+        return 0;
+    }
     match migration::migrate(&options.config_path, &config.watcher.state_file) {
         Ok(report) if report.migrated => {
             logger.info("watcher", "fichiers 0.7.x sauvegardes puis marques migres");
         }
-        Err(error) => logger.warn("watcher", &error),
         Ok(_) => {}
+        Err(error) => {
+            // Sans sauvegarde complete, continuer ecraserait le point de reprise.
+            logger.error("watcher", &error);
+            return 2;
+        }
     }
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
@@ -100,16 +124,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             started_at,
             None,
         );
-    }
-    let instance = if options.once {
-        None
-    } else {
-        Some(instance::acquire_watcher())
-    };
-    if matches!(instance, Some(Acquisition::Existing)) {
-        logger.info("watcher", "une instance surveille déjà, tableau de bord");
-        let _ = instance::request_focus();
-        return 0;
     }
     let mut tray = if options.once {
         None
