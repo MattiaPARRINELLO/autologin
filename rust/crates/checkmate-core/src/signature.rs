@@ -82,10 +82,16 @@ fn round_centiemes(value: f32) -> f64 {
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SignatureError> {
     let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    write_private_file(&temporary, bytes)
-        .map_err(|error| SignatureError(format!("signature non ecrite : {error}")))?;
-    replace(&temporary, path)
-        .map_err(|error| SignatureError(format!("signature non remplacee : {error}")))?;
+    if let Err(error) = write_private_file(&temporary, bytes) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        return Err(SignatureError(format!("signature non ecrite : {error}")));
+    }
+    if let Err(error) = replace(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(SignatureError(format!("signature non remplacee : {error}")));
+    }
     restrict_permissions(path);
     Ok(())
 }
