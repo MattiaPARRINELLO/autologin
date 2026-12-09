@@ -380,6 +380,7 @@ fn extract(
     let staging = root.join(format!("{}.extract", release.directory_name()));
     remove_dir_quietly(&staging);
     fs::create_dir_all(&staging).map_err(|error| clean_error(release, root, &error))?;
+    let staging = fs::canonicalize(&staging).map_err(|error| clean_error(release, root, &error))?;
     unzip(archive, &staging).map_err(|error| clean_error(release, root, &error))?;
     remove_dir_quietly(install);
     fs::rename(&staging, install).map_err(|error| clean_error(release, root, &error))?;
