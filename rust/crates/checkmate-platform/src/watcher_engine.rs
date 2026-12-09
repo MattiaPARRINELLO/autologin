@@ -81,6 +81,27 @@ impl BroadcastPoller {
             notify(config, &message.title, &message.text, NoticeUrgency::Normal);
         }
     }
+
+    /// Attend en verifiant les messages, meme si le delai est long.
+    fn sleep_polling(
+        &mut self,
+        seconds: f64,
+        stop: &AtomicBool,
+        config: &Config,
+        state: &mut StateStore,
+        logger: &Logger,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
+        while !stop.load(Ordering::Relaxed) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return;
+            }
+            self.maybe_check(config, state, logger);
+            let chunk = remaining.min(Duration::from_secs(30));
+            sleep_seconds(chunk.as_secs_f64(), stop);
+        }
+    }
 }
 
 /// Point d'entree de la boucle. Rend le code de sortie du processus.
@@ -220,7 +241,13 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 started_at,
                 Some(&blocked),
             );
-            sleep_seconds(engine::BLOCKED_POLL_SECONDS, &stop);
+            broadcasts.sleep_polling(
+                engine::BLOCKED_POLL_SECONDS,
+                &stop,
+                &config,
+                &mut state,
+                logger,
+            );
         }
         return stop_exit_code(sigint.load(Ordering::Relaxed));
     }
@@ -332,7 +359,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                     } else {
                         poll_seconds(&config)
                     };
-                    sleep_seconds(attente, &stop);
+                    broadcasts.sleep_polling(attente, &stop, &config, &mut state, logger);
                     continue;
                 }
             }
@@ -425,7 +452,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         if options.once {
             return 0;
         }
-        sleep_seconds(poll_seconds(&config), &stop);
+        broadcasts.sleep_polling(poll_seconds(&config), &stop, &config, &mut state, logger);
     }
 }
 
