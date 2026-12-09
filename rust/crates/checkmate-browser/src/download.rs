@@ -402,16 +402,39 @@ fn unzip(archive: &Path, destination: &Path) -> io::Result<()> {
         let mode = entry.unix_mode();
         if is_symlink(mode) {
             #[cfg(unix)]
-            write_symlink(&mut entry, destination, &target)?;
+            {
+                ensure_inside(destination, &target)?;
+                write_symlink(&mut entry, destination, &target)?;
+            }
         } else if entry.is_dir() {
             fs::create_dir_all(&target)?;
+            ensure_inside(destination, &target)?;
             apply_mode(&target, mode);
         } else {
+            ensure_inside(destination, &target)?;
             write_entry(&mut entry, &target)?;
             apply_mode(&target, mode);
         }
     }
     Ok(())
+}
+
+/// Refuse une entree dont le parent, ou la cible existante, sort du dossier.
+fn ensure_inside(root: &Path, target: &Path) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let candidate = fs::canonicalize(target).or_else(|_| {
+        let parent = target.parent().unwrap_or(root);
+        fs::canonicalize(parent)
+    })?;
+    if candidate.starts_with(root) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "entree d'archive hors installation",
+    ))
 }
 
 fn is_symlink(mode: Option<u32>) -> bool {
@@ -466,7 +489,19 @@ fn write_symlink<R: Read + ?Sized>(
     if target.symlink_metadata().is_ok() {
         fs::remove_file(target)?;
     }
-    symlink(link, target)
+    symlink(link, target)?;
+    // Un lien existant qui resout hors du staging est refuse ; un lien
+    // temporairement casse reste accepte, il ne peut pas etre traverse.
+    if let Ok(resolved) = fs::canonicalize(target)
+        && !resolved.starts_with(destination)
+    {
+        let _ = fs::remove_file(target);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique hors installation",
+        ));
+    }
+    Ok(())
 }
 
 /// Normalise `.` et `..` sans toucher au disque.
