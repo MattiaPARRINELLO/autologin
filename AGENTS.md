@@ -27,19 +27,19 @@
 
 ## Vérifications locales
 
-Depuis `watcher/` :
+Depuis `rust/` :
 
 ```bash
-uv lock --check
-uv run ruff check src tests
-uv run ruff format --check src tests
-uv run pytest -q
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
 Tests navigateur de bout en bout, optionnels en local mais exécutés en CI :
 
 ```bash
-CHECKMATE_E2E=1 uv run pytest -q tests/test_emulator_e2e.py
+CHECKMATE_E2E=1 cargo test -p checkmate-platform --test cesar_http_emulator
+CHECKMATE_CHROMIUM_TEST=1 cargo test -p checkmate-browser --test sign_emulator
 ```
 
 Pour une modification de documentation :

@@ -65,9 +65,13 @@ impl NativeSetup {
     }
 
     fn persist(&self, config: &Config) -> Result<(), ApiError> {
-        config_io::save(&self.config_path, config, None, None)
-            .map(|_| ())
-            .map_err(|error| ApiError::Setup(error.0))
+        config_io::save(
+            &self.config_path,
+            config,
+            checkmate_core::config::SecretUpdate::Keep,
+        )
+        .map(|_| ())
+        .map_err(|error| ApiError::Setup(error.0))
     }
 
     fn state(&self) -> Result<SetupState, ApiError> {
@@ -110,7 +114,12 @@ impl NativeSetup {
         config.cesar.base_url = base_url;
         config.cesar.username = username;
         config.cesar.password = String::new();
-        self.persist(&config)?;
+        config_io::save(
+            &self.config_path,
+            &config,
+            checkmate_core::config::SecretUpdate::Clear,
+        )
+        .map_err(|error| ApiError::Setup(error.0))?;
         Ok(result(match target {
             StoreTarget::Keyring => "Identifiants enregistres dans le trousseau du système.",
             StoreTarget::Fallback => "Identifiants enregistres dans un fichier prive.",

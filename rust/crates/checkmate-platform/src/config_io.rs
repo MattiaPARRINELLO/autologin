@@ -54,8 +54,7 @@ pub fn load_text(text: &str, require_password: bool) -> Result<Config, ConfigErr
 pub fn save(
     path: &Path,
     config: &Config,
-    password: Option<&str>,
-    password_env: Option<&str>,
+    secret: config::SecretUpdate<'_>,
 ) -> Result<PathBuf, ConfigError> {
     let guard = Lock::acquire(path)?;
     let mut doc = match fs::read_to_string(path) {
@@ -70,7 +69,7 @@ pub fn save(
             )));
         }
     };
-    config::patch_toml_document(&mut doc, config, password, password_env);
+    config::patch_toml_document(&mut doc, config, secret);
     write_atomic(path, &doc.to_string()).map_err(io_error)?;
     drop(guard);
     Ok(path.to_path_buf())
@@ -148,11 +147,16 @@ fn temporary_path(path: &Path) -> PathBuf {
 }
 
 fn write_temporary(temporary: &Path, payload: &str) -> std::io::Result<()> {
-    let mut file = fs::File::create(temporary)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(temporary)?;
     file.write_all(payload.as_bytes())?;
-    file.sync_all()?;
-    restrict_permissions(temporary);
-    Ok(())
+    file.sync_all()
 }
 
 fn replace_with_retries(temporary: &Path, target: &Path) -> std::io::Result<()> {
@@ -208,22 +212,6 @@ fn make_writable(path: &Path) {
     }
 }
 
-fn restrict_permissions(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = fs::metadata(path) {
-            let mut permissions = metadata.permissions();
-            permissions.set_mode(0o600);
-            let _ = fs::set_permissions(path, permissions);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
-}
-
 /// Chemins par defaut, exposes pour l'assistant et la CLI.
 #[must_use]
 pub fn defaults() -> DefaultPaths {
@@ -250,7 +238,7 @@ mod tests {
         let mut source = default_config(&defaults(), "1.0.0-beta.4");
         source.cesar.username = "eleve".to_owned();
         source.cesar.password = "secret".to_owned();
-        save(&path, &source, Some("secret"), None).expect("ecriture");
+        save(&path, &source, config::SecretUpdate::Password("secret")).expect("ecriture");
         let loaded = load(&path).expect("lecture");
         assert_eq!(loaded, source);
         let _ = fs::remove_dir_all(&dir);
@@ -301,6 +289,38 @@ mod tests {
     }
 
     #[test]
+    fn save_sans_secret_conserve_la_source_existante() {
+        let dir = directory("keep-secret");
+        let path = dir.join("config.toml");
+        let text = "[cesar]\nbase_url = \"https://cesar.example.fr\"\nusername = \"eleve\"\npassword_env = \"CHECKMATE_PASSWORD\"\n";
+        fs::write(&path, text).expect("ecriture");
+        let mut config = load_with(&path, false).expect("lecture");
+        config.watcher.poll_interval = 60;
+        save(&path, &config, config::SecretUpdate::Keep).expect("ecriture");
+        let saved = fs::read_to_string(&path).expect("lecture");
+        assert!(saved.contains("password_env = \"CHECKMATE_PASSWORD\""));
+        assert!(saved.contains("poll_interval = 60"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_retire_les_deux_sources_de_mot_de_passe() {
+        let dir = directory("clear-secret");
+        let path = dir.join("config.toml");
+        let text = "[cesar]\nbase_url = \"https://cesar.example.fr\"\nusername = \"eleve\"\npassword = \"secret\"\npassword_env = \"CHECKMATE_PASSWORD\"\n";
+        fs::write(&path, text).expect("ecriture");
+        let config = load_with(&path, false).expect("lecture");
+        save(&path, &config, config::SecretUpdate::Clear).expect("ecriture");
+        let saved = fs::read_to_string(&path).expect("lecture");
+        assert!(
+            !saved
+                .lines()
+                .any(|line| line.trim_start().starts_with("password"))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn save_preserve_les_commentaires() {
         let dir = directory("save-comments");
         let path = dir.join("config.toml");
@@ -308,7 +328,7 @@ mod tests {
         fs::write(&path, text).expect("ecriture");
         let mut config = load_with(&path, false).expect("lecture");
         config.watcher.poll_interval = 60;
-        save(&path, &config, Some("secret"), None).expect("ecriture");
+        save(&path, &config, config::SecretUpdate::Password("secret")).expect("ecriture");
         let saved = fs::read_to_string(&path).expect("lecture");
         assert!(saved.contains("# Mon commentaire en tête"));
         assert!(saved.contains("# Frequence de surveillance"));

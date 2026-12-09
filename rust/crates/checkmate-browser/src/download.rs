@@ -8,7 +8,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
@@ -22,6 +22,8 @@ const DOWNLOAD_BASE: &str = "https://storage.googleapis.com/chrome-for-testing-p
 
 /// Taille minimale libre exigee avant de telecharger, au-dela de l'archive.
 const DISK_MARGIN: u64 = 128 * 1024 * 1024;
+/// Attente maximale du verrou d'installation tenu par une autre instance.
+const INSTALL_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Archive et executable d'une plateforme.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,9 +179,28 @@ fn install_lock(root: &Path, release: &Release) -> Result<File, BrowserError> {
         .truncate(false)
         .open(&path)
         .map_err(|error| clean_error(release, root, &error))?;
-    file.lock_exclusive()
-        .map_err(|error| clean_error(release, root, &error))?;
-    Ok(file)
+    let deadline = Instant::now() + INSTALL_LOCK_TIMEOUT;
+    loop {
+        match file.try_lock_exclusive() {
+            Ok(()) => return Ok(file),
+            Err(error) if is_lock_contention(&error) => {
+                if Instant::now() >= deadline {
+                    let error =
+                        io::Error::new(io::ErrorKind::TimedOut, "verrou d'installation occupe");
+                    return Err(clean_error(release, root, &error));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(error) => return Err(clean_error(release, root, &error)),
+        }
+    }
+}
+
+fn is_lock_contention(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 fn clean_error(release: &Release, root: &Path, error: &io::Error) -> BrowserError {
@@ -359,6 +380,7 @@ fn extract(
     let staging = root.join(format!("{}.extract", release.directory_name()));
     remove_dir_quietly(&staging);
     fs::create_dir_all(&staging).map_err(|error| clean_error(release, root, &error))?;
+    let staging = fs::canonicalize(&staging).map_err(|error| clean_error(release, root, &error))?;
     unzip(archive, &staging).map_err(|error| clean_error(release, root, &error))?;
     remove_dir_quietly(install);
     fs::rename(&staging, install).map_err(|error| clean_error(release, root, &error))?;
@@ -376,15 +398,130 @@ fn unzip(archive: &Path, destination: &Path) -> io::Result<()> {
         let Some(relative) = entry.enclosed_name() else {
             continue;
         };
-        let target = destination.join(relative);
-        if entry.is_dir() {
+        let target = destination.join(&relative);
+        let mode = entry.unix_mode();
+        if is_symlink(mode) {
+            #[cfg(unix)]
+            {
+                ensure_inside(destination, &target)?;
+                write_symlink(&mut entry, destination, &target)?;
+            }
+        } else if entry.is_dir() {
             fs::create_dir_all(&target)?;
+            ensure_inside(destination, &target)?;
+            apply_mode(&target, mode);
         } else {
+            ensure_inside(destination, &target)?;
             write_entry(&mut entry, &target)?;
+            apply_mode(&target, mode);
         }
-        apply_mode(&target, entry.unix_mode());
     }
     Ok(())
+}
+
+/// Refuse une entree dont le parent, ou la cible existante, sort du dossier.
+fn ensure_inside(root: &Path, target: &Path) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let candidate = fs::canonicalize(target).or_else(|_| {
+        let parent = target.parent().unwrap_or(root);
+        fs::canonicalize(parent)
+    })?;
+    if candidate.starts_with(root) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "entree d'archive hors installation",
+    ))
+}
+
+fn is_symlink(mode: Option<u32>) -> bool {
+    mode.is_some_and(|mode| mode & 0o170_000 == 0o120_000)
+}
+
+/// Cree un lien symbolique dont la cible reste dans le dossier d'installation.
+#[cfg(unix)]
+fn write_symlink<R: Read + ?Sized>(
+    entry: &mut zip::read::ZipFile<'_, R>,
+    destination: &Path,
+    target: &Path,
+) -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let mut link = String::new();
+    entry.read_to_string(&mut link)?;
+    let link = Path::new(&link);
+    if link.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique absolu refuse",
+        ));
+    }
+    let Some(base) = target.parent() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique sans dossier parent",
+        ));
+    };
+    let Some(resolved) = normalize_lexically(&base.join(link)) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique hors installation",
+        ));
+    };
+    let Some(destination) = normalize_lexically(destination) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "dossier d'installation invalide",
+        ));
+    };
+    if !resolved.starts_with(&destination) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique hors installation",
+        ));
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if target.symlink_metadata().is_ok() {
+        fs::remove_file(target)?;
+    }
+    symlink(link, target)?;
+    // Un lien existant qui resout hors du staging est refuse ; un lien
+    // temporairement casse reste accepte, il ne peut pas etre traverse.
+    if let Ok(resolved) = fs::canonicalize(target)
+        && !resolved.starts_with(destination)
+    {
+        let _ = fs::remove_file(target);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "lien symbolique hors installation",
+        ));
+    }
+    Ok(())
+}
+
+/// Normalise `.` et `..` sans toucher au disque.
+#[cfg(unix)]
+fn normalize_lexically(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Some(normalized)
 }
 
 fn write_entry<R: Read + ?Sized>(
