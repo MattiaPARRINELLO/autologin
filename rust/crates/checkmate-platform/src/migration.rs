@@ -123,36 +123,6 @@ pub fn purge(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, Stri
     Ok(removed)
 }
 
-/// Alias de `purge`.
-pub fn purge_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn purge_migrations(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn cleanup(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn cleanup_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn remove_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
-/// Alias de `purge`.
-pub fn delete_backups(config_path: &Path, state_path: &Path) -> Result<Vec<PathBuf>, String> {
-    purge(config_path, state_path)
-}
-
 /// Code d'erreur uniforme pour la CLI.
 pub fn describe(result: &Result<Report, String>) -> String {
     match result {
