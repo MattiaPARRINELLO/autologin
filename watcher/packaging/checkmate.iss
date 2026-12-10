@@ -1,4 +1,12 @@
-#define MyAppName "CheckMate"
+#ifndef MyAppName
+  #define MyAppName "CheckMate"
+#endif
+#ifndef MyAppDistribution
+  #define MyAppDistribution "CheckMate"
+#endif
+#ifndef MyAppIcon
+  #define MyAppIcon "checkmate.ico"
+#endif
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"
 #endif
@@ -7,17 +15,17 @@
 AppId={{8D2F5E1C-6B7A-4C3D-9E21-5A7B9C0D1E2F}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppPublisher=CheckMate
+AppPublisher={#MyAppName}
 DefaultDirName={localappdata}\Programs\CheckMate
-DefaultGroupName=CheckMate
+DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist-installer
-OutputBaseFilename=CheckMate-Setup-{#MyAppVersion}
+OutputBaseFilename={#MyAppDistribution}-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\assets\checkmate.ico
+SetupIconFile=..\assets\{#MyAppIcon}
 SetupMutex=CheckMateSetupMutex
 UninstallDisplayIcon={app}\checkmate.ico
 ArchitecturesAllowed=x64compatible
@@ -30,18 +38,18 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Creer un raccourci sur le Bureau"; GroupDescription: "Raccourcis"; Flags: unchecked
-Name: "autostart"; Description: "Lancer CheckMate au demarrage de la session"; GroupDescription: "Demarrage"
+Name: "autostart"; Description: "Lancer {#MyAppName} au demarrage de la session"; GroupDescription: "Demarrage"
 
 [Files]
-Source: "..\dist\CheckMate\checkmate.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\checkmate-watcher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\checkmate-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\checkmate.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\Geist-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\GeistMono-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\CheckMate\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\checkmate.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\checkmate-watcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\checkmate-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\checkmate.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\Geist-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\GeistMono-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\{#MyAppDistribution}\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; Nettoyer les restes d'une installation PyInstaller 0.7.x lors d'une mise a jour.
@@ -49,12 +57,12 @@ Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{app}\CheckMate.exe"
 
 [Icons]
-Name: "{userprograms}\CheckMate"; Filename: "{app}\checkmate-ui.exe"; Comment: "Ouvrir CheckMate"; AppUserModelID: "fr.checkmate.CheckMate"; IconFilename: "{app}\checkmate.ico"
-Name: "{userdesktop}\CheckMate"; Filename: "{app}\checkmate-ui.exe"; Tasks: desktopicon; AppUserModelID: "fr.checkmate.CheckMate"; IconFilename: "{app}\checkmate.ico"
+Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\checkmate-ui.exe"; Comment: "Ouvrir {#MyAppName}"; AppUserModelID: "fr.checkmate.CheckMate"; IconFilename: "{app}\checkmate.ico"
+Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\checkmate-ui.exe"; Tasks: desktopicon; AppUserModelID: "fr.checkmate.CheckMate"; IconFilename: "{app}\checkmate.ico"
 
 [Run]
 Filename: "{app}\checkmate-ui.exe"; Parameters: "autostart enable --executable ""{app}\checkmate-watcher.exe"" --config ""{localappdata}\checkmate-watcher\config.toml"""; Tasks: autostart; Flags: runhidden; StatusMsg: "Installation du demarrage automatique..."
-Filename: "{app}\checkmate-ui.exe"; Parameters: "--setup"; Description: "Configurer CheckMate"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\checkmate-ui.exe"; Parameters: "--setup"; Description: "Configurer {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM checkmate.exe"; Flags: runhidden; RunOnceId: "KillEngine"

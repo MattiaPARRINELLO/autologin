@@ -6,7 +6,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$ROOT/.." && pwd)"
 VERSION="${1:-$(tr -d '[:space:]' < "$REPO/VERSION")}"
-NAME="CheckMate-linux-$VERSION"
+# Variante de marque : aucune variable definie pour la release officielle.
+BRAND_NAME="${CHECKMATE_BRAND_NAME:-CheckMate}"
+DISTRIBUTION="${CHECKMATE_BRAND_DISTRIBUTION:-CheckMate}"
+BRAND_LOGO="${CHECKMATE_BRAND_LOGO_ASSET:-$ROOT/assets/checkmate.png}"
+NAME="$DISTRIBUTION-linux-$VERSION"
 STAGE="$ROOT/dist/$NAME"
 NATIVE_UI="$REPO/rust/target/release/checkmate-ui"
 NATIVE_CLI="$REPO/rust/target/release/checkmate"
@@ -29,7 +33,7 @@ cp "$REPO/rust/crates/checkmate-ui/assets/fonts/GeistMono-OFL.txt" "$STAGE/"
 cp -a "$ROOT/docs" "$STAGE/"
 cp "$NATIVE_UI" "$STAGE/checkmate-ui"
 cp "$NATIVE_CLI" "$STAGE/checkmate"
-install -m 644 "$ROOT/assets/checkmate.png" "$STAGE/checkmate.png"
+install -m 644 "$BRAND_LOGO" "$STAGE/checkmate.png"
 chmod 755 "$STAGE/checkmate" "$STAGE/checkmate-ui"
 
 cat > "$STAGE/install.sh" <<'EOF'
@@ -94,6 +98,8 @@ fi
 echo "CheckMate installe dans $BIN_DIR"
 echo "Configuration : $CONFIG"
 EOF
+# Le script est genere avec un heredoc cite : la marque est injectee apres coup.
+sed -i "s|^Name=CheckMate$|Name=$BRAND_NAME|; s|^echo \"CheckMate installe dans|echo \"$BRAND_NAME installe dans|" "$STAGE/install.sh"
 chmod +x "$STAGE/install.sh"
 
 if find "$STAGE" -name '*.py' -print -quit | grep -q .; then
