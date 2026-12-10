@@ -21,7 +21,7 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: jerkmate-${{ github.event.workflow_run.head_branch || inputs.tag }}
@@ -132,10 +132,28 @@ jobs:
     name: Ajouter a la release
     needs: [prepare, linux, windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+
+      - name: Verifier que la release officielle a reussi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Un dispatch manuel ne doit pas publier sur un tag dont le workflow
+          # Release n'a pas abouti : les binaires brandes suivent la release
+          # officielle, jamais l'inverse.
+          gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?event=push&per_page=100" \
+            | jq -e --arg tag "$TAG" \
+              '[.workflow_runs[] | select(.head_branch == $tag and .conclusion == "success")] | length > 0' \
+              >/dev/null \
+            || { echo "::error::aucun run Release reussi pour $TAG"; exit 1; }
 
       - name: Publier les paquets JerkMate
         env:
