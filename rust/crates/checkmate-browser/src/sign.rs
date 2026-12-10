@@ -606,7 +606,7 @@ async fn draw_checked(
         frame.height,
         options.config.signature.padding_ratio,
     );
-    let reference = trace::extent(&coordinates, frame.width, frame.height);
+    let mut reference = trace::extent(&coordinates, frame.width, frame.height);
     lifecycle
         .span("capture de l'encre", trace::snapshot(canvas))
         .await?;
@@ -645,6 +645,7 @@ async fn draw_checked(
             frame.height,
             options.config.signature.padding_ratio,
         );
+        reference = trace::extent(&coordinates, frame.width, frame.height);
         let (samples, stats) = lifecycle
             .span(
                 "rejeu souris",
