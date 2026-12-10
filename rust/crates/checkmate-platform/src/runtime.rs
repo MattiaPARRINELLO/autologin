@@ -445,7 +445,7 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
         }
         "check-update" => check_update(context),
         "test-notification" => {
-            let notice = notify::Notice::new("CheckMate", "Notification de test.");
+            let notice = notify::Notice::new(checkmate_core::NAME, "Notification de test.");
             let outcome = notify::send(&notice);
             if matches!(outcome, notify::NotifyOutcome::Unavailable(_)) {
                 return Err((500, "notification impossible sur ce système".to_owned()));
@@ -548,7 +548,7 @@ fn check_update(context: &ActionContext) -> Result<Value, (u16, String)> {
             "status": "ok",
             "available": false,
             "channel": channel,
-            "message": format!("CheckMate {} est à jour.", checkmate_core::VERSION)
+            "message": format!("{} {} est à jour.", checkmate_core::NAME, checkmate_core::VERSION)
         }));
     };
     if latest.version <= current {
@@ -556,7 +556,7 @@ fn check_update(context: &ActionContext) -> Result<Value, (u16, String)> {
             "status": "ok",
             "available": false,
             "channel": channel,
-            "message": format!("CheckMate {} est à jour.", checkmate_core::VERSION)
+            "message": format!("{} {} est à jour.", checkmate_core::NAME, checkmate_core::VERSION)
         }));
     }
     Ok(json!({

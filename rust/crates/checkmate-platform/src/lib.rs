@@ -134,7 +134,7 @@ pub struct WindowSpec {
 
 /// Fenetre du tableau de bord, alignee sur `window.py`.
 pub const DASHBOARD_WINDOW: WindowSpec = WindowSpec {
-    title: "CheckMate",
+    title: checkmate_core::NAME,
     width: 1000,
     height: 880,
     min_width: 720,

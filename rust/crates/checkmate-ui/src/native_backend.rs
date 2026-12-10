@@ -165,8 +165,10 @@ impl Backend for NativeBackend {
                 })
             }
             "test-notification" => {
-                let notice =
-                    checkmate_platform::notify::Notice::new("CheckMate", "Notification de test.");
+                let notice = checkmate_platform::notify::Notice::new(
+                    checkmate_core::NAME,
+                    "Notification de test.",
+                );
                 let outcome = checkmate_platform::notify::send(&notice);
                 if matches!(
                     outcome,
@@ -341,7 +343,7 @@ impl Backend for NativeBackend {
                 }
                 Ok(ActionResult {
                     ok: true,
-                    message: Some("CheckMate redémarre.".to_owned()),
+                    message: Some(format!("{} redémarre.", checkmate_core::NAME)),
                     ..Default::default()
                 })
             }
@@ -390,7 +392,11 @@ impl Backend for NativeBackend {
                         ok: true,
                         available: Some(false),
                         channel: Some(channel.clone()),
-                        message: Some(format!("CheckMate {} est à jour.", checkmate_core::VERSION)),
+                        message: Some(format!(
+                            "{} {} est à jour.",
+                            checkmate_core::NAME,
+                            checkmate_core::VERSION
+                        )),
                         ..Default::default()
                     });
                 };
@@ -399,7 +405,11 @@ impl Backend for NativeBackend {
                         ok: true,
                         available: Some(false),
                         channel: Some(channel.clone()),
-                        message: Some(format!("CheckMate {} est à jour.", checkmate_core::VERSION)),
+                        message: Some(format!(
+                            "{} {} est à jour.",
+                            checkmate_core::NAME,
+                            checkmate_core::VERSION
+                        )),
                         ..Default::default()
                     });
                 }

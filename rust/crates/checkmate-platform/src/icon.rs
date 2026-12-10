@@ -9,8 +9,14 @@ use std::sync::OnceLock;
 /// Cote de l'icone, identique a `tray.status_image`.
 pub const ICON_SIZE: u32 = 64;
 
-/// Logo CheckMate, partage avec le README et les installeurs.
-const LOGO_PNG: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
+/// Logo partage avec le README et les installeurs.
+const LOGO_CHECKMATE: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
+const LOGO_JERKMATE: &[u8] = include_bytes!("../../../../watcher/assets/jerkmate.png");
+const LOGO_PNG: &[u8] = if checkmate_core::brand::ALTERNATE {
+    LOGO_JERKMATE
+} else {
+    LOGO_CHECKMATE
+};
 
 /// Couleur de la marque claire dans le logo.
 const MARK: [f32; 3] = [247.0, 244.0, 238.0];
