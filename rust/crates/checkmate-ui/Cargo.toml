@@ -30,6 +30,11 @@ gpui = { workspace = true, features = ["x11", "wayland"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui = { workspace = true, features = ["windows-manifest"] }
+# Mise au premier plan sans activation : HWND_TOPMOST via SetWindowPos.
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [lints]
 workspace = true
