@@ -419,9 +419,17 @@ fn redact_credentials(text: &str) -> String {
         while value_start < chars.len() && chars[value_start] == ' ' {
             value_start += 1;
         }
-        let mut end = value_start;
-        while end < chars.len() && !is_value_end(chars[end]) {
-            end += 1;
+        let mut end = if matches!(chars.get(value_start), Some('"' | '\'')) {
+            // Valeur entre guillemets : consommer jusqu'au guillemet fermant,
+            // echappements compris.
+            quoted_end(&chars, value_start)
+        } else {
+            unquoted_end(&chars, value_start)
+        };
+        if matches!(*key, "authorization" | "auth")
+            && !matches!(chars.get(value_start), Some('"' | '\''))
+        {
+            end = authorization_end(&chars, value_start, end);
         }
         if end == value_start {
             index = separator + 1;
@@ -441,6 +449,42 @@ fn starts_with_at(haystack: &[char], start: usize, needle: &str) -> bool {
         .chars()
         .enumerate()
         .all(|(offset, expected)| haystack.get(start + offset) == Some(&expected))
+}
+
+/// Index qui suit le guillemet fermant, ou la fin du texte s'il manque.
+fn quoted_end(chars: &[char], start: usize) -> usize {
+    let quote = chars[start];
+    let mut index = start + 1;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            character if character == quote => return index + 1,
+            _ => index += 1,
+        }
+    }
+    chars.len()
+}
+
+fn unquoted_end(chars: &[char], start: usize) -> usize {
+    let mut end = start;
+    while end < chars.len() && !is_value_end(chars[end]) {
+        end += 1;
+    }
+    end
+}
+
+/// Etend une valeur `Bearer` ou `Basic` au jeton qui la suit.
+fn authorization_end(chars: &[char], value_start: usize, fallback: usize) -> usize {
+    let scheme: String = chars[value_start..fallback].iter().collect();
+    if !scheme.eq_ignore_ascii_case("bearer") && !scheme.eq_ignore_ascii_case("basic") {
+        return fallback;
+    }
+    let mut start = fallback;
+    while start < chars.len() && chars[start] == ' ' {
+        start += 1;
+    }
+    let end = unquoted_end(chars, start);
+    if end > start { end } else { fallback }
 }
 
 fn is_value_end(character: char) -> bool {
@@ -576,6 +620,15 @@ mod tests {
             "password=<masque>&next=1"
         );
         assert_eq!(sanitize("token=abc"), "token=<masque>");
+        assert_eq!(sanitize("password=\"hunter2\""), "password=<masque>");
+        assert_eq!(
+            sanitize("Authorization: Bearer example-token"),
+            "Authorization: <masque>"
+        );
+        assert_eq!(
+            sanitize("Error: auth: Basic dXNlcg=="),
+            "Error: auth: <masque>"
+        );
         assert!(sanitize("Cookie: PHPSESSID=abcd; lang=fr").contains("<masque>"));
         assert_eq!(sanitize("il a dit bonjour"), "il a dit bonjour");
         assert_eq!(
