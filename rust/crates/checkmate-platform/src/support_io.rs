@@ -18,6 +18,8 @@ use time::macros::format_description;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use crate::signature_preview;
+
 /// Construit l'archive et rend son chemin.
 pub fn build_support_bundle(
     config: &Config,
@@ -26,12 +28,20 @@ pub fn build_support_bundle(
     diagnostics_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let target = resolve_target(output)?;
-    let summary = diagnostics(config, config_path);
+    let preview = signature_preview::render(&config.signature.file, config.signature.padding_ratio);
+    let summary = diagnostics(config, config_path, preview.is_some());
     let config_text = config_to_toml_string(config, None, None);
     let log_text = log_tail(&read_log());
     let folder =
         diagnostics_dir.map_or_else(crate::paths::default_diagnostics_dir, Path::to_path_buf);
-    write_archive(&target, &summary, &config_text, &log_text, &folder)?;
+    write_archive(
+        &target,
+        &summary,
+        &config_text,
+        &log_text,
+        &folder,
+        preview.as_deref(),
+    )?;
     Ok(target)
 }
 
@@ -89,11 +99,16 @@ fn rotated_path(log_file: &Path, index: u32) -> PathBuf {
     log_file.with_file_name(format!("{name}.{index}"))
 }
 
-fn diagnostics(config: &Config, config_path: &Path) -> String {
+fn diagnostics(config: &Config, config_path: &Path, preview: bool) -> String {
     let password = if config.cesar.password.is_empty() {
         "absent"
     } else {
         "present"
+    };
+    let signature = if preview {
+        "apercu joint (aucun point brut)"
+    } else {
+        "illisible, exclue du paquet"
     };
     [
         format!("version: {} (build rust)", checkmate_core::VERSION),
@@ -101,7 +116,7 @@ fn diagnostics(config: &Config, config_path: &Path) -> String {
         format!("runtime: rust {}", env!("CARGO_PKG_VERSION")),
         format!("config: {}", config_path.display()),
         format!("mot de passe: {password}"),
-        "signature: exclue du paquet".to_owned(),
+        format!("signature: {signature}"),
         format!("trousseau: {}", crate::credentials::keyring_available()),
         format!("demarrage auto: {}", crate::autostart::is_enabled()),
         format!("profil: {}", config.watcher.profile_dir.display()),
@@ -120,6 +135,7 @@ fn write_archive(
     config_text: &str,
     log_text: &str,
     diagnostics_dir: &Path,
+    preview: Option<&[u8]>,
 ) -> Result<(), String> {
     let file = fs::File::create(target)
         .map_err(|error| format!("creation de l'archive impossible : {error}"))?;
@@ -138,10 +154,29 @@ fn write_archive(
             .write_all(content.as_bytes())
             .map_err(|error| format!("ecriture d'archive impossible : {error}"))?;
     }
+    write_preview(&mut archive, options, preview)?;
     add_diagnostics(&mut archive, options, diagnostics_dir)?;
     archive
         .finish()
         .map_err(|error| format!("finalisation de l'archive impossible : {error}"))?;
+    Ok(())
+}
+
+/// Ajoute l'apercu s'il a pu etre rendu ; son absence est normale.
+fn write_preview(
+    archive: &mut ZipWriter<fs::File>,
+    options: SimpleFileOptions,
+    preview: Option<&[u8]>,
+) -> Result<(), String> {
+    let Some(bytes) = preview else {
+        return Ok(());
+    };
+    archive
+        .start_file(signature_preview::ARCHIVE_NAME, options)
+        .map_err(|error| format!("entree d'apercu impossible : {error}"))?;
+    archive
+        .write_all(bytes)
+        .map_err(|error| format!("ecriture d'apercu impossible : {error}"))?;
     Ok(())
 }
 
@@ -252,6 +287,7 @@ mod tests {
         fs::create_dir_all(&directory).expect("dossier");
         let mut config = default_config(&DefaultPaths::placeholder(), "1.0.0-beta.4");
         config.cesar.password = "secret-du-compte".to_owned();
+        config.signature.file = directory.join("signature-absente.json");
         let bundle = directory.join("bundle.zip");
         let path = build_support_bundle(
             &config,
@@ -285,9 +321,104 @@ mod tests {
         assert!(names.iter().all(|name| {
             matches!(
                 name.as_str(),
-                "diagnostic.txt" | "config-sans-secrets.toml" | "logs.txt"
+                "diagnostic.txt"
+                    | "config-sans-secrets.toml"
+                    | "logs.txt"
+                    | signature_preview::ARCHIVE_NAME
             ) || name.starts_with("diagnostics/")
         }));
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    fn reference_archive(directory: &std::path::Path, signature: &[u8]) -> PathBuf {
+        fs::create_dir_all(directory).expect("dossier");
+        let signature_file = directory.join("signature.json");
+        fs::write(&signature_file, signature).expect("signature");
+        let mut config = default_config(&DefaultPaths::placeholder(), "1.0.0-beta.4");
+        config.signature.file = signature_file;
+        let bundle = directory.join("bundle.zip");
+        build_support_bundle(
+            &config,
+            &directory.join("config.toml"),
+            Some(&bundle),
+            Some(&directory.join("absent")),
+        )
+        .expect("archive")
+    }
+
+    fn archive_names(archive: &mut zip::ZipArchive<fs::File>) -> Vec<String> {
+        (0..archive.len())
+            .filter_map(|index| {
+                archive
+                    .by_index(index)
+                    .ok()
+                    .and_then(|entry| entry.name().ok().map(|name| name.to_string()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn joint_un_apercu_sans_points_bruts() {
+        let directory =
+            std::env::temp_dir().join(format!("checkmate-preview-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        let signature = br#"[
+            {"x": 10, "y": 90, "type": "start"},
+            {"x": 60, "y": 20, "type": "move"},
+            {"x": 110, "y": 95, "type": "move"},
+            {"x": 160, "y": 25, "type": "end"}
+        ]"#;
+        let path = reference_archive(&directory, signature);
+        let file = fs::File::open(path).expect("ouverture");
+        let mut archive = zip::ZipArchive::new(file).expect("zip");
+        let names = archive_names(&mut archive);
+        assert!(names.contains(&signature_preview::ARCHIVE_NAME.to_owned()));
+        assert!(!names.contains(&"signature.json".to_owned()));
+        let mut text = String::new();
+        for name in &names {
+            if name.starts_with("diagnostics/")
+                || std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            {
+                continue;
+            }
+            let mut entry = archive.by_name(name).expect("entree");
+            entry.read_to_string(&mut text).expect("lecture");
+        }
+        assert!(text.contains("signature: apercu joint"));
+        assert!(!text.contains("\"x\":"), "aucun point brut dans le texte");
+        assert!(!text.contains("\"y\":"), "aucun point brut dans le texte");
+        let mut preview = Vec::new();
+        archive
+            .by_name(signature_preview::ARCHIVE_NAME)
+            .expect("apercu")
+            .read_to_end(&mut preview)
+            .expect("lecture apercu");
+        let decoder = png::Decoder::new(preview.as_slice());
+        let reader = decoder.read_info().expect("png");
+        assert_eq!(reader.info().width, signature_preview::PREVIEW_WIDTH);
+        assert_eq!(reader.info().height, signature_preview::PREVIEW_HEIGHT);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn sans_apercu_si_la_signature_est_illisible() {
+        let directory =
+            std::env::temp_dir().join(format!("checkmate-preview-ko-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        let path = reference_archive(&directory, b"pas du json");
+        let file = fs::File::open(path).expect("ouverture");
+        let mut archive = zip::ZipArchive::new(file).expect("zip");
+        let names = archive_names(&mut archive);
+        assert!(!names.contains(&signature_preview::ARCHIVE_NAME.to_owned()));
+        let mut summary = String::new();
+        archive
+            .by_name("diagnostic.txt")
+            .expect("diagnostic")
+            .read_to_string(&mut summary)
+            .expect("lecture");
+        assert!(summary.contains("signature: illisible"));
         let _ = fs::remove_dir_all(&directory);
     }
 }
