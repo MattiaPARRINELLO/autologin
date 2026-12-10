@@ -721,7 +721,7 @@ impl AppState {
             self.overlay = Some(Overlay::ConfirmAction {
                 action,
                 title: match action {
-                    ActionKind::Quit => "Quitter CheckMate ?".to_owned(),
+                    ActionKind::Quit => format!("Quitter {} ?", checkmate_core::NAME),
                     ActionKind::MarkSigned => "Marquer le créneau comme signé ?".to_owned(),
                     _ => "Installer la mise à jour ?".to_owned(),
                 },
@@ -734,7 +734,7 @@ impl AppState {
                          CheckMate ne redemandera plus pour ce creneau."
                             .to_owned()
                     }
-                    _ => "CheckMate redémarre après l'installation.".to_owned(),
+                    _ => format!("{} redémarre après l'installation.", checkmate_core::NAME),
                 },
             });
             self.focus = FocusId::DialogCancel;

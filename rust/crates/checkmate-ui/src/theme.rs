@@ -108,6 +108,9 @@ impl Theme {
 
     /// Theme clair.
     pub fn light(motion: Motion) -> Self {
+        if checkmate_core::brand::ALTERNATE {
+            return Self::mlg(false, motion);
+        }
         Self {
             dark: false,
             background: rgb(0x00FA_F8F4),
@@ -133,6 +136,9 @@ impl Theme {
 
     /// Theme sombre.
     pub fn dark(motion: Motion) -> Self {
+        if checkmate_core::brand::ALTERNATE {
+            return Self::mlg(true, motion);
+        }
         Self {
             dark: true,
             background: rgb(0x0014_111F),
@@ -148,6 +154,33 @@ impl Theme {
             idle: rgb(0x009C_96B3),
             warning: rgb(0x00F0_B44C),
             error: rgb(0x00FF_968B),
+            font_family: font_family(),
+            font_display: font_display(),
+            mono_family: mono_family(),
+            motion,
+            spacing: Spacing::default(),
+        }
+    }
+
+    /// Palette MLG de la variante prank : noir profond, neon magenta, lime,
+    /// cyan et jaune. Les deux apparences partagent le meme fond sombre pour
+    /// que le delire reste lisible quel que soit le reglage systeme.
+    fn mlg(dark: bool, motion: Motion) -> Self {
+        Self {
+            dark,
+            background: rgb(0x000A_0A0A),
+            surface: rgb(0x0014_1414),
+            surface_raised: rgb(0x0020_2020),
+            border: rgb(0x00FF_00FF),
+            text: rgb(0x00FF_FFFF),
+            text_muted: rgb(0x00B8_B8C8),
+            accent: rgb(0x00FF_00FF),
+            on_accent: rgb(0x0000_0000),
+            focus_ring: rgb(0x0039_FF14),
+            active: rgb(0x0039_FF14),
+            idle: rgb(0x00B8_B8C8),
+            warning: rgb(0x00FF_E900),
+            error: rgb(0x00FF_3131),
             font_family: font_family(),
             font_display: font_display(),
             mono_family: mono_family(),

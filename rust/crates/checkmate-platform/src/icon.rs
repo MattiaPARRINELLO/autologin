@@ -9,8 +9,16 @@ use std::sync::OnceLock;
 /// Cote de l'icone, identique a `tray.status_image`.
 pub const ICON_SIZE: u32 = 64;
 
-/// Logo CheckMate, partage avec le README et les installeurs.
-const LOGO_PNG: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
+/// Logo partage avec le README et les installeurs.
+const LOGO_CHECKMATE: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
+/// Glyphe dedie a la tray : disque clair et lettres blanches pleines, lisibles
+/// a 16 px. Le logo MLG detaille reste reserve a la fenetre.
+const LOGO_JERKMATE_TRAY: &[u8] = include_bytes!("../../../../watcher/assets/jerkmate-tray.png");
+const LOGO_PNG: &[u8] = if checkmate_core::brand::ALTERNATE {
+    LOGO_JERKMATE_TRAY
+} else {
+    LOGO_CHECKMATE
+};
 
 /// Couleur de la marque claire dans le logo.
 const MARK: [f32; 3] = [247.0, 244.0, 238.0];
@@ -57,6 +65,9 @@ impl TrayMode {
     }
 
     fn color(self) -> [u8; 3] {
+        if checkmate_core::brand::ALTERNATE {
+            return self.mlg_color();
+        }
         match self {
             Self::Active => [47, 111, 79],
             Self::Outside | Self::Updating => [154, 107, 47],
@@ -64,6 +75,18 @@ impl TrayMode {
             Self::Absent => [107, 114, 128],
             Self::Error | Self::Blocked => [179, 38, 30],
             Self::Signing => [108, 92, 231],
+        }
+    }
+
+    /// Variantes neon de la tray pour la marque alternative.
+    fn mlg_color(self) -> [u8; 3] {
+        match self {
+            Self::Active => [0x39, 0xFF, 0x14],
+            Self::Outside | Self::Updating => [0xFF, 0xE9, 0x00],
+            Self::Signed => [0x00, 0xFF, 0xFF],
+            Self::Absent => [0x7A, 0x7A, 0x8C],
+            Self::Error | Self::Blocked => [0xFF, 0x31, 0x31],
+            Self::Signing => [0xFF, 0x00, 0xFF],
         }
     }
 

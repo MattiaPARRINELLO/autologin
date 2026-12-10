@@ -63,7 +63,10 @@ futures = "=0.3.34"
 base64 = "=0.22.1"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny` et non `forbid` : les appels Win32 sans API sure (mise au premier
+# plan de la popup de signature) exigent une exception locale et documentee
+# par `#[allow(unsafe_code, reason = ...)]`. Aucun autre unsafe n'est admis.
+unsafe_code = "deny"
 unused_must_use = "deny"
 
 [workspace.lints.clippy]

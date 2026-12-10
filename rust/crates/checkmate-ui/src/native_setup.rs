@@ -186,7 +186,7 @@ impl NativeSetup {
     fn test_notification(&self) -> Result<SetupResult, ApiError> {
         self.load()?;
         let notice = Notice::new(
-            "CheckMate",
+            checkmate_core::NAME,
             "Si tu vois cette notification, tout fonctionne.",
         );
         match notify::send(&notice) {

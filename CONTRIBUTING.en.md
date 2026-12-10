@@ -213,3 +213,23 @@ Release checklist:
    release.
 
 Never create a tag or release without human validation.
+
+## JerkMate variant
+
+A prank variant, `JerkMate`, is built from the same source with another brand
+and an MLG palette. It changes neither the behaviour, nor the schedule, nor the
+configuration paths: only the displayed name, logo, colours, window title and
+package prefix differ.
+
+- Build variables: `CHECKMATE_BRAND_NAME`, `CHECKMATE_BRAND_DISTRIBUTION` and
+  `CHECKMATE_BRAND_ALTERNATE=1`. Without them, the binary stays CheckMate.
+- `.github/workflows/jerkmate.yml` runs through `workflow_run` when `Release`
+  finishes. It rebuilds the same binaries, adds `JerkMate-linux-*` and
+  `JerkMate-Setup-*` to the release, then updates `SHA256SUMS.txt`. The normal
+  release build is untouched.
+- Updates: the asset prefix follows `CHECKMATE_BRAND_DISTRIBUTION`, so a
+  JerkMate installation only downloads JerkMate packages from the same release
+  and stays current automatically.
+- A `release` trigger does not work here: a release created with `GITHUB_TOKEN`
+  does not start any workflow. That is why the variant starts when `Release`
+  completes (`workflow_run`).

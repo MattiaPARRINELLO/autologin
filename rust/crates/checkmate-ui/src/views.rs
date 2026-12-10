@@ -33,8 +33,15 @@ pub struct SignatureHandlers<S, D, U> {
 }
 
 /// En-tete commun.
-/// Logo CheckMate embarque, partage avec le README et les installeurs.
-const LOGO_PNG: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
+/// Logo embarque, partage avec le README et les installeurs. La variante
+/// prank reutilise le meme emplacement avec le logo JerkMate.
+const LOGO_CHECKMATE: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
+const LOGO_JERKMATE: &[u8] = include_bytes!("../../../../watcher/assets/jerkmate.png");
+const LOGO_PNG: &[u8] = if checkmate_core::brand::ALTERNATE {
+    LOGO_JERKMATE
+} else {
+    LOGO_CHECKMATE
+};
 
 fn logo() -> gpui::Img {
     gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(
@@ -240,7 +247,10 @@ fn error_screen(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>)
         .unwrap_or_else(|| ("Erreur inconnue".to_owned(), ""));
     components::card(theme)
         .items_center()
-        .child(components::heading(theme, "CheckMate n'est pas joignable"))
+        .child(components::heading(
+            theme,
+            format!("{} n'est pas joignable", checkmate_core::NAME),
+        ))
         .child(components::body(theme, detail))
         .child(components::muted(theme, guidance))
         .child(
@@ -357,11 +367,12 @@ fn engine_banners(
     let starting = state
         .engine_starting
         .is_some_and(|start| start.elapsed() < std::time::Duration::from_secs(30));
+    let starting_label = format!("Démarrage de {}...", checkmate_core::NAME);
     if !status.engine_running && starting {
         banners.push(
             components::card(theme)
                 .debug_selector(|| "engine-starting".to_owned())
-                .child(components::body(theme, "Démarrage de CheckMate..."))
+                .child(components::body(theme, starting_label))
                 .child(components::muted(
                     theme,
                     "L'icône apparaîtra dès qu'il sera prêt.",
@@ -371,7 +382,10 @@ fn engine_banners(
     } else if !status.engine_running {
         banners.push(
             components::card(theme)
-                .child(components::body(theme, "CheckMate ne répond pas."))
+                .child(components::body(
+                    theme,
+                    format!("{} ne répond pas.", checkmate_core::NAME),
+                ))
                 .child(
                     div().flex().justify_end().child(
                         components::button(
@@ -396,7 +410,10 @@ fn engine_banners(
             components::card(theme)
                 .child(components::body(
                     theme,
-                    "La configuration a changé. Redémarre CheckMate pour l'appliquer.",
+                    format!(
+                        "La configuration a changé. Redémarre {} pour l'appliquer.",
+                        checkmate_core::NAME
+                    ),
                 ))
                 .child(
                     div().flex().justify_end().child(
@@ -452,8 +469,11 @@ fn support_proposal_card(state: &AppState, theme: &Theme, cx: &mut Context<Check
         .child(components::section_label(theme, "Signaler un probleme"))
         .child(components::body(
             theme,
-            "Une erreur recente a ete detectee et aucune mise a jour ne la corrige. \
-             Genere l'archive de support, puis envoie-la par mail ou sur le Discord de CheckMate.",
+            format!(
+                "Une erreur recente a ete detectee et aucune mise a jour ne la corrige. \
+                 Genere l'archive de support, puis envoie-la par mail ou sur le Discord de {}.",
+                checkmate_core::NAME
+            ),
         ))
         .child(
             components::button(
@@ -929,10 +949,10 @@ fn stepper(state: &AppState, theme: &Theme) -> Div {
 fn presentation(state: &AppState, theme: &Theme) -> Div {
     let _ = state;
     components::card(theme)
-        .child(components::title(theme, "Bienvenue dans CheckMate"))
+        .child(components::title(theme, format!("Bienvenue dans {}", checkmate_core::NAME)))
         .child(components::body(
             theme,
-            "CheckMate surveille tes créneaux CESAR et signe ta présence à ta place.",
+            format!("{} surveille tes créneaux CESAR et signe ta présence à ta place.", checkmate_core::NAME),
         ))
         .child(components::muted(
             theme,
@@ -1517,7 +1537,7 @@ fn finish_step(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) 
                 .gap(theme.spacing.sm)
                 .child(components::body(
                     theme,
-                    "Ouvrir CheckMate à l'ouverture de session",
+                    format!("Ouvrir {} à l'ouverture de session", checkmate_core::NAME),
                 ))
                 .child(toggle(
                     state,
@@ -1856,7 +1876,10 @@ fn signing_text(theme: &Theme) -> Div {
         .child(components::heading(theme, "Signature en cours"))
         .child(components::muted(
             theme,
-            "CheckMate rejoue ta signature dans CESAR en arrière-plan. Ça prend quelques secondes.",
+            format!(
+                "{} rejoue ta signature dans CESAR en arrière-plan. Ça prend quelques secondes.",
+                checkmate_core::NAME
+            ),
         ))
         .child(signing_bar(theme))
 }
@@ -1930,7 +1953,10 @@ fn result_message(success: bool, detail: Option<String>) -> String {
     detail
         .filter(|text| !text.trim().is_empty())
         .unwrap_or_else(|| {
-            "CESAR a refusé la signature. CheckMate réessaiera au prochain créneau.".to_owned()
+            format!(
+                "CESAR a refusé la signature. {} réessaiera au prochain créneau.",
+                checkmate_core::NAME
+            )
         })
 }
 
@@ -2109,7 +2135,7 @@ fn release_card(
                     components::button(
                         theme,
                         "release-close",
-                        "Decouvrir CheckMate 1.0",
+                        format!("Decouvrir {} 1.0", checkmate_core::NAME),
                         ButtonKind::Primary,
                         true,
                     )
@@ -2948,7 +2974,7 @@ fn settings_card(
             theme,
             cx,
             "settings-quit",
-            "Quitter CheckMate",
+            "Quitter",
             Some("La surveillance s'arrete"),
             "Quitter",
             &FocusId::SettingsQuit,

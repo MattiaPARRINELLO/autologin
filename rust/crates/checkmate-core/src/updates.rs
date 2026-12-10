@@ -30,10 +30,17 @@ pub const CHANNELS: [&str; 2] = [STABLE_CHANNEL, BETA_CHANNEL];
 pub const USER_AGENT: &str = "checkmate-watcher";
 /// Nom du fichier de sommes.
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
-/// Prefixe de l'archive Linux.
-pub const LINUX_PREFIX: &str = "CheckMate-linux-";
-/// Prefixe de l'installeur Windows.
-pub const WINDOWS_PREFIX: &str = "CheckMate-Setup-";
+/// Prefixe de l'archive Linux, depend de la distribution compilee.
+#[must_use]
+pub fn linux_prefix() -> String {
+    format!("{}-linux-", crate::brand::DISTRIBUTION)
+}
+
+/// Prefixe de l'installeur Windows, depend de la distribution compilee.
+#[must_use]
+pub fn windows_prefix() -> String {
+    format!("{}-Setup-", crate::brand::DISTRIBUTION)
+}
 
 /// Un fichier joint a une release.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -360,10 +367,10 @@ pub fn select_latest<'a>(releases: &'a [Release], channel: &str) -> Option<&'a R
 #[must_use]
 pub fn platform_asset<'a>(release: &'a Release, platform: &str) -> Option<&'a Asset> {
     if platform.starts_with("win") {
-        return release.find_asset(WINDOWS_PREFIX, ".exe");
+        return release.find_asset(&windows_prefix(), ".exe");
     }
     if platform.starts_with("linux") {
-        return release.find_asset(LINUX_PREFIX, ".tar.gz");
+        return release.find_asset(&linux_prefix(), ".tar.gz");
     }
     None
 }

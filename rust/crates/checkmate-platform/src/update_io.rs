@@ -115,6 +115,7 @@ fn quote(value: &str) -> String {
 }
 
 fn linux_script(archive: &Path, cleanup: &Path, unit: &str) -> String {
+    let distribution = checkmate_core::brand::DISTRIBUTION;
     format!(
         "#!/usr/bin/env bash\n\
          set -u\n\
@@ -126,7 +127,7 @@ fn linux_script(archive: &Path, cleanup: &Path, unit: &str) -> String {
          fi\n\
          status=1\n\
          if tar -xzf {archive} -C \"$WORK\"; then\n\
-             cd \"$WORK\"/CheckMate-linux-* && ./install.sh\n\
+             cd \"$WORK\"/{distribution}-linux-* && ./install.sh\n\
              status=$?\n\
          fi\n\
          systemctl --user start {unit} >/dev/null 2>&1 || true\n\

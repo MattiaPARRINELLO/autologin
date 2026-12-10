@@ -12,7 +12,13 @@
 //! entree dans la barre des taches a faire clignoter.
 
 /// Titre de la fenetre d'animation de signature.
-pub const SIGNATURE_POPUP_TITLE: &str = "CheckMate - signature";
+///
+/// Il porte le nom de la marque compilee : la fenetre Win32 est retrouvee par
+/// ce titre exact, il ne doit donc jamais etre code en dur.
+#[must_use]
+pub fn signature_popup_title() -> String {
+    format!("{} - signature", checkmate_core::NAME)
+}
 
 /// Facon de faire apparaitre la fenetre d'animation au-dessus des autres.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +50,10 @@ pub fn raise_topmost_window(title: &str) {
 }
 
 #[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "Win32 n'a pas d'API sure ; le bloc est le seul unsafe de la crate"
+)]
 fn place_topmost(title: &str) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{GetLastError, HWND};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -89,9 +99,10 @@ mod tests {
     }
 
     #[test]
-    fn le_titre_de_la_fenetre_reste_stable() {
+    fn le_titre_suit_la_marque_compilee() {
         assert_eq!(
-            SIGNATURE_POPUP_TITLE, "CheckMate - signature",
+            signature_popup_title(),
+            format!("{} - signature", checkmate_core::NAME),
             "le titre sert a retrouver la fenetre Win32 a poser au-dessus"
         );
     }

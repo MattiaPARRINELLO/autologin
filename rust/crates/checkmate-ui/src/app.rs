@@ -352,7 +352,7 @@ impl CheckmateApp {
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(window_front::SIGNATURE_POPUP_TITLE.into()),
+                title: Some(window_front::signature_popup_title().into()),
                 // Windows et macOS : masque la barre de titre systeme. Sous
                 // Linux, c'est `window_decorations` qui s'en charge.
                 appears_transparent: true,
@@ -381,7 +381,7 @@ impl CheckmateApp {
                 }
                 #[cfg(windows)]
                 if window_front::raise_plan() == Raise::Topmost {
-                    window_front::raise_topmost_window(window_front::SIGNATURE_POPUP_TITLE);
+                    window_front::raise_topmost_window(&window_front::signature_popup_title());
                 }
                 self.signature_window = Some(handle);
             }
@@ -580,8 +580,9 @@ impl CheckmateApp {
                     Ok(path) => Overlay::Notice {
                         title: "Archive de support créée".to_owned(),
                         body: format!(
-                            "{}\n\nEnvoie-la par mail ou sur le Discord de CheckMate.",
-                            path.display()
+                            "{}\n\nEnvoie-la par mail ou sur le Discord de {}.",
+                            path.display(),
+                            checkmate_core::NAME
                         ),
                         failed: false,
                     },
@@ -943,7 +944,7 @@ impl CheckmateApp {
                 .background_executor()
                 .spawn(async {
                     let notice = Notice::new(
-                        "CheckMate",
+                        checkmate_core::NAME,
                         "Test de notification. Si tu ne la vois pas, \
                          coupe le mode silencieux.",
                     )
@@ -1629,14 +1630,14 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
         }
         let spec = checkmate_platform::DASHBOARD_WINDOW;
         let title = if setup {
-            "CheckMate - configuration"
+            format!("{} - configuration", checkmate_core::NAME)
         } else {
-            "CheckMate"
+            checkmate_core::NAME.to_owned()
         };
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(title.into()),
+                title: Some(title.clone().into()),
                 ..gpui::TitlebarOptions::default()
             }),
             window_min_size: Some(gpui::Size {
@@ -1660,7 +1661,7 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
             ..WindowOptions::default()
         };
         let window = cx.open_window(options, |window, cx| {
-            window.set_window_title(title);
+            window.set_window_title(&title);
             let app = match config_path.clone() {
                 Some(path) => cx.new(|cx| {
                     CheckmateApp::with_backend(
