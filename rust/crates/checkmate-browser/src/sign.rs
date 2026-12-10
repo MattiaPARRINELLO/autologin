@@ -653,13 +653,15 @@ async fn draw_checked(
             options.config.signature.padding_ratio,
         );
         reference = trace::extent(&coordinates, frame.width, frame.height);
-        let (samples, stats) = lifecycle
+        // Le rejeu corrige le trace, mais les echantillons du premier passage
+        // restent la reference pour comprendre l'incident : un canvas qui
+        // s'efface au milieu ne se reproduit pas forcement au second passage.
+        lifecycle
             .span(
                 "rejeu souris",
-                trace::draw_mouse_sampled(page, canvas, &frame, &coordinates),
+                trace::draw_mouse(page, &frame, &coordinates),
             )
             .await?;
-        diagnostics.set_samples(&samples, Some(stats));
     } else {
         lifecycle
             .span("rejeu DOM", trace::draw_dom(canvas, &coordinates))
