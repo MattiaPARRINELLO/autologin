@@ -379,6 +379,13 @@ def canvas_wiring(variants: frozenset[str]) -> str:
     """
         clear = clear.replace("__CLEAR_AT__", str(CANVAS_CLEAR_AT_MOVE))
         clear = clear.replace("__MOVE__", move)
+        if TRUSTED_POINTER_ONLY in variants:
+            # Le compteur ne doit avancer que sur les evenements acceptes, sinon
+            # le canvas est efface pendant le rejeu DOM qui ne dessine rien.
+            clear = clear.replace(
+                "const checkmateClear = (event) => {",
+                "const checkmateClear = (event) => {\n      if (!event.isTrusted) return;",
+            )
         wiring += clear
     if FAULTY_WIDGET in variants:
         wiring += FAULTY_WIDGET_SCRIPT
