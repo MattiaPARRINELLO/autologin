@@ -36,8 +36,13 @@ COOKIE_NAME = "cesar_session"
 HTTP_COOKIE_NAME = "PHPSESSID"
 SLOW_ANIMATION = "slow-animation"
 MOUSE_EVENTS_ONLY = "mouse-events-only"
+CANVAS_CLEARS_MIDWAY = "canvas-clears-midway"
 CESAR_HTTP = "cesar-http"
-VARIANT_CHOICES = (SLOW_ANIMATION, MOUSE_EVENTS_ONLY, CESAR_HTTP)
+VARIANT_CHOICES = (SLOW_ANIMATION, MOUSE_EVENTS_ONLY, CANVAS_CLEARS_MIDWAY, CESAR_HTTP)
+# Nombre de mouvements avant d'effacer le canvas, pour reproduire un site qui
+# vide le trace en cours de signature. Choisi pour tomber vers le milieu d'une
+# signature d'une soixantaine de points.
+CANVAS_CLEAR_AT_MOVE = 30
 
 
 @dataclass
@@ -314,9 +319,27 @@ CANVAS_WIRING = {
 
 
 def canvas_wiring(variants: frozenset[str]) -> str:
-    if MOUSE_EVENTS_ONLY in variants:
-        return CANVAS_WIRING["mouse"]
-    return CANVAS_WIRING["pointer"]
+    move = "mousemove" if MOUSE_EVENTS_ONLY in variants else "pointermove"
+    base = CANVAS_WIRING["mouse" if MOUSE_EVENTS_ONLY in variants else "pointer"]
+    if CANVAS_CLEARS_MIDWAY not in variants:
+        return base
+    # Efface le canvas au milieu du trace puis repart d'un chemin vide, comme
+    # un site qui vide son tampon en cours de signature.
+    clear = """
+    let checkmateMoves = 0;
+    const checkmateClear = (event) => {
+      checkmateMoves += 1;
+      if (checkmateMoves !== __CLEAR_AT__) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.beginPath();
+      const start = position(event);
+      ctx.moveTo(start.x, start.y);
+    };
+    canvas.addEventListener('__MOVE__', checkmateClear);
+    """
+    clear = clear.replace("__CLEAR_AT__", str(CANVAS_CLEAR_AT_MOVE))
+    clear = clear.replace("__MOVE__", move)
+    return base + clear
 
 
 PAGE_TEMPLATE = """<!doctype html>
@@ -925,7 +948,8 @@ def _add_scenario_arg(parser) -> None:
 VARIANT_HELP = (
     "variante de comportement, repetable : slow-animation anime "
     "lentement la modale de signature, mouse-events-only fait ignorer "
-    "les evenements pointer par le canvas. Le comportement CESAR reel "
+    "les evenements pointer par le canvas, canvas-clears-midway efface "
+    "le trace au milieu du rejeu. Le comportement CESAR reel "
     "(jeton CSRF, champs _username/_password, cookie PHPSESSID, etape "
     "CVEC, calendrier) est desormais actif par defaut ; cesar-http est "
     "conserve pour compatibilite"
