@@ -200,10 +200,11 @@ signature :
   confiance), encre mesurée, longueur de la valeur enregistrée par le site,
   et `samples[]` pour l'évolution de l'encre pendant le rejeu (progression,
   pixels, emprise, longueur du champ) ;
-  la section `consoleEvents` garde les 50 dernières erreurs de console, exceptions
-  et ressources qui n'ont pas chargé, avec leur niveau et leur horodatage relatif
-  (les data URL sont retirées et les textes tronqués avant même de quitter la
-  page) ; la section `inputEvents` détaille les 2 000 derniers événements du
+  la section `consoleEvents` garde les 50 derniers événements enregistrés
+  (console, exceptions, ressources qui n'ont pas chargé), avec leur niveau et
+  leur horodatage relatif ; les data URL sont retirées sans tenir compte de la
+  casse, les identifiants (mot de passe, jeton, cookie, session) sont masqués et
+  les textes tronqués avant même de quitter la page ; la section `inputEvents` détaille les 2 000 derniers événements du
   tracé avec leur provenance (`replay` pour le rejeu DOM, `physical` pour un
   événement de confiance, qui peut venir d'un pointeur réel comme du navigateur
   lui-même, donc pas forcément d'un matériel), son type de pointeur, sa
