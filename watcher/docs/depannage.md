@@ -226,7 +226,11 @@ signature :
 - `lifecycle.json` : le même journal de fermeture, écrit dès l'événement pour
   rester lisible quand la page a été fermée avant la fin de la vérification ;
 - `canvas.png` : ce qui a été réellement tracé dans le canvas ;
-- `page.png` : la page au moment du tracé.
+- `page.png` : la page au moment du tracé ;
+- `signature-preview.png` : la signature enregistrée dessinée avec le même
+  ajustement que le rejeu. L'image ne contient que des pixels, jamais les points
+  bruts du fichier de signature ; elle est absente du paquet si la signature est
+  illisible.
 
 C'est ce qu'il faut pour reproduire un cas où la signature part de travers.
 
