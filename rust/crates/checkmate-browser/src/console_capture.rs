@@ -44,6 +44,9 @@ pub const INSTALL_JS: &str = "function() {
   const state = { startedAt: performance.now(), total: 0, entries: [] };
   window.__checkmateConsoleCapture = state;
   const describe = (value) => {
+    if (value instanceof Error) {
+      return value.name + ': ' + value.message;
+    }
     try {
       return typeof value === 'string' ? value : JSON.stringify(value);
     } catch (error) {
@@ -55,9 +58,19 @@ pub const INSTALL_JS: &str = "function() {
     // Borner le texte avant de le garder en page : une erreur du widget ne doit
     // pas transferer des chaines entieres avant le filtre cote Rust.
     let text = String(raw == null ? '' : raw);
-    text = text.replace(/data:\\S+/g, 'data:<retire>');
-    if (text.length > __MAX_TEXT_CHARS__) {
-      text = text.slice(0, __MAX_TEXT_CHARS__) + '...';
+    text = text.replace(/data:\\S+/gi, 'data:<retire>');
+    if (text.length > __MAX_TEXT_CHARS__ * 2) {
+      let end = __MAX_TEXT_CHARS__ * 2;
+      const code = text.charCodeAt(end - 1);
+      // Ne pas couper une paire de substitution en deux.
+      if (code >= 0xD800 && code <= 0xDBFF) end -= 1;
+      text = text.slice(0, end);
+    }
+    // Couper sur des points de code : une paire coupee ferait rejeter tout le
+    // JSON de la page par serde_json.
+    const points = Array.from(text);
+    if (points.length > __MAX_TEXT_CHARS__) {
+      text = points.slice(0, __MAX_TEXT_CHARS__).join('') + '...';
     }
     // Garder les dernieres entrees : l'erreur qui explique un echec arrive
     // souvent apres une rafale de `log`.
@@ -309,10 +322,38 @@ fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// Cles dont la valeur est masquee avant ecriture dans le diagnostic.
+///
+/// Les plus longues passent en premier pour que `access_token` ne soit pas
+/// coupe par `token`.
+const SECRET_KEYS: &[&str] = &[
+    "authorization",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "set-cookie",
+    "phpsessid",
+    "csrftoken",
+    "csrf_token",
+    "sessionid",
+    "password",
+    "passwd",
+    "session",
+    "secret",
+    "apikey",
+    "api_key",
+    "api-key",
+    "token",
+    "cookie",
+    "auth",
+    "pwd",
+];
+
 /// Retire les data URL et tronque un texte trop long.
 pub fn sanitize(text: &str) -> String {
-    let mut output = String::with_capacity(text.len().min(MAX_TEXT_CHARS));
-    let mut rest = text;
+    let redacted = redact_credentials(text);
+    let mut output = String::with_capacity(redacted.len().min(MAX_TEXT_CHARS));
+    let mut rest = redacted.as_str();
     loop {
         let lower = rest.to_ascii_lowercase();
         let Some(index) = lower.find("data:") else {
@@ -335,6 +376,77 @@ pub fn sanitize(text: &str) -> String {
         return truncated;
     }
     output
+}
+
+/// Masque la valeur qui suit une cle d'identifiant (`cle=valeur`, `cle: valeur`).
+fn redact_credentials(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = chars.iter().map(char::to_ascii_lowercase).collect();
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut index = 0;
+    while index < chars.len() {
+        if index > 0 && lower[index - 1].is_ascii_alphanumeric() {
+            index += 1;
+            continue;
+        }
+        let Some(key) = SECRET_KEYS
+            .iter()
+            .find(|key| starts_with_at(&lower, index, key))
+        else {
+            index += 1;
+            continue;
+        };
+        let key_len = key.chars().count();
+        let mut cursor = index + key_len;
+        let limit = cursor + 4;
+        let mut separator = None;
+        while cursor < chars.len() && cursor <= limit {
+            match chars[cursor] {
+                '=' | ':' => {
+                    separator = Some(cursor);
+                    break;
+                }
+                '"' | '\'' | ' ' => cursor += 1,
+                _ => break,
+            }
+        }
+        let Some(separator) = separator else {
+            index += key_len;
+            continue;
+        };
+        let mut value_start = separator + 1;
+        while value_start < chars.len() && chars[value_start] == ' ' {
+            value_start += 1;
+        }
+        let mut end = value_start;
+        while end < chars.len() && !is_value_end(chars[end]) {
+            end += 1;
+        }
+        if end == value_start {
+            index = separator + 1;
+            continue;
+        }
+        output.extend(&chars[copied..value_start]);
+        output.push_str("<masque>");
+        copied = end;
+        index = end;
+    }
+    output.extend(&chars[copied..]);
+    output
+}
+
+fn starts_with_at(haystack: &[char], start: usize, needle: &str) -> bool {
+    needle
+        .chars()
+        .enumerate()
+        .all(|(offset, expected)| haystack.get(start + offset) == Some(&expected))
+}
+
+fn is_value_end(character: char) -> bool {
+    character.is_whitespace()
+        || character.is_control()
+        || matches!(character, '&' | '"' | '\'' | ',' | ';' | ')' | ']' | '}')
 }
 
 #[cfg(test)]
@@ -455,6 +567,28 @@ mod tests {
         ] {
             assert!(INSTALL_JS.contains(line), "element absent : {line}");
         }
+    }
+
+    #[test]
+    fn masque_les_identifiants_avant_ecriture() {
+        assert_eq!(
+            sanitize("password=hunter2&next=1"),
+            "password=<masque>&next=1"
+        );
+        assert_eq!(sanitize("token=abc"), "token=<masque>");
+        assert!(sanitize("Cookie: PHPSESSID=abcd; lang=fr").contains("<masque>"));
+        assert_eq!(sanitize("il a dit bonjour"), "il a dit bonjour");
+        assert_eq!(
+            sanitize("https://x/?user=a&sessionid=secret"),
+            "https://x/?user=a&sessionid=<masque>"
+        );
+    }
+
+    #[test]
+    fn retire_les_data_url_en_majuscules() {
+        let text = sanitize("DATA:image/png;base64,AAAA fin");
+        assert!(!text.contains("AAAA"));
+        assert!(text.starts_with("data:<retire>"));
     }
 
     #[test]
