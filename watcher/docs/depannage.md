@@ -202,10 +202,13 @@ signature :
   pixels, emprise, longueur du champ) ;
   la section `consoleEvents` garde les 50 dernières erreurs de console, exceptions
   et ressources qui n'ont pas chargé, avec leur niveau et leur horodatage relatif
-  (les data URL sont retirées et les textes tronqués) ; la section `inputEvents`
-  détaille chaque événement du tracé avec sa provenance (`replay` pour le rejeu
-  DOM, `physical` pour un pointeur réel), son type de pointeur, sa coalescence et
-  son horodatage, puis un résumé par type et les 20 plus grands écarts ;
+  (les data URL sont retirées et les textes tronqués avant même de quitter la
+  page) ; la section `inputEvents` détaille les 2 000 derniers événements du
+  tracé avec leur provenance (`replay` pour le rejeu DOM, `physical` pour un
+  événement de confiance, qui peut venir d'un pointeur réel comme du navigateur
+  lui-même, donc pas forcément d'un matériel), son type de pointeur, sa
+  coalescence et son horodatage, puis un résumé par type et les 20 plus grands
+  écarts, calculés sur tous les événements même ceux qui ne sont plus détaillés ;
 - `canvas.png` : ce qui a été réellement tracé dans le canvas ;
 - `page.png` : la page au moment du tracé.
 
