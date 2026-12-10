@@ -353,7 +353,7 @@ impl CheckmateApp {
         // valeurs sentinelles de creation. On garde les bornes demandees pour
         // poser la fenetre a la bonne place et a la bonne taille.
         #[cfg(windows)]
-        let requested_bounds = bounds.clone();
+        let requested_bounds = bounds;
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
