@@ -349,6 +349,11 @@ impl CheckmateApp {
             },
             cx,
         );
+        // Windows : la fenetre nait cachee, donc `window.bounds()` rend les
+        // valeurs sentinelles de creation. On garde les bornes demandees pour
+        // poser la fenetre a la bonne place et a la bonne taille.
+        #[cfg(windows)]
+        let requested_bounds = bounds.clone();
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
@@ -387,7 +392,7 @@ impl CheckmateApp {
                 #[cfg(windows)]
                 if window_front::raise_plan() == Raise::Topmost {
                     let raised = handle.update(cx, |_, window, _| {
-                        let bounds = window.bounds();
+                        let bounds = requested_bounds;
                         let rect = window_front::physical_rect(
                             f32::from(bounds.origin.x),
                             f32::from(bounds.origin.y),
