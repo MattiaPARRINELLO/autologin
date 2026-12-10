@@ -455,6 +455,7 @@ async fn sign_canvas(
                 points,
                 diagnostics,
                 lifecycle,
+                after_confirmation,
             ),
         )
         .await;
@@ -566,6 +567,7 @@ async fn draw_signature(
     points: &[SignaturePoint],
     diagnostics: &mut Diagnostics,
     lifecycle: &Lifecycle,
+    after_confirmation: &mut bool,
 ) -> Result<(), BrowserError> {
     lifecycle
         .span("bascule visible (overlay)", overlay::show(canvas))
@@ -578,6 +580,7 @@ async fn draw_signature(
         points,
         diagnostics,
         lifecycle,
+        after_confirmation,
     )
     .await;
     let _ = lifecycle
@@ -597,6 +600,7 @@ async fn draw_checked(
     points: &[SignaturePoint],
     diagnostics: &mut Diagnostics,
     lifecycle: &Lifecycle,
+    after_confirmation: &mut bool,
 ) -> Result<(), BrowserError> {
     let page = &session.page;
     let threshold = options.config.signature.min_coverage;
@@ -669,6 +673,10 @@ async fn draw_checked(
     diagnostics.set_coverage(coverage);
     overlay::progress(page, 1.0).await?;
     if !accepted(ink, coverage, threshold) {
+        // Relancer tout le parcours pourrait signer un autre creneau devenu
+        // visible entre-temps, alors que le moteur croit encore traiter le
+        // premier. Un trace partiel rend la main pour une decision fraiche.
+        *after_confirmation = true;
         return Err(BrowserError::new(rejection(ink, coverage, threshold)));
     }
     Ok(())
