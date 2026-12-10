@@ -37,8 +37,17 @@ HTTP_COOKIE_NAME = "PHPSESSID"
 SLOW_ANIMATION = "slow-animation"
 MOUSE_EVENTS_ONLY = "mouse-events-only"
 CANVAS_CLEARS_MIDWAY = "canvas-clears-midway"
+FAULTY_WIDGET = "faulty-widget"
+TRUSTED_POINTER_ONLY = "trusted-pointer-only"
 CESAR_HTTP = "cesar-http"
-VARIANT_CHOICES = (SLOW_ANIMATION, MOUSE_EVENTS_ONLY, CANVAS_CLEARS_MIDWAY, CESAR_HTTP)
+VARIANT_CHOICES = (
+    SLOW_ANIMATION,
+    MOUSE_EVENTS_ONLY,
+    CANVAS_CLEARS_MIDWAY,
+    FAULTY_WIDGET,
+    TRUSTED_POINTER_ONLY,
+    CESAR_HTTP,
+)
 # Nombre de mouvements avant d'effacer le canvas, pour reproduire un site qui
 # vide le trace en cours de signature. Choisi pour tomber vers le milieu d'une
 # signature d'une soixantaine de points.
@@ -318,14 +327,45 @@ CANVAS_WIRING = {
 }
 
 
+FAULTY_WIDGET_SCRIPT = """
+    let checkmateFaulted = false;
+    const checkmateFault = (event) => {
+      // Le bouton d'emargement declenche aussi un pointerdown : ne casser que
+      // le trace, quand le canvas de la modale est visible.
+      if (canvas.getBoundingClientRect().width === 0) return;
+      event.stopImmediatePropagation();
+      if (!event.isTrusted || checkmateFaulted) return;
+      checkmateFaulted = true;
+      const missing = new Image();
+      missing.src = '/assets/absent-widget.png';
+      document.body.appendChild(missing);
+      console.error(
+        'widget: trace interrompu',
+        'data:image/png;base64,' + 'A'.repeat(4000)
+      );
+      window.setTimeout(() => {
+        throw new Error('widget casse pendant le trace');
+      }, 0);
+    };
+    document.addEventListener('pointerdown', checkmateFault, true);
+    document.addEventListener('mousedown', checkmateFault, true);
+"""
+
+
 def canvas_wiring(variants: frozenset[str]) -> str:
     move = "mousemove" if MOUSE_EVENTS_ONLY in variants else "pointermove"
-    base = CANVAS_WIRING["mouse" if MOUSE_EVENTS_ONLY in variants else "pointer"]
-    if CANVAS_CLEARS_MIDWAY not in variants:
-        return base
-    # Efface le canvas au milieu du trace puis repart d'un chemin vide, comme
-    # un site qui vide son tampon en cours de signature.
-    clear = """
+    wiring = CANVAS_WIRING["mouse" if MOUSE_EVENTS_ONLY in variants else "pointer"]
+    if TRUSTED_POINTER_ONLY in variants:
+        # Le site refuse les evenements DOM rejoues, comme certains widgets :
+        # seul un pointeur CDP `isTrusted` declenche le trace.
+        wiring = wiring.replace(
+            "(event) => {",
+            "(event) => {\n      if (!event.isTrusted) return;",
+        )
+    if CANVAS_CLEARS_MIDWAY in variants:
+        # Efface le canvas au milieu du trace puis repart d'un chemin vide, comme
+        # un site qui vide son tampon en cours de signature.
+        clear = """
     let checkmateMoves = 0;
     const checkmateClear = (event) => {
       checkmateMoves += 1;
@@ -337,9 +377,19 @@ def canvas_wiring(variants: frozenset[str]) -> str:
     };
     canvas.addEventListener('__MOVE__', checkmateClear);
     """
-    clear = clear.replace("__CLEAR_AT__", str(CANVAS_CLEAR_AT_MOVE))
-    clear = clear.replace("__MOVE__", move)
-    return base + clear
+        clear = clear.replace("__CLEAR_AT__", str(CANVAS_CLEAR_AT_MOVE))
+        clear = clear.replace("__MOVE__", move)
+        if TRUSTED_POINTER_ONLY in variants:
+            # Le compteur ne doit avancer que sur les evenements acceptes, sinon
+            # le canvas est efface pendant le rejeu DOM qui ne dessine rien.
+            clear = clear.replace(
+                "const checkmateClear = (event) => {",
+                "const checkmateClear = (event) => {\n      if (!event.isTrusted) return;",
+            )
+        wiring += clear
+    if FAULTY_WIDGET in variants:
+        wiring += FAULTY_WIDGET_SCRIPT
+    return wiring
 
 
 PAGE_TEMPLATE = """<!doctype html>
@@ -949,7 +999,9 @@ VARIANT_HELP = (
     "variante de comportement, repetable : slow-animation anime "
     "lentement la modale de signature, mouse-events-only fait ignorer "
     "les evenements pointer par le canvas, canvas-clears-midway efface "
-    "le trace au milieu du rejeu. Le comportement CESAR reel "
+    "le trace au milieu du rejeu, faulty-widget leve une erreur de console "
+    "et une exception pendant le trace, trusted-pointer-only refuse les "
+    "evenements DOM rejoues. Le comportement CESAR reel "
     "(jeton CSRF, champs _username/_password, cookie PHPSESSID, etape "
     "CVEC, calendrier) est desormais actif par defaut ; cesar-http est "
     "conserve pour compatibilite"

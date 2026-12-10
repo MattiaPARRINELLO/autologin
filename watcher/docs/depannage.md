@@ -200,6 +200,17 @@ signature :
   confiance), encre mesurée, longueur de la valeur enregistrée par le site,
   et `samples[]` pour l'évolution de l'encre pendant le rejeu (progression,
   pixels, emprise, longueur du champ) ;
+  la section `consoleEvents` garde les 50 derniers événements enregistrés
+  (console, exceptions, ressources qui n'ont pas chargé), avec leur niveau et
+  leur horodatage relatif ; les data URL sont retirées dans la page sans tenir
+  compte de la casse et les textes y sont tronqués, puis les identifiants (mot de
+  passe, jeton, cookie, session) sont masqués côté Rust avant l'écriture du
+  diagnostic ; la section `inputEvents` détaille les 2 000 derniers événements du
+  tracé avec leur provenance (`replay` pour le rejeu DOM, `physical` pour un
+  événement de confiance, qui peut venir d'un pointeur réel comme du navigateur
+  lui-même, donc pas forcément d'un matériel), son type de pointeur, sa
+  coalescence et son horodatage, puis un résumé par type et les 20 plus grands
+  écarts, calculés sur tous les événements même ceux qui ne sont plus détaillés ;
 - `canvas.png` : ce qui a été réellement tracé dans le canvas ;
 - `page.png` : la page au moment du tracé.
 

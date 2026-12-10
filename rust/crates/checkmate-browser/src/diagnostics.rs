@@ -187,6 +187,16 @@ impl Diagnostics {
         }
     }
 
+    /// Ajoute une section independante au diagnostic.
+    ///
+    /// Les modules de capture ecrivent ici sous leur propre cle (`consoleEvents`,
+    /// `inputEvents`) pour rester separes des etapes et du payload commun.
+    pub fn set_section(&mut self, name: &str, value: Value) {
+        if let Some(object) = self.payload.as_object_mut() {
+            object.insert(name.to_owned(), value);
+        }
+    }
+
     /// Ecrit les fichiers, borne leur taille et purge les vieilles tentatives.
     pub async fn save(&mut self, canvas: &Element, page: &Page) {
         if std::fs::create_dir_all(&self.attempt).is_err() {

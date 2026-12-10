@@ -104,6 +104,9 @@ const DRAW_JS: &str = "async function() {
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const rect = canvas.getBoundingClientRect();
   const withOffsets = (event, x, y) => {
+    // Marqueur lu par `input_events` : un evenement DOM rejoue n'est pas
+    // `isTrusted`, ce marqueur leve toute ambiguite sur sa provenance.
+    try { event.__checkmateReplay = true; } catch (error) {}
     const values = {
       offsetX: x,
       offsetY: y,

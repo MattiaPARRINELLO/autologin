@@ -11,9 +11,11 @@
 //! n'apparait jamais dans un message d'erreur ou dans un journal.
 
 pub mod confirm;
+pub mod console_capture;
 pub mod diagnostics;
 pub mod download;
 pub mod error;
+pub mod input_events;
 pub mod launch;
 pub mod overlay;
 pub mod sampling;
