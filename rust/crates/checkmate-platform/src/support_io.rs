@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use checkmate_core::config::{Config, config_to_toml_string};
 use checkmate_core::support::{
-    ARCHIVE_CONFIG, ARCHIVE_DIAGNOSTICS, ARCHIVE_LOGS, ARCHIVE_SUMMARY, MAX_DIAGNOSTIC_BYTES,
-    bundle_name, log_tail,
+    ARCHIVE_CONFIG, ARCHIVE_DIAGNOSTICS, ARCHIVE_LOGS, ARCHIVE_SUMMARY, LOG_BACKUPS,
+    MAX_DIAGNOSTIC_BYTES, bundle_name, log_tail,
 };
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -54,11 +54,39 @@ fn resolve_target(output: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 fn read_log() -> String {
-    let path = crate::paths::default_log_file();
-    match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(_) => format!("[aucun log dans {}]", path.display()),
+    read_log_excerpt(&crate::paths::default_log_file())
+}
+
+/// Lit le journal courant puis ses archives `.1` a `.5`.
+///
+/// Les fichiers sont assembles du plus ancien au plus recent. La redaction et
+/// les plafonds de `log_tail` s'appliquent a l'ensemble : une entree ancienne
+/// presente dans une archive reste visible tant qu'elle tient dans les 3000
+/// dernieres lignes et les 512 Kio.
+fn read_log_excerpt(log_file: &Path) -> String {
+    let mut chunks: Vec<String> = Vec::new();
+    for index in (1..=LOG_BACKUPS).rev() {
+        let rotated = rotated_path(log_file, index);
+        if let Ok(text) = fs::read_to_string(&rotated) {
+            chunks.push(text);
+        }
     }
+    match fs::read_to_string(log_file) {
+        Ok(text) => chunks.push(text),
+        Err(_) if chunks.is_empty() => {
+            return format!("[aucun log dans {}]", log_file.display());
+        }
+        Err(_) => {}
+    }
+    log_tail(&chunks.join("\n"))
+}
+
+fn rotated_path(log_file: &Path, index: u32) -> PathBuf {
+    let name = log_file.file_name().map_or_else(
+        || "checkmate-watcher.log".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    log_file.with_file_name(format!("{name}.{index}"))
 }
 
 fn diagnostics(config: &Config, config_path: &Path) -> String {
@@ -179,6 +207,42 @@ mod tests {
     use super::*;
     use checkmate_core::config::{DefaultPaths, default_config};
     use std::io::Read;
+
+    #[test]
+    fn joint_les_archives_de_rotation_et_redige() {
+        let directory =
+            std::env::temp_dir().join(format!("checkmate-support-logs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("dossier");
+        let log = directory.join("checkmate-watcher.log");
+        let text = |index: u32| format!("12:00:0{index} INFO checkmate: archive {index}\n");
+        for index in 1..=LOG_BACKUPS {
+            fs::write(
+                directory.join(format!("checkmate-watcher.log.{index}")),
+                text(index),
+            )
+            .expect("archive");
+        }
+        fs::write(
+            directory.join("checkmate-watcher.log.5"),
+            "09:00:00 INFO checkmate: entree du 27 novembre\nmot de passe: secret-du-compte\n",
+        )
+        .expect("archive ancienne");
+        fs::write(&log, "18:00:00 INFO checkmate: cycle recent\n").expect("journal");
+        let excerpt = read_log_excerpt(&log);
+        assert!(excerpt.contains("entree du 27 novembre"));
+        assert!(excerpt.contains("cycle recent"));
+        assert!(excerpt.contains("archive 1"));
+        assert!(!excerpt.contains("secret-du-compte"));
+        assert!(excerpt.contains("[ligne masquee]"));
+        let ancienne = excerpt.find("entree du 27 novembre").expect("ancienne");
+        let recente = excerpt.find("cycle recent").expect("recente");
+        assert!(
+            ancienne < recente,
+            "les archives doivent preceder le journal"
+        );
+        let _ = fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn archive_sans_secret_et_liste_blanche() {
