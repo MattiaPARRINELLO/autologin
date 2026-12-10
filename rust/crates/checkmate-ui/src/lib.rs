@@ -15,6 +15,7 @@ pub mod signature;
 pub mod state;
 pub mod theme;
 pub mod views;
+pub mod window_front;
 
 /// Titre de la fenetre principale.
 #[must_use]
