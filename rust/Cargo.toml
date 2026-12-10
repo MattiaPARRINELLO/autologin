@@ -5,6 +5,7 @@ members = [
   "crates/checkmate-browser",
   "crates/checkmate-platform",
   "crates/checkmate-ui",
+  "crates/checkmate-win",
   "crates/checkmate-cli",
 ]
 

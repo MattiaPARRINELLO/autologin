@@ -11,6 +11,7 @@ reference fonctionnelle jusqu'a la release `1.0.0`.
 | `checkmate-browser` | Telechargement, lancement et pilotage CDP de Chrome for Testing | `checkmate-core` et crates externes epinglees |
 | `checkmate-platform` | Fenetre native, icone, notifications, autostart, trousseau, chemins | `checkmate-core`, `checkmate-browser` et crates externes epinglees |
 | `checkmate-ui` | Vues GPUI, composants, navigation | `checkmate-core`, `checkmate-platform` |
+| `checkmate-win` | Appels Win32 isoles (mise au premier plan sans activation) | aucune crate du workspace |
 | `checkmate-cli` | Binaire `checkmate` et commandes | `checkmate-core`, `checkmate-platform`, `checkmate-ui` |
 
 Les frontieres sont verifiees mecaniquement :

@@ -30,6 +30,8 @@ gpui = { workspace = true, features = ["x11", "wayland"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui = { workspace = true, features = ["windows-manifest"] }
+# Mise au premier plan sans activation : HWND_TOPMOST encapsule hors unsafe.
+checkmate-win = { path = "../checkmate-win" }
 
 [lints]
 workspace = true

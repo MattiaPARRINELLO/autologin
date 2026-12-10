@@ -112,7 +112,9 @@ ni d'un serveur local de configuration.
   `1.0`. Plus il est haut, plus CheckMate est strict, au risque de refuser une
   signature pourtant correcte et de forcer une nouvelle tentative.
 - Dès que la signature démarre, une petite fenêtre sans barre de titre passe au
-  premier plan et affiche l'attente sans voler le clavier. Elle s'ouvre même si
+  premier plan et affiche l'attente sans voler le clavier. Sous Windows, elle se
+  pose au-dessus des autres fenêtres au lieu d'être activée, car le système
+  refuse le premier plan à un moteur en arrière-plan. Elle s'ouvre même si
   le tableau de bord est fermé et l'icône seule tourne. Elle enchaîne sur le
   résultat, coche verte si la signature est passée, croix rouge avec le motif en
   cas d'échec, puis se referme après quelques secondes. Le tableau de bord garde

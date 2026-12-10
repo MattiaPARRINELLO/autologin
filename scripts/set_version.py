@@ -27,6 +27,7 @@ CRATES = (
     "checkmate-browser",
     "checkmate-platform",
     "checkmate-ui",
+    "checkmate-win",
 )
 
 

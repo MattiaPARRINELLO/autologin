@@ -28,6 +28,7 @@ use crate::state::{
 };
 use crate::theme::{Motion, Theme};
 use crate::views;
+use crate::window_front::{self, Raise};
 
 /// Intervalle de rafraichissement du tableau de bord.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -335,7 +336,7 @@ impl CheckmateApp {
     }
 
     /// Ouvre la petite fenetre d'animation de signature, au premier plan sans
-    /// voler le focus clavier.
+    /// voler le focus clavier (voir `window_front`).
     fn open_signature_popup(&mut self, cx: &mut Context<Self>) {
         if self.signature_window.is_some() {
             return;
@@ -348,10 +349,15 @@ impl CheckmateApp {
             },
             cx,
         );
+        // Windows : la fenetre nait cachee, donc `window.bounds()` rend les
+        // valeurs sentinelles de creation. On garde les bornes demandees pour
+        // poser la fenetre a la bonne place et a la bonne taille.
+        #[cfg(windows)]
+        let requested_bounds = bounds;
         let options = WindowOptions {
             app_id: Some(checkmate_platform::APP_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(format!("{} - signature", checkmate_core::NAME).into()),
+                title: Some(window_front::signature_popup_title().into()),
                 // Windows et macOS : masque la barre de titre systeme. Sous
                 // Linux, c'est `window_decorations` qui s'en charge.
                 appears_transparent: true,
@@ -361,6 +367,11 @@ impl CheckmateApp {
             kind: gpui::WindowKind::PopUp,
             is_resizable: false,
             focus: false,
+            // Windows : la fenetre nait cachee, sans quoi GPUI l'affiche via
+            // `SetWindowPlacement` et Windows lui donne le focus clavier avant
+            // qu'on puisse la poser au-dessus. `window_front` la montre ensuite
+            // avec `SWP_NOACTIVATE`.
+            show: !cfg!(windows),
             // Sans decoration, la petite fenetre ressemble a une carte posee
             // sur le bureau ; elle se ferme d'elle-meme a la fin du resultat.
             window_decorations: Some(gpui::WindowDecorations::Client),
@@ -372,11 +383,56 @@ impl CheckmateApp {
             cx.new(|cx| SignaturePopup::new(&app, stage, cx))
         }) {
             Ok(handle) => {
-                // La fenetre est creee par un processus en arriere-plan : sans
-                // activation explicite, Windows la laisse derriere les autres.
-                // On n'active que la fenetre, pas toute l'application, pour
-                // limiter la reprise du clavier.
-                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                // Linux et macOS : activation de la fenetre par GPUI. Windows
+                // refuse le premier plan a un processus en arriere-plan, donc
+                // on prefere la poser au-dessus sans toucher au clavier.
+                if window_front::raise_plan() == Raise::Activate {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                }
+                #[cfg(windows)]
+                if window_front::raise_plan() == Raise::Topmost {
+                    // Lire le handle et l'echelle dans la mise a jour GPUI, puis
+                    // poser la fenetre apres son retour : un SetWindowPos
+                    // pendant l'emprunt mutable empeche GPUI de voir le
+                    // changement de taille et laisse son viewport sur la
+                    // taille de creation.
+                    let native = handle.update(cx, |_, window, _| {
+                        checkmate_win::native_handle(window)
+                            .map(|hwnd| (hwnd, window.scale_factor()))
+                    });
+                    let raised = match native {
+                        Ok(Ok((hwnd, scale))) => {
+                            let bounds = requested_bounds;
+                            let rect = window_front::physical_rect(
+                                f32::from(bounds.origin.x),
+                                f32::from(bounds.origin.y),
+                                f32::from(bounds.size.width),
+                                f32::from(bounds.size.height),
+                                scale,
+                            );
+                            Ok(checkmate_win::place_topmost(
+                                hwnd,
+                                checkmate_win::Rect {
+                                    x: rect.x,
+                                    y: rect.y,
+                                    width: rect.width,
+                                    height: rect.height,
+                                },
+                            ))
+                        }
+                        Ok(Err(error)) => Ok(Err(error)),
+                        Err(error) => Err(error),
+                    };
+                    match raised {
+                        Ok(Err(error)) => checkmate_platform::log::warn(&format!(
+                            "fenetre d'animation hors premier plan : {error}"
+                        )),
+                        Err(_) => {
+                            checkmate_platform::log::warn("fenetre d'animation deja fermee");
+                        }
+                        Ok(Ok(())) => {}
+                    }
+                }
                 self.signature_window = Some(handle);
             }
             Err(error) => checkmate_platform::log::warn(&format!(
