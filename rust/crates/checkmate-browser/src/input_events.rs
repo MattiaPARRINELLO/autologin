@@ -25,7 +25,12 @@ pub const INSTALL_JS: &str = "function() {
     startedAt: performance.now(),
     total: 0,
     dropped: 0,
-    events: []
+    byType: {},
+    gaps: [],
+    events: [],
+    lastAt: null,
+    lastKind: null,
+    lastSource: null
   };
   window.__checkmateInput = state;
   const kinds = [
@@ -72,7 +77,45 @@ pub const INSTALL_JS: &str = "function() {
   for (const kind of kinds) {
     canvas.addEventListener(kind, (event) => {
       state.total += 1;
-      state.events.push(describe(kind, event));
+      const entry = describe(kind, event);
+      // Compteurs et ecarts tenus sur tous les evenements : le plafond ne
+      // porte que sur le detail conserve plus bas.
+      const summary = state.byType[entry.kind] || (state.byType[entry.kind] = {
+        total: 0, replay: 0, physical: 0, unknown: 0,
+        pointerEvents: 0, mouseEvents: 0, touchCapable: 0, coalescedEvents: 0
+      });
+      summary.total += 1;
+      if (entry.source === 'replay') summary.replay += 1;
+      else if (entry.source === 'physical') summary.physical += 1;
+      else summary.unknown += 1;
+      if (entry.compat === 'pointer') summary.pointerEvents += 1;
+      else summary.mouseEvents += 1;
+      if (entry.firesTouchEvents === true) summary.touchCapable += 1;
+      if (typeof entry.coalesced === 'number') {
+        summary.coalescedEvents += entry.coalesced;
+      }
+      if (state.lastAt !== null) {
+        const ms = Math.round((entry.at - state.lastAt) * 10) / 10;
+        if (ms >= 0) {
+          state.gaps.push({
+            ms,
+            from: state.lastKind,
+            to: entry.kind,
+            fromAt: state.lastAt,
+            toAt: entry.at,
+            fromSource: state.lastSource,
+            toSource: entry.source
+          });
+          if (state.gaps.length > __MAX_GAPS__ * 2) {
+            state.gaps.sort((left, right) => right.ms - left.ms);
+            state.gaps.length = __MAX_GAPS__;
+          }
+        }
+      }
+      state.lastAt = entry.at;
+      state.lastKind = entry.kind;
+      state.lastSource = entry.source;
+      state.events.push(entry);
       if (state.events.length > __MAX_EVENTS__) {
         state.events.shift();
         state.dropped += 1;
@@ -88,7 +131,9 @@ const COLLECT_JS: &str = "function() {
 
 /// Installe l'enregistreur sur le canvas, sans interrompre la signature.
 pub async fn install(canvas: &Element) {
-    let function = INSTALL_JS.replace("__MAX_EVENTS__", &MAX_EVENTS.to_string());
+    let function = INSTALL_JS
+        .replace("__MAX_EVENTS__", &MAX_EVENTS.to_string())
+        .replace("__MAX_GAPS__", &MAX_GAPS.to_string());
     let _ = canvas.call_js_fn(&function, true).await;
 }
 
@@ -129,16 +174,58 @@ fn summarize(state: &Value) -> Value {
     let dropped = state.get("dropped").and_then(Value::as_u64).unwrap_or(0);
     let kept = all.len().min(MAX_EVENTS);
     let events = &all[..kept];
-    let by_type = summarize_types(events);
+    // Les compteurs viennent du script, qui voit tous les evenements ; le
+    // resume local ne sert que pour un etat ancien sans ces champs.
+    let by_type = state
+        .get("byType")
+        .and_then(Value::as_object)
+        .map_or_else(|| summarize_types(events), summarize_types_state);
+    let gaps = state
+        .get("gaps")
+        .and_then(Value::as_array)
+        .map_or_else(|| largest_gaps(events), |gaps| latest_gaps(gaps));
     json!({
         "limit": MAX_EVENTS,
         "total": total,
         "kept": kept,
         "dropped": dropped,
         "byType": by_type,
-        "largestGaps": largest_gaps(events),
+        "largestGaps": gaps,
         "events": events
     })
+}
+
+fn summarize_types_state(summaries: &serde_json::Map<String, Value>) -> Vec<Value> {
+    summaries
+        .iter()
+        .map(|(kind, summary)| {
+            let count = |key: &str| summary.get(key).and_then(Value::as_u64).unwrap_or(0);
+            json!({
+                "type": kind,
+                "total": count("total"),
+                "replay": count("replay"),
+                "physical": count("physical"),
+                "unknown": count("unknown"),
+                "pointerEvents": count("pointerEvents"),
+                "mouseEvents": count("mouseEvents"),
+                "touchCapable": count("touchCapable"),
+                "coalescedEvents": count("coalescedEvents")
+            })
+        })
+        .collect()
+}
+
+fn latest_gaps(gaps: &[Value]) -> Vec<Value> {
+    let mut gaps: Vec<Value> = gaps.to_vec();
+    gaps.sort_by(|left, right| {
+        let left = left.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
+        let right = right.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
+        right
+            .partial_cmp(&left)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    gaps.truncate(MAX_GAPS);
+    gaps
 }
 
 fn summarize_types(events: &[Value]) -> Vec<Value> {
@@ -318,6 +405,42 @@ mod tests {
         );
         let text = serde_json::to_string(&summary).expect("json");
         assert!(text.len() < 1_000_000, "volume : {}", text.len());
+    }
+
+    #[test]
+    fn resume_tous_les_evenements_meme_evinces() {
+        let state = json!({
+            "total": 2002,
+            "dropped": 2,
+            "events": [event("pointerup", 10.0, "replay", "pointer")],
+            "byType": {
+                "pointerdown": {
+                    "total": 2, "replay": 2, "physical": 0, "unknown": 0,
+                    "pointerEvents": 2, "mouseEvents": 0, "touchCapable": 0,
+                    "coalescedEvents": 3
+                },
+                "pointermove": {
+                    "total": 2000, "replay": 1998, "physical": 2, "unknown": 0,
+                    "pointerEvents": 2000, "mouseEvents": 0, "touchCapable": 1,
+                    "coalescedEvents": 4000
+                }
+            },
+            "gaps": [
+                {"ms": 12.5, "from": "pointerdown", "to": "pointermove"},
+                {"ms": 40.0, "from": "pointermove", "to": "pointerup"}
+            ]
+        });
+        let summary = summarize(&state);
+        assert_eq!(summary["total"], 2002);
+        assert_eq!(summary["dropped"], 2);
+        let types = summary["byType"].as_array().expect("types");
+        let down = types
+            .iter()
+            .find(|entry| entry["type"] == "pointerdown")
+            .expect("pointerdown");
+        assert_eq!(down["total"], 2);
+        let gaps = summary["largestGaps"].as_array().expect("ecarts");
+        assert!((gaps[0]["ms"].as_f64().expect("ms") - 40.0).abs() < 0.01);
     }
 
     #[test]
