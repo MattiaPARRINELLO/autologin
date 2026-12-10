@@ -95,6 +95,12 @@ const HITTABLE_JS: &str = "function() {
 const DRAW_JS: &str = "async function() {
   const canvas = this;
   const coordinates = __COORDINATES__;
+  const step = __SAMPLE_STEP__;
+  const total = coordinates.length;
+  const samples = [];
+  window.__checkmateSamples = samples;
+  const started = performance.now();
+  let samplingMs = 0;
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const rect = canvas.getBoundingClientRect();
   const withOffsets = (event, x, y) => {
@@ -141,16 +147,141 @@ const DRAW_JS: &str = "async function() {
       }), x, y));
     } catch (error) {}
   };
+  const probe = (point) => {
+    const snapshot = window.__checkmateInk;
+    const context = canvas.getContext('2d');
+    const input = document.querySelector(
+      \"input[data-written-signature-target='input']\"
+    );
+    const base = {
+      point,
+      total,
+      progress: total ? point / total : 0,
+      siteLength: input ? String(input.value).length : 0
+    };
+    if (!snapshot || !context) return base;
+    if (canvas.width !== snapshot.width || canvas.height !== snapshot.height) {
+      return base;
+    }
+    let data;
+    try {
+      data = context.getImageData(0, 0, snapshot.width, snapshot.height).data;
+    } catch (error) {
+      return base;
+    }
+    let minX = snapshot.width;
+    let minY = snapshot.height;
+    let maxX = -1;
+    let maxY = -1;
+    let count = 0;
+    const pixelStep = 2;
+    for (let y = 0; y < snapshot.height; y += pixelStep) {
+      for (let x = 0; x < snapshot.width; x += pixelStep) {
+        const index = (y * snapshot.width + x) * 4;
+        if (
+          data[index] !== snapshot.data[index] ||
+          data[index + 1] !== snapshot.data[index + 1] ||
+          data[index + 2] !== snapshot.data[index + 2] ||
+          data[index + 3] !== snapshot.data[index + 3]
+        ) {
+          count += 1;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    return {
+      ...base, count, minX, minY, maxX, maxY,
+      width: snapshot.width, height: snapshot.height
+    };
+  };
+  const takeSample = (point) => {
+    const before = performance.now();
+    samples.push(probe(point));
+    samplingMs += performance.now() - before;
+  };
   const first = coordinates[0];
   fire('down', first[0], first[1], 1);
   for (let index = 1; index < coordinates.length; index += 1) {
     await delay(8);
     fire('move', coordinates[index][0], coordinates[index][1], 1);
+    if (index % step === 0) takeSample(index);
   }
   await delay(8);
   const last = coordinates[coordinates.length - 1];
   fire('up', last[0], last[1], 0);
+  takeSample(total);
+  window.__checkmateSampling = {
+    points: total,
+    samples: samples.length,
+    drawMs: performance.now() - started,
+    samplingMs
+  };
   return true;
+}";
+
+const SAMPLES_JS: &str = "function() {
+  return JSON.stringify(window.__checkmateSamples || []);
+}";
+
+const SAMPLING_JS: &str = "function() {
+  return JSON.stringify(window.__checkmateSampling || null);
+}";
+
+const PROBE_JS: &str = "function() {
+  const canvas = this;
+  const point = __POINT__;
+  const total = __TOTAL__;
+  const snapshot = window.__checkmateInk;
+  const context = canvas.getContext('2d');
+  const input = document.querySelector(
+    \"input[data-written-signature-target='input']\"
+  );
+  const base = {
+    point,
+    total,
+    progress: total ? point / total : 0,
+    siteLength: input ? String(input.value).length : 0
+  };
+  if (!snapshot || !context) return JSON.stringify(base);
+  if (canvas.width !== snapshot.width || canvas.height !== snapshot.height) {
+    return JSON.stringify(base);
+  }
+  let data;
+  try {
+    data = context.getImageData(0, 0, snapshot.width, snapshot.height).data;
+  } catch (error) {
+    return JSON.stringify(base);
+  }
+  let minX = snapshot.width;
+  let minY = snapshot.height;
+  let maxX = -1;
+  let maxY = -1;
+  let count = 0;
+  const step = 2;
+  for (let y = 0; y < snapshot.height; y += step) {
+    for (let x = 0; x < snapshot.width; x += step) {
+      const index = (y * snapshot.width + x) * 4;
+      if (
+        data[index] !== snapshot.data[index] ||
+        data[index + 1] !== snapshot.data[index + 1] ||
+        data[index + 2] !== snapshot.data[index + 2] ||
+        data[index + 3] !== snapshot.data[index + 3]
+      ) {
+        count += 1;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return JSON.stringify({
+    ...base, count, minX, minY, maxX, maxY,
+    width: snapshot.width, height: snapshot.height
+  });
 }";
 
 /// Mesure d'encre apres le trace.
@@ -227,11 +358,56 @@ pub async fn diff(element: &Element) -> Result<Option<Ink>, BrowserError> {
 }
 
 /// Rejoue les points en evenements DOM pointeur puis souris.
+///
+/// L'encre est echantillonnee pendant le rejeu ; `samples` et `sampling`
+/// relisent ensuite ce que le script a consigne.
 pub async fn draw_dom(element: &Element, coordinates: &[(f64, f64)]) -> Result<(), BrowserError> {
     let list: Vec<[f64; 2]> = coordinates.iter().map(|(x, y)| [*x, *y]).collect();
-    let function = DRAW_JS.replace("__COORDINATES__", &json!(list).to_string());
+    let function = DRAW_JS
+        .replace("__COORDINATES__", &json!(list).to_string())
+        .replace(
+            "__SAMPLE_STEP__",
+            &crate::sampling::chunk_size(coordinates.len()).to_string(),
+        );
     let _ = call(element, &function).await?;
     Ok(())
+}
+
+/// Lit les echantillons d'encre pris pendant le dernier trace DOM.
+pub async fn samples(element: &Element) -> Result<Vec<Value>, BrowserError> {
+    let value = call(element, SAMPLES_JS).await?;
+    let Some(text) = value.as_str() else {
+        return Ok(Vec::new());
+    };
+    let parsed: Value = serde_json::from_str(text)
+        .map_err(|error| BrowserError::new(format!("echantillons illisibles : {error}")))?;
+    Ok(parsed.as_array().cloned().unwrap_or_default())
+}
+
+/// Lit les statistiques du dernier trace DOM, notamment le temps passe a
+/// echantillonner.
+pub async fn sampling(element: &Element) -> Result<Option<Value>, BrowserError> {
+    let value = call(element, SAMPLING_JS).await?;
+    let Some(text) = value.as_str() else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_str(text).ok())
+}
+
+/// Echantillonne l'encre courante pendant un rejeu a la souris.
+pub async fn probe(
+    element: &Element,
+    point: usize,
+    total: usize,
+) -> Result<Option<Value>, BrowserError> {
+    let function = PROBE_JS
+        .replace("__POINT__", &point.to_string())
+        .replace("__TOTAL__", &total.to_string());
+    let value = call(element, &function).await?;
+    let Some(text) = value.as_str() else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_str(text).ok())
 }
 
 /// Attend que le canvas cesse de bouger, comme `_stable_box`.
@@ -316,6 +492,64 @@ pub async fn draw_mouse(
         dispatch(page, DispatchMouseEventType::MouseReleased, last, frame, 0).await?;
     }
     Ok(())
+}
+
+/// Rejoue les points a la souris en echantillonnant l'encre en cours de route.
+///
+/// Renvoie les echantillons et les statistiques du rejeu. L'echantillonnage
+/// n'ajoute aucun evenement : seuls des releves d'encre s'intercalent entre les
+/// paquets de points, et leur duree est mesuree pour verifier la marge.
+pub async fn draw_mouse_sampled(
+    page: &Page,
+    element: &Element,
+    frame: &chromiumoxide::layout::BoundingBox,
+    coordinates: &[(f64, f64)],
+) -> Result<(Vec<Value>, Value), BrowserError> {
+    let total = coordinates.len();
+    let started = Instant::now();
+    let mut sampling = Duration::ZERO;
+    let mut samples: Vec<Value> = Vec::new();
+    let Some(first) = coordinates.first() else {
+        return Ok((
+            samples,
+            json!({"points": 0, "samples": 0, "drawMs": 0, "samplingMs": 0}),
+        ));
+    };
+    dispatch(page, DispatchMouseEventType::MouseMoved, first, frame, 0).await?;
+    dispatch(page, DispatchMouseEventType::MousePressed, first, frame, 1).await?;
+    for (index, point) in coordinates.iter().enumerate().skip(1) {
+        let previous = coordinates[index - 1];
+        let middle = (
+            f64::midpoint(previous.0, point.0),
+            f64::midpoint(previous.1, point.1),
+        );
+        dispatch(page, DispatchMouseEventType::MouseMoved, &middle, frame, 1).await?;
+        dispatch(page, DispatchMouseEventType::MouseMoved, point, frame, 1).await?;
+        tokio::time::sleep(Duration::from_millis(8)).await;
+        if crate::sampling::is_sample_point(index, total) {
+            let before = Instant::now();
+            if let Some(sample) = probe(element, index, total).await? {
+                samples.push(sample);
+            }
+            sampling += before.elapsed();
+        }
+    }
+    if let Some(last) = coordinates.last() {
+        dispatch(page, DispatchMouseEventType::MouseMoved, last, frame, 0).await?;
+        dispatch(page, DispatchMouseEventType::MouseReleased, last, frame, 0).await?;
+    }
+    let before = Instant::now();
+    if let Some(sample) = probe(element, total, total).await? {
+        samples.push(sample);
+    }
+    sampling += before.elapsed();
+    let stats = json!({
+        "points": total,
+        "samples": samples.len(),
+        "drawMs": started.elapsed().as_millis(),
+        "samplingMs": sampling.as_millis()
+    });
+    Ok((samples, stats))
 }
 
 async fn dispatch(
