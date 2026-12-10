@@ -30,6 +30,7 @@ pub mod release_notes_io;
 pub mod releases_io;
 pub mod runtime;
 pub mod selectors_io;
+pub mod signature_preview;
 pub mod state_io;
 pub mod support_io;
 pub mod tray;

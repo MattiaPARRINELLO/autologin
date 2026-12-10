@@ -195,6 +195,11 @@ Le bundle contient la sortie de diagnostic, la configuration sans mot de passe,
 les dernières lignes de logs et `diagnostics/`, les cinq dernières tentatives de
 signature :
 
+- `logs.txt` : les 3000 dernières lignes du journal courant et de ses archives
+  de rotation `.1` à `.5`, du plus ancien au plus récent, dans une limite de
+  512 Kio. La rédaction des secrets s'applique à chaque ligne, y compris dans
+  les archives ;
+
 - `diagnostic.json` : taille du canvas et de la page, densité de pixels,
   élément qui recouvre le canvas, nombre d'événements reçus (dont ceux de
   confiance), encre mesurée, couverture du tracé de référence, longueur de la
@@ -221,9 +226,15 @@ signature :
 - `lifecycle.json` : le même journal de fermeture, écrit dès l'événement pour
   rester lisible quand la page a été fermée avant la fin de la vérification ;
 - `canvas.png` : ce qui a été réellement tracé dans le canvas ;
-- `page.png` : la page au moment du tracé.
+- `page.png` : la page au moment du tracé ;
+- `signature-preview.png` : la signature enregistrée dessinée avec le même
+  ajustement que le rejeu. L'image ne contient que des pixels, jamais les points
+  bruts du fichier de signature ; elle est absente du paquet si la signature est
+  illisible.
 
 C'est ce qu'il faut pour reproduire un cas où la signature part de travers.
+Sur Unix, l'archive est créée en lecture réservée au propriétaire ; elle ne
+devient partageable que lorsque tu l'envoies toi-même.
 
 Envoie aussi la sortie de `self-test`.
 
