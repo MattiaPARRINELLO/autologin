@@ -391,25 +391,38 @@ impl CheckmateApp {
                 }
                 #[cfg(windows)]
                 if window_front::raise_plan() == Raise::Topmost {
-                    let raised = handle.update(cx, |_, window, _| {
-                        let bounds = requested_bounds;
-                        let rect = window_front::physical_rect(
-                            f32::from(bounds.origin.x),
-                            f32::from(bounds.origin.y),
-                            f32::from(bounds.size.width),
-                            f32::from(bounds.size.height),
-                            window.scale_factor(),
-                        );
-                        checkmate_win::show_topmost_without_activation(
-                            window,
-                            checkmate_win::Rect {
-                                x: rect.x,
-                                y: rect.y,
-                                width: rect.width,
-                                height: rect.height,
-                            },
-                        )
+                    // Lire le handle et l'echelle dans la mise a jour GPUI, puis
+                    // poser la fenetre apres son retour : un SetWindowPos
+                    // pendant l'emprunt mutable empeche GPUI de voir le
+                    // changement de taille et laisse son viewport sur la
+                    // taille de creation.
+                    let native = handle.update(cx, |_, window, _| {
+                        checkmate_win::native_handle(window)
+                            .map(|hwnd| (hwnd, window.scale_factor()))
                     });
+                    let raised = match native {
+                        Ok(Ok((hwnd, scale))) => {
+                            let bounds = requested_bounds;
+                            let rect = window_front::physical_rect(
+                                f32::from(bounds.origin.x),
+                                f32::from(bounds.origin.y),
+                                f32::from(bounds.size.width),
+                                f32::from(bounds.size.height),
+                                scale,
+                            );
+                            Ok(checkmate_win::place_topmost(
+                                hwnd,
+                                checkmate_win::Rect {
+                                    x: rect.x,
+                                    y: rect.y,
+                                    width: rect.width,
+                                    height: rect.height,
+                                },
+                            ))
+                        }
+                        Ok(Err(error)) => Ok(Err(error)),
+                        Err(error) => Err(error),
+                    };
                     match raised {
                         Ok(Err(error)) => checkmate_platform::log::warn(&format!(
                             "fenetre d'animation hors premier plan : {error}"
