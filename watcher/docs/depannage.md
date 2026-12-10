@@ -200,6 +200,12 @@ signature :
   confiance), encre mesurée, longueur de la valeur enregistrée par le site,
   et `samples[]` pour l'évolution de l'encre pendant le rejeu (progression,
   pixels, emprise, longueur du champ) ;
+  la section `consoleEvents` garde les 50 dernières erreurs de console, exceptions
+  et ressources qui n'ont pas chargé, avec leur niveau et leur horodatage relatif
+  (les data URL sont retirées et les textes tronqués) ; la section `inputEvents`
+  détaille chaque événement du tracé avec sa provenance (`replay` pour le rejeu
+  DOM, `physical` pour un pointeur réel), son type de pointeur, sa coalescence et
+  son horodatage, puis un résumé par type et les 20 plus grands écarts ;
 - `canvas.png` : ce qui a été réellement tracé dans le canvas ;
 - `page.png` : la page au moment du tracé.
 
