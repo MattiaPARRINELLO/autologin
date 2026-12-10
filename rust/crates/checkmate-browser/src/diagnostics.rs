@@ -139,6 +139,19 @@ impl Diagnostics {
         self.add_step("avant le trace", canvas, None).await;
     }
 
+    /// Dossier de la tentative en cours, horodate comme `diagnostic.json`.
+    #[must_use]
+    pub fn attempt_dir(&self) -> &Path {
+        &self.attempt
+    }
+
+    /// Ajoute une section au diagnostic, sans toucher aux etapes.
+    pub fn record(&mut self, key: &str, value: Value) {
+        if let Some(object) = self.payload.as_object_mut() {
+            object.insert(key.to_owned(), value);
+        }
+    }
+
     /// Ajoute une etape avec l'encre mesuree.
     pub async fn add_step(
         &mut self,
