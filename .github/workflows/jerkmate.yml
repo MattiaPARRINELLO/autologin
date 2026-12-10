@@ -19,6 +19,9 @@ on:
       tag:
         description: "Tag watcher-v* a reconstruire"
         required: true
+      source_ref:
+        description: "Ref a compiler a la place du tag (doit porter la meme VERSION)"
+        required: false
 
 permissions:
   contents: read
@@ -44,14 +47,20 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
+      source_ref: ${{ steps.tag.outputs.source_ref }}
     steps:
       - name: Extraire le tag
         id: tag
         run: |
           tag="${{ github.event.workflow_run.head_branch || inputs.tag }}"
           version="${tag#watcher-v}"
+          # Un tag anterieur a la variante ne contient pas le code de marque :
+          # on permet alors de compiler une branche qui porte la meme VERSION.
+          source_ref="${{ inputs.source_ref }}"
+          source_ref="${source_ref:-$tag}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "source_ref=$source_ref" >> "$GITHUB_OUTPUT"
 
   linux:
     name: Archive Linux JerkMate
@@ -63,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_ref }}
           fetch-depth: 0
 
       - name: Installer les dependances GPUI
@@ -104,7 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.source_ref }}
           fetch-depth: 0
 
       - uses: Swatinem/rust-cache@v2
