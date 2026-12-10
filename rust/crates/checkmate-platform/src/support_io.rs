@@ -31,7 +31,7 @@ pub fn build_support_bundle(
     let preview = signature_preview::render(&config.signature.file, config.signature.padding_ratio);
     let summary = diagnostics(config, config_path, preview.is_some());
     let config_text = config_to_toml_string(config, None, None);
-    let log_text = log_tail(&read_log());
+    let log_text = read_log();
     let folder =
         diagnostics_dir.map_or_else(crate::paths::default_diagnostics_dir, Path::to_path_buf);
     write_archive(
@@ -137,7 +137,7 @@ fn write_archive(
     diagnostics_dir: &Path,
     preview: Option<&[u8]>,
 ) -> Result<(), String> {
-    let file = fs::File::create(target)
+    let file = create_private_archive(target)
         .map_err(|error| format!("creation de l'archive impossible : {error}"))?;
     let mut archive = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -160,6 +160,27 @@ fn write_archive(
         .finish()
         .map_err(|error| format!("finalisation de l'archive impossible : {error}"))?;
     Ok(())
+}
+
+/// Cree l'archive en lecture reservee au proprietaire.
+///
+/// Le paquet peut contenir l'apercu de la signature : sur Unix il reste en
+/// 0600 jusqu'a ce que l'utilisateur le partage lui-meme.
+fn create_private_archive(target: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(target)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 /// Ajoute l'apercu s'il a pu etre rendu ; son absence est normale.
@@ -399,6 +420,22 @@ mod tests {
         let reader = decoder.read_info().expect("png");
         assert_eq!(reader.info().width, signature_preview::PREVIEW_WIDTH);
         assert_eq!(reader.info().height, signature_preview::PREVIEW_HEIGHT);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn archive_reservee_au_proprietaire() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory =
+            std::env::temp_dir().join(format!("checkmate-perms-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        let path = reference_archive(
+            &directory,
+            br#"[{"x":0,"y":0,"type":"start"},{"x":40,"y":20,"type":"end"}]"#,
+        );
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
         let _ = fs::remove_dir_all(&directory);
     }
 
