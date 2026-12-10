@@ -129,7 +129,7 @@ impl Diagnostics {
         Self {
             directory: directory.to_path_buf(),
             attempt,
-            payload: json!({"steps": []}),
+            payload: json!({"steps": [], "samples": []}),
         }
     }
 
@@ -172,6 +172,18 @@ impl Diagnostics {
                 "context": context,
                 "events": events
             }));
+        }
+    }
+
+    /// Remplace les echantillons d'encre du dernier rejeu.
+    ///
+    /// Un seul rejeu est decrit a la fois : un second passage ecrase les
+    /// echantillons du premier pour que `samples[]` reste lisible sans doublon.
+    /// Les valeurs sont filtrees et bornees avant ecriture.
+    pub fn set_samples(&mut self, samples: &[Value], stats: Option<Value>) {
+        self.payload["samples"] = Value::Array(super::sampling::sanitize_all(samples));
+        if let Some(stats) = stats.and_then(|value| super::sampling::sanitize_stats(&value)) {
+            self.payload["sampling"] = stats;
         }
     }
 
@@ -322,6 +334,25 @@ mod tests {
         assert!(CONTEXT_JS.contains("inputLength"));
         assert!(!CONTEXT_JS.to_lowercase().contains("cookie"));
         assert!(!CONTEXT_JS.to_lowercase().contains("password"));
+    }
+
+    #[test]
+    fn echantillonne_l_encre_du_rejeu() {
+        let mut diagnostics = Diagnostics::new(Path::new("/tmp/diagnostics"));
+        let samples = vec![
+            json!({"point": 10, "total": 20, "count": 5, "width": 320, "siteLength": 3}),
+            json!({"point": 20, "total": 20, "count": 9, "width": 320, "siteLength": 3}),
+        ];
+        diagnostics.set_samples(
+            &samples,
+            Some(json!({"points": 20, "samplingMs": 2, "drawMs": 160})),
+        );
+        let stored = diagnostics.payload["samples"]
+            .as_array()
+            .expect("echantillons");
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[1]["count"], 9);
+        assert_eq!(diagnostics.payload["sampling"]["drawMs"], 160);
     }
 
     #[test]

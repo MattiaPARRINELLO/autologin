@@ -112,6 +112,7 @@ jobs:
           CHECKMATE_CHROMIUM_TEST=1 CHECKMATE_CHROMIUM_PATH="$chrome" \
             cargo test -p checkmate-browser \
             --test launch --test navigation --test trace --test sign_emulator \
+            --test ink_samples_emulator \
             -- --test-threads=1
           CHECKMATE_CHROMIUM_TEST=1 CHECKMATE_CHROMIUM_PATH="$chrome" \
             cargo test -p checkmate-platform --test signature_cdp_emulator \

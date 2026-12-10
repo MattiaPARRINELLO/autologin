@@ -16,6 +16,7 @@ pub mod download;
 pub mod error;
 pub mod launch;
 pub mod overlay;
+pub mod sampling;
 pub mod session;
 pub mod sign;
 pub mod trace;

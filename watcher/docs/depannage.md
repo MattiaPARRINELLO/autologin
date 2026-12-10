@@ -197,7 +197,9 @@ signature :
 
 - `diagnostic.json` : taille du canvas et de la page, densité de pixels,
   élément qui recouvre le canvas, nombre d'événements reçus (dont ceux de
-  confiance), encre mesurée, longueur de la valeur enregistrée par le site ;
+  confiance), encre mesurée, longueur de la valeur enregistrée par le site,
+  et `samples[]` pour l'évolution de l'encre pendant le rejeu (progression,
+  pixels, emprise, longueur du champ) ;
 - `canvas.png` : ce qui a été réellement tracé dans le canvas ;
 - `page.png` : la page au moment du tracé.
 
