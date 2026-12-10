@@ -599,12 +599,14 @@ async fn draw_checked(
     lifecycle: &Lifecycle,
 ) -> Result<(), BrowserError> {
     let page = &session.page;
+    let threshold = options.config.signature.min_coverage;
     let coordinates = signature::fit(
         points,
         frame.width,
         frame.height,
         options.config.signature.padding_ratio,
     );
+    let reference = trace::extent(&coordinates, frame.width, frame.height);
     lifecycle
         .span("capture de l'encre", trace::snapshot(canvas))
         .await?;
@@ -616,8 +618,9 @@ async fn draw_checked(
     let ink = lifecycle
         .span("mesure de l'encre", trace::diff(canvas))
         .await?;
+    let coverage = ink.map(|ink| ink.coverage(reference));
     diagnostics.add_step("trace direct", canvas, ink).await;
-    if ink.is_some_and(|ink| !ink.incomplete()) {
+    if accepted(ink, coverage, threshold) {
         overlay::progress(page, 1.0).await?;
         return Ok(());
     }
@@ -659,12 +662,11 @@ async fn draw_checked(
     let ink = lifecycle
         .span("mesure de l'encre apres le rejeu", trace::diff(canvas))
         .await?;
+    let coverage = ink.map(|ink| ink.coverage(reference));
     diagnostics.add_step("rejeu souris", canvas, ink).await;
     overlay::progress(page, 1.0).await?;
-    if ink.is_none_or(|ink| ink.incomplete()) {
-        return Err(BrowserError::new(
-            "la signature n'a pas été prise par le canvas CESAR (trace réduit à un point ou à une ligne)",
-        ));
+    if !accepted(ink, coverage, threshold) {
+        return Err(BrowserError::new(rejection(ink, coverage, threshold)));
     }
     Ok(())
 }
@@ -674,6 +676,26 @@ async fn record_samples(canvas: &Element, diagnostics: &mut Diagnostics) {
     let samples = trace::samples(canvas).await.unwrap_or_default();
     let stats = trace::sampling(canvas).await.ok().flatten();
     diagnostics.set_samples(&samples, stats);
+}
+
+/// Vrai si la mesure d'encre ressemble au trace complet de reference.
+fn accepted(ink: Option<trace::Ink>, coverage: Option<f64>, threshold: f64) -> bool {
+    ink.is_some_and(|ink| !ink.incomplete()) && coverage.is_some_and(|value| value >= threshold)
+}
+
+/// Explique pourquoi le trace a ete refuse, sans valeur rejouable.
+fn rejection(ink: Option<trace::Ink>, coverage: Option<f64>, threshold: f64) -> String {
+    match ink {
+        Some(ink) if ink.incomplete() => {
+            "la signature n'a pas été prise par le canvas CESAR (trace réduit à un point ou à une ligne)".to_owned()
+        }
+        Some(_) => format!(
+            "la signature n'a pas été prise par le canvas CESAR (couverture {:.0} % du tracé de référence, seuil {:.0} %)",
+            coverage.unwrap_or(0.0) * 100.0,
+            threshold * 100.0
+        ),
+        None => "la signature n'a pas été prise par le canvas CESAR (encre illisible)".to_owned(),
+    }
 }
 
 async fn verify_after_reload(page: &Page, options: &SignOptions) -> Result<(), BrowserError> {
@@ -694,4 +716,62 @@ async fn verify_after_reload(page: &Page, options: &SignOptions) -> Result<(), B
 #[must_use]
 pub fn closed(error: &BrowserError) -> bool {
     is_closed(&error.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ink(min_x: i64, max_x: i64, min_y: i64, max_y: i64) -> trace::Ink {
+        trace::Ink {
+            count: 400,
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            width: 320,
+            height: 150,
+        }
+    }
+
+    fn reference() -> trace::Extent {
+        trace::extent(&[(10.0, 10.0), (300.0, 140.0)], 320.0, 150.0)
+    }
+
+    #[test]
+    fn accepte_un_trace_complet() {
+        let full = ink(10, 300, 10, 140);
+        let coverage = Some(full.coverage(reference()));
+        assert!(accepted(Some(full), coverage, 0.6));
+    }
+
+    #[test]
+    fn rejoue_un_arc_partiel() {
+        let arc = ink(10, 74, 10, 85);
+        let coverage = Some(arc.coverage(reference()));
+        assert!(!accepted(Some(arc), coverage, 0.6));
+        assert!(rejection(Some(arc), coverage, 0.6).contains("couverture"));
+    }
+
+    #[test]
+    fn rejette_un_point() {
+        let point = trace::Ink {
+            count: 1,
+            min_x: 40,
+            min_y: 60,
+            max_x: 40,
+            max_y: 60,
+            width: 320,
+            height: 150,
+        };
+        let coverage = Some(point.coverage(reference()));
+        assert!(!accepted(Some(point), coverage, 0.6));
+        assert!(rejection(Some(point), coverage, 0.6).contains("trace réduit"));
+    }
+
+    #[test]
+    fn refuse_une_mesure_absente() {
+        assert!(!accepted(None, None, 0.6));
+        assert!(rejection(None, None, 0.6).contains("encre illisible"));
+    }
 }
