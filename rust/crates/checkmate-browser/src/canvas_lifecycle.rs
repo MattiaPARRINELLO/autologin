@@ -130,17 +130,20 @@ const INSTALL_JS: &str = r"function() {
   if (parent) {
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        if (life.mutations.length >= 40) break;
         const removed = Array.prototype.slice.call(record.removedNodes || []);
-        life.mutations.push({
-          at: Date.now(),
-          type: record.type,
-          target: record.target === canvas ? 'canvas' : 'parent',
-          added: record.addedNodes ? record.addedNodes.length : 0,
-          removed: removed.length,
-          canvasRemoved: removed.indexOf(canvas) >= 0,
-          attribute: record.attributeName || null
-        });
+        // Seul l'historique est borne : le retrait et le remplacement doivent
+        // rester detectes meme apres 40 mutations enregistrees.
+        if (life.mutations.length < 40) {
+          life.mutations.push({
+            at: Date.now(),
+            type: record.type,
+            target: record.target === canvas ? 'canvas' : 'parent',
+            added: record.addedNodes ? record.addedNodes.length : 0,
+            removed: removed.length,
+            canvasRemoved: removed.indexOf(canvas) >= 0,
+            attribute: record.attributeName || null
+          });
+        }
         if (removed.indexOf(canvas) >= 0) {
           life.removed = true;
           life.noteReplacement();
