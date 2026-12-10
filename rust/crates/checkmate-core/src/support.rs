@@ -64,10 +64,14 @@ pub fn redact(text: &str) -> String {
 pub fn log_tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(MAX_LOG_LINES);
-    redact(&bound_bytes(&lines[start..].join("\n")))
+    let selected = lines[start..].join("\n");
+    bound_bytes(&redact(&selected))
 }
 
 /// Garde les dernieres lignes completes sous le plafond d'octets.
+///
+/// Le plafond s'applique au texte deja redige : une ligne courte avant
+/// redaction peut devenir plus longue (`passwd` vers `[ligne masquee]`).
 fn bound_bytes(text: &str) -> String {
     if text.len() <= MAX_LOG_BYTES {
         return text.to_owned();
@@ -127,6 +131,16 @@ mod tests {
         let tail = log_tail(&text);
         assert!(tail.len() <= MAX_LOG_BYTES);
         assert!(tail.ends_with(&format!("ligne {} {filler}", MAX_LOG_LINES - 1)));
+    }
+
+    #[test]
+    fn borne_l_extrait_apres_redaction() {
+        let mut text = "a".repeat(MAX_LOG_BYTES - 7);
+        text.push_str("\npasswd");
+        assert_eq!(text.len(), MAX_LOG_BYTES);
+        let tail = log_tail(&text);
+        assert!(tail.len() <= MAX_LOG_BYTES);
+        assert!(tail.contains("ligne masquee"));
     }
 
     #[test]
