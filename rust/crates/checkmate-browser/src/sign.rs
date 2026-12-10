@@ -15,6 +15,7 @@ use chromiumoxide::element::Element;
 use chromiumoxide::page::Page;
 use serde_json::json;
 
+use crate::canvas_lifecycle;
 use crate::confirm;
 use crate::console_capture::ConsoleCapture;
 use crate::diagnostics::Diagnostics;
@@ -22,6 +23,7 @@ use crate::download;
 use crate::error::{BrowserError, SignError, is_closed};
 use crate::input_events;
 use crate::launch::{BrowserSession, LaunchOptions};
+use crate::lifecycle::Lifecycle;
 use crate::overlay;
 use crate::session;
 use crate::trace;
@@ -174,8 +176,25 @@ async fn attempt_inner(
         headless: options.config.watcher.headless,
     })
     .await?;
-    let result = run_session(&session, options, points, after_confirmation).await;
+    let mut diagnostics = Diagnostics::new(&options.diagnostics_dir);
+    let lifecycle = Lifecycle::attach(
+        &session.browser,
+        &session.page,
+        diagnostics.attempt_dir().to_path_buf(),
+    )
+    .await;
+    let result = run_session(
+        &session,
+        options,
+        points,
+        after_confirmation,
+        &mut diagnostics,
+        &lifecycle,
+    )
+    .await;
+    lifecycle.app_close();
     session.close().await;
+    lifecycle.finish().await;
     result
 }
 
@@ -184,6 +203,8 @@ async fn run_session(
     options: &SignOptions,
     points: &[SignaturePoint],
     after_confirmation: &mut bool,
+    diagnostics: &mut Diagnostics,
+    lifecycle: &Lifecycle,
 ) -> Result<Outcome, BrowserError> {
     let page = &session.page;
     if let Some(cookie) = &options.session_cookie {
@@ -214,7 +235,15 @@ async fn run_session(
         .click()
         .await
         .map_err(|error| BrowserError::new(format!("clic d'emargement refuse : {error}")))?;
-    sign_canvas(session, options, points, after_confirmation).await
+    sign_canvas(
+        session,
+        options,
+        points,
+        after_confirmation,
+        diagnostics,
+        lifecycle,
+    )
+    .await
 }
 
 async fn open_dashboard(
@@ -380,55 +409,109 @@ async fn sign_canvas(
     options: &SignOptions,
     points: &[SignaturePoint],
     after_confirmation: &mut bool,
+    diagnostics: &mut Diagnostics,
+    lifecycle: &Lifecycle,
 ) -> Result<Outcome, BrowserError> {
     let page = &session.page;
-    let selector = session::wait_visible(
-        page,
-        &options.config.selectors.signature_canvas,
-        CANVAS_TIMEOUT,
-    )
-    .await?;
+    let selector = lifecycle
+        .span(
+            "attente du canvas",
+            session::wait_visible(
+                page,
+                &options.config.selectors.signature_canvas,
+                CANVAS_TIMEOUT,
+            ),
+        )
+        .await?;
     let canvas = page
-        .find_element(selector)
+        .find_element(selector.clone())
         .await
         .map_err(|error| BrowserError::new(error.to_string()))?;
     let _ = canvas.scroll_into_view().await;
-    let frame = trace::stable_box(&canvas, Duration::from_secs(2))
+    let frame = lifecycle
+        .span(
+            "mesure du canvas stable",
+            trace::stable_box(&canvas, Duration::from_secs(2)),
+        )
         .await?
         .ok_or_else(|| BrowserError::new("canvas de signature sans dimensions"))?;
     if frame.width <= 0.0 || frame.height <= 0.0 {
         return Err(BrowserError::new("canvas de signature sans dimensions"));
     }
-    let mut diagnostics = Diagnostics::new(&options.diagnostics_dir);
     diagnostics.begin(&canvas).await;
     input_events::install(&canvas).await;
     let capture = ConsoleCapture::start(page).await;
-    let drawn = draw_signature(session, &canvas, &frame, options, points, &mut diagnostics).await;
+    canvas_lifecycle::begin(&canvas, &selector).await;
+    // Le trace est garde pour etre rendu apres la sauvegarde : un trace refuse
+    // doit quand meme laisser son diagnostic et sa vie de canvas.
+    let drawn = lifecycle
+        .span(
+            "trace",
+            draw_signature(
+                session,
+                &canvas,
+                &frame,
+                options,
+                points,
+                diagnostics,
+                lifecycle,
+            ),
+        )
+        .await;
+    let canvas_life = canvas_lifecycle::finish(page).await;
+    diagnostics.record("canvasLife", canvas_life);
     diagnostics.set_section("inputEvents", input_events::collect(&canvas).await);
     diagnostics.set_section("consoleEvents", capture.finish(page).await);
-    diagnostics.save(&canvas, page).await;
+    lifecycle
+        .track("sauvegarde des diagnostics", async {
+            diagnostics.save(&canvas, page).await;
+        })
+        .await;
     drawn?;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let previous = confirm::confirmation_text(page, &options.config.selectors.confirmation).await?;
-    let save_selector =
-        session::wait_visible(page, &options.config.selectors.signature_save, SAVE_TIMEOUT).await?;
+    let previous = lifecycle
+        .span(
+            "lecture de la confirmation precedente",
+            confirm::confirmation_text(page, &options.config.selectors.confirmation),
+        )
+        .await?;
+    let save_selector = lifecycle
+        .span(
+            "attente du bouton de confirmation",
+            session::wait_visible(page, &options.config.selectors.signature_save, SAVE_TIMEOUT),
+        )
+        .await?;
     let save = page
         .find_element(save_selector)
         .await
         .map_err(|error| BrowserError::new(error.to_string()))?;
-    overlay::remove(page).await?;
+    lifecycle
+        .span("bascule invisible (retrait overlay)", overlay::remove(page))
+        .await?;
     // Une erreur pendant ce clic ne prouve pas que le site n'a rien recu : ne
     // jamais rejouer toute la signature apres l'avoir tente.
     *after_confirmation = true;
-    click_save(&save).await?;
-    let confirmation = confirm_after_click(page, options, &previous).await?;
+    lifecycle
+        .span("clic de confirmation", click_save(&save))
+        .await?;
+    let confirmation = lifecycle
+        .span(
+            "attente de la confirmation du site",
+            confirm_after_click(page, options, &previous),
+        )
+        .await?;
     if !confirm::is_success(&confirmation) {
         return Err(BrowserError::new(format!(
             "confirmation inattendue du site : {confirmation}"
         )));
     }
     tokio::time::sleep(RELOAD_VERIFY_DELAY).await;
-    verify_after_reload(page, options).await?;
+    lifecycle
+        .span(
+            "verification apres rafraichissement",
+            verify_after_reload(page, options),
+        )
+        .await?;
     Ok(Outcome::signed_with(confirmation))
 }
 
@@ -482,10 +565,27 @@ async fn draw_signature(
     options: &SignOptions,
     points: &[SignaturePoint],
     diagnostics: &mut Diagnostics,
+    lifecycle: &Lifecycle,
 ) -> Result<(), BrowserError> {
-    overlay::show(canvas).await?;
-    let result = draw_checked(session, canvas, frame, options, points, diagnostics).await;
-    let _ = overlay::remove(&session.page).await;
+    lifecycle
+        .span("bascule visible (overlay)", overlay::show(canvas))
+        .await?;
+    let result = draw_checked(
+        session,
+        canvas,
+        frame,
+        options,
+        points,
+        diagnostics,
+        lifecycle,
+    )
+    .await;
+    let _ = lifecycle
+        .span(
+            "bascule invisible (overlay)",
+            overlay::remove(&session.page),
+        )
+        .await;
     result
 }
 
@@ -496,6 +596,7 @@ async fn draw_checked(
     options: &SignOptions,
     points: &[SignaturePoint],
     diagnostics: &mut Diagnostics,
+    lifecycle: &Lifecycle,
 ) -> Result<(), BrowserError> {
     let page = &session.page;
     let coordinates = signature::fit(
@@ -504,18 +605,34 @@ async fn draw_checked(
         frame.height,
         options.config.signature.padding_ratio,
     );
-    trace::snapshot(canvas).await?;
-    trace::draw_dom(canvas, &coordinates).await?;
+    lifecycle
+        .span("capture de l'encre", trace::snapshot(canvas))
+        .await?;
+    lifecycle
+        .span("trace DOM", trace::draw_dom(canvas, &coordinates))
+        .await?;
     record_samples(canvas, diagnostics).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let ink = trace::diff(canvas).await?;
+    let ink = lifecycle
+        .span("mesure de l'encre", trace::diff(canvas))
+        .await?;
     diagnostics.add_step("trace direct", canvas, ink).await;
     if ink.is_some_and(|ink| !ink.incomplete()) {
         overlay::progress(page, 1.0).await?;
         return Ok(());
     }
-    if trace::wait_hittable(canvas, Duration::from_secs(3)).await {
-        let frame = trace::stable_box(canvas, Duration::from_secs(2))
+    if lifecycle
+        .track(
+            "attente du canvas cliquable",
+            trace::wait_hittable(canvas, Duration::from_secs(3)),
+        )
+        .await
+    {
+        let frame = lifecycle
+            .span(
+                "mesure du canvas stable apres le trace",
+                trace::stable_box(canvas, Duration::from_secs(2)),
+            )
             .await?
             .unwrap_or_else(|| frame.clone());
         let coordinates = signature::fit(
@@ -524,15 +641,24 @@ async fn draw_checked(
             frame.height,
             options.config.signature.padding_ratio,
         );
-        let (samples, stats) =
-            trace::draw_mouse_sampled(page, canvas, &frame, &coordinates).await?;
+        let (samples, stats) = lifecycle
+            .span(
+                "rejeu souris",
+                trace::draw_mouse_sampled(page, canvas, &frame, &coordinates),
+            )
+            .await?;
         diagnostics.set_samples(&samples, Some(stats));
     } else {
-        trace::draw_dom(canvas, &coordinates).await?;
+        lifecycle
+            .span("rejeu DOM", trace::draw_dom(canvas, &coordinates))
+            .await?;
         record_samples(canvas, diagnostics).await;
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let ink = trace::diff(canvas).await?;
+    canvas_lifecycle::sample(page, "milieu").await;
+    let ink = lifecycle
+        .span("mesure de l'encre apres le rejeu", trace::diff(canvas))
+        .await?;
     diagnostics.add_step("rejeu souris", canvas, ink).await;
     overlay::progress(page, 1.0).await?;
     if ink.is_none_or(|ink| ink.incomplete()) {
