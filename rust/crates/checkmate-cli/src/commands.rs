@@ -77,10 +77,11 @@ fn print_policy(channel: &str, policy: &UpdatePolicy) {
 fn policy_for(config: &Config, client: &Http) -> Result<UpdatePolicy, String> {
     let releases = releases_io::releases(client, &paths::default_releases_cache_file())
         .map_err(|error| error.0)?;
-    Ok(policy::update_policy(
+    Ok(policy::update_policy_for(
         checkmate_core::VERSION,
         &config.updates.channel,
         &releases,
+        checkmate_platform::target(),
     ))
 }
 
