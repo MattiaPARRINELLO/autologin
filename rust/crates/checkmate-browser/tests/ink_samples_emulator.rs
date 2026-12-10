@@ -176,15 +176,22 @@ async fn echantillonne_l_encre_qui_redescend() {
         "l'encre doit remonter apres l'effacement"
     );
 
-    // L'echantillonnage reste sous dix pour cent du temps de trace.
+    // L'echantillonnage reste sous dix pour cent du temps de trace, mesure
+    // hors echantillonnage.
     let stats = &diagnostic["sampling"];
     let draw = stats["drawMs"].as_u64().expect("duree du trace");
     let sampling = stats["samplingMs"]
         .as_u64()
         .expect("duree d'echantillonnage");
+    assert!(draw > 0, "duree du trace nulle");
     assert!(
-        draw > 0 && sampling * 10 <= draw,
-        "echantillonnage trop long : {sampling} ms pour {draw} ms"
+        sampling <= draw,
+        "durees incoherentes : {sampling} ms d'echantillonnage pour {draw} ms de trace"
+    );
+    let work = draw - sampling;
+    assert!(
+        sampling * 10 <= work,
+        "echantillonnage trop long : {sampling} ms pour {work} ms de trace hors echantillonnage"
     );
 
     let _ = std::fs::remove_dir_all(&directory);
