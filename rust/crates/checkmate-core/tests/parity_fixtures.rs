@@ -101,6 +101,7 @@ fn config_value(config: &Config, path: &str) -> Value {
         ["watcher", "auto_sign"] => json!(config.watcher.auto_sign),
         ["watcher", "headless"] => json!(config.watcher.headless),
         ["signature", "padding_ratio"] => json!(config.signature.padding_ratio),
+        ["signature", "min_coverage"] => json!(config.signature.min_coverage),
         ["updates", "channel"] => json!(config.updates.channel),
         ["schedule", "enabled"] => json!(config.schedule.enabled),
         ["schedule", "days"] => json!(config.schedule.days),

@@ -310,6 +310,59 @@ impl Ink {
         let y = ratio(self.min_y, self.max_y, self.height);
         x.min(y) < MIN_INK_RATIO
     }
+
+    /// Part du trace de reference reellement couverte, entre 0 et 1.
+    ///
+    /// Les deux emprises sont ramenees en fraction du canvas : le facteur
+    /// d'echelle (densite de pixels) s'annule. On garde la plus petite des
+    /// deux dimensions, donc un arc qui ne couvre que 20 % de la largeur vaut
+    /// 0.2 meme s'il tient toute la hauteur.
+    #[must_use]
+    pub fn coverage(&self, reference: Extent) -> f64 {
+        let x = coverage_axis(ratio(self.min_x, self.max_x, self.width), reference.width);
+        let y = coverage_axis(ratio(self.min_y, self.max_y, self.height), reference.height);
+        x.min(y)
+    }
+}
+
+/// Emprise d'un trace en fraction d'un cadre, pour comparer deux mesures.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Extent {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Emprise d'une liste de points dans un cadre de `width` par `height`.
+#[must_use]
+pub fn extent(coordinates: &[(f64, f64)], width: f64, height: f64) -> Extent {
+    let mut min_x = f64::MAX;
+    let mut max_x = f64::MIN;
+    let mut min_y = f64::MAX;
+    let mut max_y = f64::MIN;
+    for (x, y) in coordinates {
+        min_x = min_x.min(*x);
+        max_x = max_x.max(*x);
+        min_y = min_y.min(*y);
+        max_y = max_y.max(*y);
+    }
+    if coordinates.is_empty() || width <= 0.0 || height <= 0.0 {
+        return Extent {
+            width: 0.0,
+            height: 0.0,
+        };
+    }
+    Extent {
+        width: ((max_x - min_x) / width).max(0.0),
+        height: ((max_y - min_y) / height).max(0.0),
+    }
+}
+
+/// Rapport borne d'une dimension mesuree a la dimension de reference.
+fn coverage_axis(measured: f64, reference: f64) -> f64 {
+    if reference <= 0.0 {
+        return 1.0;
+    }
+    (measured / reference).clamp(0.0, 1.0)
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -598,6 +651,33 @@ mod tests {
         assert!(ink(1, 0, 0, 0, 0).incomplete());
         assert!(ink(80, 10, 14, 10, 140).incomplete());
         assert!(!ink(80, 10, 300, 10, 140).incomplete());
+    }
+
+    #[test]
+    fn mesure_la_couverture_du_trace_complet() {
+        let reference = extent(&[(10.0, 10.0), (300.0, 140.0)], 320.0, 150.0);
+        assert!((reference.width - 0.90625).abs() < 1e-9);
+        assert!((reference.height - 0.866_666_7).abs() < 1e-6);
+        let full = ink(900, 10, 300, 10, 140);
+        assert!((full.coverage(reference) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn refuse_un_arc_partiel_malgre_sa_hauteur() {
+        let reference = extent(&[(10.0, 10.0), (300.0, 140.0)], 320.0, 150.0);
+        // Arc de 20 % en largeur et 50 % en hauteur sur le canvas.
+        let arc = ink(400, 10, 74, 10, 85);
+        let coverage = arc.coverage(reference);
+        assert!(coverage < 0.3, "couverture inattendue : {coverage}");
+        assert!(!arc.incomplete(), "l'arc passe encore le garde-fou de base");
+    }
+
+    #[test]
+    fn un_point_reste_incomplet() {
+        let reference = extent(&[(10.0, 10.0), (300.0, 140.0)], 320.0, 150.0);
+        let point = ink(1, 40, 40, 60, 60);
+        assert!(point.incomplete());
+        assert_eq!(point.coverage(reference), 0.0);
     }
 
     #[test]

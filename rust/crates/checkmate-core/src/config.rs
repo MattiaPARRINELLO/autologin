@@ -27,6 +27,12 @@ pub const DEFAULT_BROADCAST_ENDPOINT: &str = "https://main.mprnl.fr/cm-stats/api
 pub const MIN_PADDING_RATIO: f64 = 0.1;
 /// Borne haute du remplissage de signature.
 pub const MAX_PADDING_RATIO: f64 = 1.0;
+/// Borne basse de la couverture minimale du trace.
+pub const MIN_COVERAGE_RATIO: f64 = 0.1;
+/// Borne haute de la couverture minimale du trace.
+pub const MAX_COVERAGE_RATIO: f64 = 1.0;
+/// Couverture minimale par defaut du trace de reference.
+pub const DEFAULT_MIN_COVERAGE: f64 = 0.6;
 
 /// Configuration invalide ou incomplete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +226,8 @@ pub struct WatcherConfig {
 pub struct SignatureConfig {
     pub file: PathBuf,
     pub padding_ratio: f64,
+    /// Part minimale du trace de reference que le canvas doit couvrir.
+    pub min_coverage: f64,
 }
 
 /// Notifications bureau.
@@ -315,6 +323,7 @@ pub fn default_config(paths: &DefaultPaths, version: &str) -> Config {
         signature: SignatureConfig {
             file: paths.signature_file.clone(),
             padding_ratio: 0.9,
+            min_coverage: DEFAULT_MIN_COVERAGE,
         },
         notifications: NotificationConfig {
             app_name: "CheckMate".to_owned(),
@@ -718,6 +727,7 @@ fn load_signature(
     Ok(SignatureConfig {
         file: path(raw, "file", &paths.signature_file, paths, environment),
         padding_ratio: float(raw, "padding_ratio", 0.9)?,
+        min_coverage: float(raw, "min_coverage", DEFAULT_MIN_COVERAGE)?,
     })
 }
 
@@ -820,6 +830,17 @@ fn validate_padding(signature: &SignatureConfig) -> Result<(), ConfigError> {
     Ok(())
 }
 
+fn validate_coverage(signature: &SignatureConfig) -> Result<(), ConfigError> {
+    let ratio = signature.min_coverage;
+    if !(MIN_COVERAGE_RATIO..=MAX_COVERAGE_RATIO).contains(&ratio) {
+        return Err(ConfigError::new(format!(
+            "[signature] min_coverage doit etre entre {MIN_COVERAGE_RATIO} et \
+             {MAX_COVERAGE_RATIO}"
+        )));
+    }
+    Ok(())
+}
+
 /// Charge une configuration depuis un texte TOML.
 pub fn load_config(
     text: &str,
@@ -845,6 +866,7 @@ pub fn load_config(
     };
     validate_watcher(&config.watcher)?;
     validate_padding(&config.signature)?;
+    validate_coverage(&config.signature)?;
     Ok(config)
 }
 
@@ -973,6 +995,10 @@ pub fn config_to_toml(
             (
                 "padding_ratio",
                 toml::Value::Float(config.signature.padding_ratio),
+            ),
+            (
+                "min_coverage",
+                toml::Value::Float(config.signature.min_coverage),
             ),
         ]),
     );
@@ -1217,6 +1243,7 @@ fn patch_signature(doc: &mut toml_edit::DocumentMut, config: &Config) {
     };
     set_string(table, "file", &config.signature.file.to_string_lossy());
     set_float(table, "padding_ratio", config.signature.padding_ratio);
+    set_float(table, "min_coverage", config.signature.min_coverage);
 }
 
 fn patch_notifications(doc: &mut toml_edit::DocumentMut, config: &Config) {
@@ -1321,6 +1348,20 @@ mod tests {
         );
         assert_eq!(config.updates.channel, "beta");
         assert!(config.updates.automatic);
+        assert!((config.signature.min_coverage - DEFAULT_MIN_COVERAGE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn charge_un_seuil_de_couverture_configurable() {
+        let text = format!("{MINIMAL}[signature]\nmin_coverage = 0.35\n");
+        let config = load(&text).expect("config");
+        assert!((config.signature.min_coverage - 0.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn refuse_un_seuil_de_couverture_hors_bornes() {
+        assert!(load(&format!("{MINIMAL}[signature]\nmin_coverage = 0.0")).is_err());
+        assert!(load(&format!("{MINIMAL}[signature]\nmin_coverage = 1.5")).is_err());
     }
 
     #[test]

@@ -105,8 +105,13 @@ et les prérequis sont dans
   valeur ne passe jamais par un journal ni par un message d'erreur.
 - **Tracé** : chaque point est rejoué en événements souris et pointeur, avec des
   coordonnées explicites. L'encre est mesurée avant et après ; un tracé réduit à
-  un point ou à une ligne est refusé. Si la librairie du site ignore les
-  événements DOM, le tracé est rejoué par `Input.dispatchMouseEvent`.
+  un point ou à une ligne est refusé. La couverture du tracé de référence est
+  aussi comparée à `[signature] min_coverage` (0,6 par défaut) : un arc qui ne
+  garde qu'une partie de l'emprise est rejoué au lieu d'être validé, et le
+  diagnostic conserve la couverture mesurée. Le compromis est assumé : un seuil
+  trop haut peut refuser un émargement correct et forcer une nouvelle tentative,
+  un seuil trop bas laisse passer un tracé partiel. Si la librairie du site
+  ignore les événements DOM, le tracé est rejoué par `Input.dispatchMouseEvent`.
 - **Overlay** : un décor non interactif est découpé autour du canvas, donc aucun
   clic n'est intercepté. Il suit le tracé puis est retiré avant la validation.
 - **Confirmation** : un texte de succès est reconnu accents compris. Un texte

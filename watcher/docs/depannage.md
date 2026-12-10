@@ -197,10 +197,11 @@ signature :
 
 - `diagnostic.json` : taille du canvas et de la page, densité de pixels,
   élément qui recouvre le canvas, nombre d'événements reçus (dont ceux de
-  confiance), encre mesurée, longueur de la valeur enregistrée par le site,
-  et `samples[]` pour l'évolution de l'encre pendant le rejeu (progression,
-  pixels, emprise, longueur du champ) ; la section `canvasLife` compte les
-  appels `clearRect`, `fillRect` et `drawImage` du contexte 2D, signale le
+  confiance), encre mesurée, couverture du tracé de référence, longueur de la
+  valeur enregistrée par le site, et `samples[]` pour l'évolution de l'encre
+  pendant le rejeu (progression, pixels, emprise, longueur du champ) ; la
+  section `canvasLife` compte les appels `clearRect`, `fillRect` et `drawImage`
+  du contexte 2D, signale le
   remplacement ou le retrait du canvas et relève ses dimensions et son
   rectangle au début, pendant et à la fin du tracé ; la section `lifecycle`
   horodate les fermetures de page, de contexte et de navigateur, nomme l'appel
