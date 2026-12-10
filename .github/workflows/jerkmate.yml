@@ -1,0 +1,164 @@
+name: JerkMate
+
+# Variante prank compilee depuis la meme source, sur chaque release Rust.
+#
+# Le declencheur `workflow_run` est necessaire : une release creee avec le
+# GITHUB_TOKEN ne declenche pas l'evenement `release`. Des que le workflow
+# Release se termine, on reconstruit les memes binaires avec la marque JerkMate
+# et on ajoute ses archives a la release existante, sans modifier le tir normal.
+#
+# La variante se met a jour toute seule : son prefixe d'asset est JerkMate, donc
+# elle ne telecharge que les paquets JerkMate deposes ici.
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag watcher-v* a reconstruire"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: jerkmate-${{ github.event.workflow_run.head_branch || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CHECKMATE_BRAND_NAME: JerkMate
+  CHECKMATE_BRAND_DISTRIBUTION: JerkMate
+  CHECKMATE_BRAND_ALTERNATE: "1"
+
+jobs:
+  prepare:
+    name: Resoudre la release
+    runs-on: ubuntu-latest
+    if: |
+      (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'watcher-v')) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'watcher-v'))
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Extraire le tag
+        id: tag
+        run: |
+          tag="${{ github.event.workflow_run.head_branch || inputs.tag }}"
+          version="${tag#watcher-v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Archive Linux JerkMate
+    needs: prepare
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: watcher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Installer les dependances GPUI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: jerkmate
+
+      - name: Compiler les binaires Rust
+        working-directory: rust
+        run: cargo build --release -p checkmate-cli --bin checkmate --bin checkmate-ui
+
+      - name: Archive Linux
+        run: |
+          CHECKMATE_BRAND_LOGO_ASSET="$GITHUB_WORKSPACE/watcher/assets/jerkmate.png" \
+            bash packaging/build-linux.sh "${{ needs.prepare.outputs.version }}"
+          ls -lh dist/*.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jerkmate-linux
+          path: watcher/dist/JerkMate-linux-*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Installeur Windows JerkMate
+    needs: prepare
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: watcher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: jerkmate
+
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Construire l'installeur
+        shell: pwsh
+        run: |
+          $env:CHECKMATE_BRAND_ICON_ASSET = Join-Path $env:GITHUB_WORKSPACE "watcher\assets\jerkmate.ico"
+          ./packaging/build-windows.ps1 -Version "${{ needs.prepare.outputs.version }}"
+          Get-ChildItem "dist-installer/*.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jerkmate-windows
+          path: watcher/dist-installer/JerkMate-Setup-*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Ajouter a la release
+    needs: [prepare, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Publier les paquets JerkMate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.exe' \) -exec cp {} release-assets/ \;
+          ls -lh release-assets
+
+          # Les sommes de la release officielle restent valables : on remplace
+          # uniquement les lignes JerkMate puis on reuploade le fichier.
+          gh release download "$TAG" -p SHA256SUMS.txt -O SHA256SUMS.txt --clobber
+          grep -v -E '  JerkMate-(linux|Setup)-' SHA256SUMS.txt > SHA256SUMS.new || true
+
+          cd release-assets
+          sha256sum JerkMate-* >> ../SHA256SUMS.new
+          cd ..
+          mv SHA256SUMS.new SHA256SUMS.txt
+
+          gh release upload "$TAG" release-assets/* SHA256SUMS.txt --clobber
+
+          echo "Paquets JerkMate ajoutes a $TAG :"
+          grep -E '  JerkMate-(linux|Setup)-' SHA256SUMS.txt
