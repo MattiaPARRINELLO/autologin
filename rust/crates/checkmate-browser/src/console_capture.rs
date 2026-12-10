@@ -50,9 +50,20 @@ pub const INSTALL_JS: &str = "function() {
       return String(value);
     }
   };
-  const push = (level, text) => {
+  const push = (level, raw) => {
     state.total += 1;
-    if (state.entries.length >= __MAX_PAGE_ENTRIES__) return;
+    // Borner le texte avant de le garder en page : une erreur du widget ne doit
+    // pas transferer des chaines entieres avant le filtre cote Rust.
+    let text = String(raw == null ? '' : raw);
+    text = text.replace(/data:\\S+/g, 'data:<retire>');
+    if (text.length > __MAX_TEXT_CHARS__) {
+      text = text.slice(0, __MAX_TEXT_CHARS__) + '...';
+    }
+    // Garder les dernieres entrees : l'erreur qui explique un echec arrive
+    // souvent apres une rafale de `log`.
+    if (state.entries.length >= __MAX_PAGE_ENTRIES__) {
+      state.entries.shift();
+    }
     state.entries.push({
       at: Math.round((performance.now() - state.startedAt) * 10) / 10,
       level,
@@ -114,11 +125,11 @@ struct Buffer {
 
 impl Buffer {
     fn push(&mut self, entry: Entry) {
-        if self.entries.len() < MAX_ENTRIES {
-            self.entries.push(entry);
-        } else {
+        if self.entries.len() >= MAX_ENTRIES {
+            self.entries.remove(0);
             self.dropped += 1;
         }
+        self.entries.push(entry);
     }
 
     fn to_json(&self) -> Value {
@@ -148,6 +159,8 @@ pub struct ConsoleCapture {
     buffer: Arc<Mutex<Buffer>>,
     urls: Arc<Mutex<HashMap<String, String>>>,
     started: Instant,
+    /// Decalage entre l'origine CDP et le demarrage du script de page.
+    page_origin_ms: u64,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -158,10 +171,16 @@ impl ConsoleCapture {
             buffer: Arc::new(Mutex::new(Buffer::default())),
             urls: Arc::new(Mutex::new(HashMap::new())),
             started: Instant::now(),
+            page_origin_ms: 0,
             tasks: Vec::new(),
         };
-        let function = INSTALL_JS.replace("__MAX_PAGE_ENTRIES__", &MAX_PAGE_ENTRIES.to_string());
+        let function = INSTALL_JS
+            .replace("__MAX_PAGE_ENTRIES__", &MAX_PAGE_ENTRIES.to_string())
+            .replace("__MAX_TEXT_CHARS__", &MAX_TEXT_CHARS.to_string());
         let _ = session::evaluate(page, &function, Vec::new()).await;
+        // `started` precede le demarrage du script : sans ce decalage, les
+        // horodatages de page et de CDP ne partagent pas la meme origine.
+        capture.page_origin_ms = elapsed_ms(capture.started);
         let _ = page.execute(NetworkEnableParams::default()).await;
         capture.spawn_requests(page).await;
         capture
@@ -215,7 +234,7 @@ impl ConsoleCapture {
 
     /// Arrete la capture, relit la page et rend le journal borne.
     pub async fn finish(self, page: &Page) -> Value {
-        let from_page = collect_page(page).await;
+        let from_page = collect_page(page, self.page_origin_ms).await;
         for task in &self.tasks {
             task.abort();
         }
@@ -225,7 +244,14 @@ impl ConsoleCapture {
     }
 }
 
-async fn collect_page(page: &Page) -> Vec<Entry> {
+/// Entrees lues dans la page, avec le nombre d'entrees evincees cote page.
+#[derive(Debug, Default)]
+struct PageCapture {
+    entries: Vec<Entry>,
+    dropped: usize,
+}
+
+async fn collect_page(page: &Page, origin_ms: u64) -> PageCapture {
     let value = session::evaluate(page, COLLECT_JS, Vec::new())
         .await
         .unwrap_or(Value::Null);
@@ -233,23 +259,32 @@ async fn collect_page(page: &Page) -> Vec<Entry> {
         .as_str()
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
     else {
-        return Vec::new();
+        return PageCapture::default();
     };
-    state
-        .get("entries")
-        .and_then(Value::as_array)
-        .map_or_else(Vec::new, |entries| {
-            entries
+    let total = state.get("total").and_then(Value::as_u64).unwrap_or(0);
+    let mut capture = state.get("entries").and_then(Value::as_array).map_or_else(
+        PageCapture::default,
+        |entries| {
+            let entries: Vec<Entry> = entries
                 .iter()
                 .filter_map(|entry| {
                     Some(Entry {
-                        at_ms: relative_ms(entry.get("at")?)?,
+                        at_ms: relative_ms(entry.get("at")?)? + origin_ms,
                         level: entry.get("level")?.as_str()?.to_owned(),
                         text: sanitize(entry.get("text")?.as_str()?),
                     })
                 })
-                .collect()
-        })
+                .collect();
+            PageCapture {
+                entries,
+                dropped: 0,
+            }
+        },
+    );
+    capture.dropped = usize::try_from(total)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(capture.entries.len());
+    capture
 }
 
 /// Horodatage page en millisecondes, jamais negatif.
@@ -258,12 +293,15 @@ fn relative_ms(value: &Value) -> Option<u64> {
     Some(value.as_f64()?.max(0.0).round() as u64)
 }
 
-fn merge(cdp: Buffer, mut from_page: Vec<Entry>) -> Value {
+fn merge(cdp: Buffer, mut from_page: PageCapture) -> Value {
     let mut entries = cdp.entries;
-    entries.append(&mut from_page);
+    entries.append(&mut from_page.entries);
     entries.sort_by_key(|entry| entry.at_ms);
-    let dropped = cdp.dropped + entries.len().saturating_sub(MAX_ENTRIES);
-    entries.truncate(MAX_ENTRIES);
+    // Garder les evenements les plus recents : une erreur tardive explique
+    // souvent mieux un echec qu'une rafale de `log` au demarrage.
+    let excess = entries.len().saturating_sub(MAX_ENTRIES);
+    entries.drain(..excess);
+    let dropped = cdp.dropped + from_page.dropped + excess;
     Buffer { entries, dropped }.to_json()
 }
 
@@ -324,7 +362,7 @@ mod tests {
             json["entries"].as_array().expect("entrees").len(),
             MAX_ENTRIES
         );
-        assert_eq!(json["entries"][0]["text"], "entree 0");
+        assert_eq!(json["entries"][0]["text"], "entree 7");
     }
 
     #[test]
@@ -358,7 +396,13 @@ mod tests {
             level: "error".to_owned(),
             text: "widget casse".to_owned(),
         });
-        let json = merge(cdp, page);
+        let json = merge(
+            cdp,
+            PageCapture {
+                entries: page,
+                dropped: 0,
+            },
+        );
         let entries = json["entries"].as_array().expect("entrees");
         assert_eq!(entries.len(), 12);
         assert_eq!(entries[0]["level"], "log");
@@ -375,6 +419,39 @@ mod tests {
             "requestfailed",
             "unhandledrejection",
             "performance.now()",
+        ] {
+            assert!(INSTALL_JS.contains(line), "element absent : {line}");
+        }
+    }
+
+    #[test]
+    fn compte_les_entrees_evincees_cote_page() {
+        let entries: Vec<Entry> = (0..MAX_ENTRIES + 3)
+            .map(|index| Entry {
+                at_ms: u64::try_from(index).unwrap_or(0),
+                level: "log".to_owned(),
+                text: format!("page {index}"),
+            })
+            .collect();
+        let json = merge(
+            Buffer::default(),
+            PageCapture {
+                entries,
+                dropped: 120,
+            },
+        );
+        assert_eq!(json["kept"], MAX_ENTRIES);
+        assert_eq!(json["dropped"], 123);
+        assert_eq!(json["entries"][0]["text"], "page 3");
+    }
+
+    #[test]
+    fn borne_le_texte_avant_de_le_garder_en_page() {
+        for line in [
+            "__MAX_TEXT_CHARS__",
+            "slice(0, __MAX_TEXT_CHARS__)",
+            "state.entries.shift()",
+            "data:<retire>",
         ] {
             assert!(INSTALL_JS.contains(line), "element absent : {line}");
         }
