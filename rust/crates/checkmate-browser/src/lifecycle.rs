@@ -181,12 +181,17 @@ impl Lifecycle {
         let attempt = self.attempt.clone();
         self.spawn(async move {
             while let Some(event) = stream.next().await {
-                let kind = if event.target_id == target {
-                    "page"
-                } else {
-                    "cible"
-                };
-                record_close(&state, &attempt, kind, "Target.targetDestroyed", true);
+                // Seule la cible suivie cloture la tentative : la fermeture d'un
+                // autre onglet ne doit pas devenir la cause du releve.
+                let page_closed = event.target_id == target;
+                let kind = if page_closed { "page" } else { "cible" };
+                record_close(
+                    &state,
+                    &attempt,
+                    kind,
+                    "Target.targetDestroyed",
+                    page_closed,
+                );
             }
             // Le flux se termine quand le gestionnaire CDP s'arrete : le
             // navigateur s'est deconnecte, sans autre evenement possible.
@@ -386,43 +391,45 @@ fn record_close(
     source: &str,
     decisive: bool,
 ) {
-    let snapshot = with_diagnostic_lock(|| {
-        let mut state = lock(state);
-        if decisive && kind == "navigateur" {
-            state.browser_closed = true;
-        }
-        if decisive && kind == "page" {
-            state.page_closed = true;
-        }
-        if decisive && state.app_close_at.is_none() {
+    with_diagnostic_lock(|| {
+        let snapshot = {
+            let mut state = lock(state);
+            if decisive && kind == "navigateur" {
+                state.browser_closed = true;
+            }
+            if decisive && kind == "page" {
+                state.page_closed = true;
+            }
+            if decisive && state.app_close_at.is_none() {
+                let at = now_ms();
+                state.external_close_at.get_or_insert(at);
+            }
+            if decisive && state.closure_call.is_none() {
+                state.closure_call = state.current_call();
+            }
             let at = now_ms();
-            state.external_close_at.get_or_insert(at);
-        }
-        if decisive && state.closure_call.is_none() {
-            state.closure_call = state.current_call();
-        }
-        let at = now_ms();
-        let elapsed = state.elapsed();
-        let cause = state.cause().as_str();
-        let in_flight = state.running_call();
-        let last_call = state.last_call.clone();
-        push_close(
-            &mut state,
-            json!({
-                "kind": kind,
-                "source": source,
-                "at": at,
-                "elapsedMs": elapsed,
-                "cause": cause,
-                "decisive": decisive,
-                "inFlight": in_flight,
-                "lastCall": last_call
-            }),
-        );
-        snapshot(&state)
+            let elapsed = state.elapsed();
+            let cause = state.cause().as_str();
+            let in_flight = state.running_call();
+            let last_call = state.last_call.clone();
+            push_close(
+                &mut state,
+                json!({
+                    "kind": kind,
+                    "source": source,
+                    "at": at,
+                    "elapsedMs": elapsed,
+                    "cause": cause,
+                    "decisive": decisive,
+                    "inFlight": in_flight,
+                    "lastCall": last_call
+                }),
+            );
+            snapshot(&state)
+        };
+        write_report(attempt, &snapshot);
+        merge_diagnostic(attempt, &snapshot);
     });
-    write_report(attempt, &snapshot);
-    merge_diagnostic(attempt, &snapshot);
 }
 
 fn push_close(state: &mut State, event: Value) {
