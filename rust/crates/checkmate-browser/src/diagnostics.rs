@@ -259,16 +259,23 @@ impl Diagnostics {
     }
 
     fn prune(&self) {
-        let mut attempts = attempts(&self.directory);
-        attempts.sort_by(|left, right| right.cmp(left));
-        let mut kept_bytes = 0_u64;
-        for (index, attempt) in attempts.iter().enumerate() {
-            let size = directory_size(attempt);
-            if index >= MAX_ATTEMPTS || kept_bytes + size > MAX_ATTEMPT_BYTES {
-                let _ = std::fs::remove_dir_all(attempt);
-            } else {
-                kept_bytes += size;
-            }
+        prune_attempts(&self.directory);
+    }
+}
+
+/// Garde les cinq tentatives les plus recentes et borne leur taille totale.
+///
+/// Partagee avec le journal de vie, qui cree aussi des tentatives.
+pub(crate) fn prune_attempts(directory: &Path) {
+    let mut attempts = attempts(directory);
+    attempts.sort_by(|left, right| right.cmp(left));
+    let mut kept_bytes = 0_u64;
+    for (index, attempt) in attempts.iter().enumerate() {
+        let size = directory_size(attempt);
+        if index >= MAX_ATTEMPTS || kept_bytes + size > MAX_ATTEMPT_BYTES {
+            let _ = std::fs::remove_dir_all(attempt);
+        } else {
+            kept_bytes += size;
         }
     }
 }

@@ -73,12 +73,17 @@ struct InFlight {
 struct State {
     started_at: i64,
     started: Instant,
-    in_flight: Option<InFlight>,
+    /// Pile des appels en cours : un appel peut en contenir d'autres, et la fin
+    /// d'un enfant doit rendre la main a son parent.
+    in_flight: Vec<InFlight>,
     last_call: Option<String>,
     closure_call: Option<String>,
     spans: Vec<Value>,
     closes: Vec<Value>,
     app_close_at: Option<i64>,
+    /// Premiere fermeture decisive vue de l'exterieur, conservee meme quand
+    /// l'application demande ensuite la fermeture pour son propre nettoyage.
+    external_close_at: Option<i64>,
     page_closed: bool,
     browser_closed: bool,
 }
@@ -88,12 +93,13 @@ impl State {
         Self {
             started_at: now_ms(),
             started: Instant::now(),
-            in_flight: None,
+            in_flight: Vec::new(),
             last_call: None,
             closure_call: None,
             spans: Vec::new(),
             closes: Vec::new(),
             app_close_at: None,
+            external_close_at: None,
             page_closed: false,
             browser_closed: false,
         }
@@ -104,20 +110,26 @@ impl State {
     }
 
     fn cause(&self) -> Cause {
-        if self.app_close_at.is_some() {
-            Cause::Application
-        } else if self.page_closed || self.browser_closed {
+        if self.external_close_at.is_some() {
             Cause::Exterieure
+        } else if self.app_close_at.is_some() {
+            Cause::Application
         } else {
             Cause::Aucune
         }
     }
 
     fn current_call(&self) -> Option<String> {
-        match (&self.in_flight, &self.last_call) {
+        match (self.in_flight.last(), &self.last_call) {
             (Some(in_flight), _) => Some(in_flight.name.clone()),
             (None, last) => last.clone(),
         }
+    }
+
+    fn running_call(&self) -> Option<String> {
+        self.in_flight
+            .last()
+            .map(|in_flight| in_flight.name.clone())
     }
 }
 
@@ -231,7 +243,7 @@ impl Lifecycle {
     /// Declare le debut d'un appel instrumente.
     pub fn start(&self, name: &str) {
         let mut state = lock(&self.state);
-        state.in_flight = Some(InFlight {
+        state.in_flight.push(InFlight {
             name: name.to_owned(),
             started_at: now_ms(),
             since: Instant::now(),
@@ -240,16 +252,22 @@ impl Lifecycle {
     }
 
     /// Declare la fin d'un appel instrumente.
+    ///
+    /// Chaque appel garde son propre chronometre : terminer un enfant rend la
+    /// main au parent au lieu de vider la pile.
     pub fn end(&self, name: &str, outcome: &str) {
         let mut state = lock(&self.state);
-        let duration = state.in_flight.as_ref().map_or(0, |in_flight| {
+        let position = state
+            .in_flight
+            .iter()
+            .rposition(|in_flight| in_flight.name == name);
+        let finished = position.map(|index| state.in_flight.remove(index));
+        let duration = finished.as_ref().map_or(0, |in_flight| {
             u64::try_from(in_flight.since.elapsed().as_millis()).unwrap_or(u64::MAX)
         });
-        let started_at = state
-            .in_flight
+        let started_at = finished
             .as_ref()
             .map_or_else(now_ms, |in_flight| in_flight.started_at);
-        state.in_flight = None;
         state.last_call = Some(name.to_owned());
         if state.page_closed || state.browser_closed {
             state.closure_call.get_or_insert_with(|| name.to_owned());
@@ -297,7 +315,7 @@ impl Lifecycle {
         let at = now_ms();
         state.app_close_at = Some(at);
         let elapsed = state.elapsed();
-        let in_flight = state.in_flight.as_ref().map(|call| call.name.clone());
+        let in_flight = state.running_call();
         let last_call = state.last_call.clone();
         push_close(
             &mut state,
@@ -316,12 +334,14 @@ impl Lifecycle {
 
     /// Ecrit `lifecycle.json` et met a jour `diagnostic.json` s'il existe.
     pub fn flush(&self) {
-        let snapshot = {
-            let state = lock(&self.state);
-            snapshot(&state)
-        };
-        write_report(&self.attempt, &snapshot);
-        merge_diagnostic(&self.attempt, &snapshot);
+        with_diagnostic_lock(|| {
+            let snapshot = {
+                let state = lock(&self.state);
+                snapshot(&state)
+            };
+            write_report(&self.attempt, &snapshot);
+            merge_diagnostic(&self.attempt, &snapshot);
+        });
     }
 
     /// Arrete les taches d'ecoute puis produit le releve final.
@@ -366,7 +386,7 @@ fn record_close(
     source: &str,
     decisive: bool,
 ) {
-    let snapshot = {
+    let snapshot = with_diagnostic_lock(|| {
         let mut state = lock(state);
         if decisive && kind == "navigateur" {
             state.browser_closed = true;
@@ -374,13 +394,17 @@ fn record_close(
         if decisive && kind == "page" {
             state.page_closed = true;
         }
+        if decisive && state.app_close_at.is_none() {
+            let at = now_ms();
+            state.external_close_at.get_or_insert(at);
+        }
         if decisive && state.closure_call.is_none() {
             state.closure_call = state.current_call();
         }
         let at = now_ms();
         let elapsed = state.elapsed();
         let cause = state.cause().as_str();
-        let in_flight = state.in_flight.as_ref().map(|call| call.name.clone());
+        let in_flight = state.running_call();
         let last_call = state.last_call.clone();
         push_close(
             &mut state,
@@ -396,7 +420,7 @@ fn record_close(
             }),
         );
         snapshot(&state)
-    };
+    });
     write_report(attempt, &snapshot);
     merge_diagnostic(attempt, &snapshot);
 }
@@ -416,7 +440,7 @@ fn snapshot(state: &State) -> Value {
         "pageClosed": state.page_closed,
         "browserDisconnected": state.browser_closed,
         "appCloseRequested": state.app_close_at.is_some(),
-        "inFlight": state.in_flight.as_ref().map(|call| call.name.clone()),
+        "inFlight": state.running_call(),
         "lastCall": state.last_call.clone(),
         "closureCall": state.closure_call.clone(),
         "closes": state.closes,
@@ -435,6 +459,24 @@ fn write_report(attempt: &Path, value: &Value) {
         return;
     }
     let _ = std::fs::write(attempt.join("lifecycle.json"), &bytes);
+    // Une tentative creee pour le seul journal de vie ne passe pas par
+    // `Diagnostics::save()` : appliquer ici la meme purge que les diagnostics.
+    if let Some(directory) = attempt.parent() {
+        crate::diagnostics::prune_attempts(directory);
+    }
+}
+
+/// Verrou process qui serialise le releve et la fusion pour toutes les
+/// tentatives : deux ecouteurs CDP peuvent fermer la page au meme moment.
+static DIAGNOSTIC_LOCK: Mutex<()> = Mutex::new(());
+
+fn with_diagnostic_lock<T>(body: impl FnOnce() -> T) -> T {
+    let guard = DIAGNOSTIC_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let value = body();
+    drop(guard);
+    value
 }
 
 fn merge_diagnostic(attempt: &Path, value: &Value) {
@@ -478,8 +520,19 @@ mod tests {
         let mut state = State::new();
         assert_eq!(state.cause(), Cause::Aucune);
         state.page_closed = true;
+        state.external_close_at = Some(now_ms());
         assert_eq!(state.cause(), Cause::Exterieure);
         state.app_close_at = Some(now_ms());
+        assert_eq!(state.cause(), Cause::Exterieure);
+    }
+
+    #[test]
+    fn une_fermeture_application_seule_reste_application() {
+        let mut state = State::new();
+        state.app_close_at = Some(now_ms());
+        assert_eq!(state.cause(), Cause::Application);
+        state.page_closed = true;
+        state.browser_closed = true;
         assert_eq!(state.cause(), Cause::Application);
     }
 
@@ -496,7 +549,7 @@ mod tests {
     #[test]
     fn retient_l_appel_en_cours_a_la_fermeture() {
         let mut state = State::new();
-        state.in_flight = Some(InFlight {
+        state.in_flight.push(InFlight {
             name: "verification apres rafraichissement".to_owned(),
             started_at: now_ms(),
             since: Instant::now(),
@@ -505,6 +558,26 @@ mod tests {
             state.current_call().as_deref(),
             Some("verification apres rafraichissement")
         );
+    }
+
+    #[test]
+    fn retablit_le_parent_a_la_fin_d_un_enfant() {
+        let state = Arc::new(Mutex::new(State::new()));
+        let lifecycle = Lifecycle {
+            state: state.clone(),
+            attempt: Arc::new(PathBuf::from("/tmp/checkmate-test")),
+            tasks: Mutex::new(Vec::new()),
+        };
+        lifecycle.start("trace");
+        lifecycle.start("trace partiel");
+        lifecycle.end("trace partiel", "ok");
+        assert_eq!(
+            lock(&state).running_call().as_deref(),
+            Some("trace"),
+            "la fin d'un enfant doit rendre la main au parent"
+        );
+        lifecycle.end("trace", "ok");
+        assert!(lock(&state).running_call().is_none());
     }
 
     #[test]
