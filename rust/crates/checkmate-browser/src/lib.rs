@@ -18,6 +18,7 @@ pub mod download;
 pub mod error;
 pub mod input_events;
 pub mod launch;
+pub mod lifecycle;
 pub mod overlay;
 pub mod sampling;
 pub mod session;
