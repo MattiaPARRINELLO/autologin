@@ -210,6 +210,16 @@ impl Diagnostics {
         }
     }
 
+    /// Ajoute la couverture mesuree a l'etape qui vient d'etre enregistree.
+    pub fn set_coverage(&mut self, coverage: Option<f64>) {
+        if let Some(step) = self.payload["steps"]
+            .as_array_mut()
+            .and_then(|steps| steps.last_mut())
+        {
+            step["coverage"] = coverage.map_or(Value::Null, |value| json!(value));
+        }
+    }
+
     /// Ecrit les fichiers, borne leur taille et purge les vieilles tentatives.
     pub async fn save(&mut self, canvas: &Element, page: &Page) {
         if std::fs::create_dir_all(&self.attempt).is_err() {
@@ -383,6 +393,16 @@ mod tests {
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[1]["count"], 9);
         assert_eq!(diagnostics.payload["sampling"]["drawMs"], 160);
+    }
+
+    #[test]
+    fn ecrit_la_couverture_sur_la_derniere_etape() {
+        let mut diagnostics = Diagnostics::new(Path::new("/tmp/diagnostics"));
+        diagnostics.payload["steps"] = json!([{"label": "trace direct"}]);
+        diagnostics.set_coverage(Some(0.42));
+        assert_eq!(diagnostics.payload["steps"][0]["coverage"], json!(0.42));
+        diagnostics.set_coverage(None);
+        assert!(diagnostics.payload["steps"][0]["coverage"].is_null());
     }
 
     #[test]

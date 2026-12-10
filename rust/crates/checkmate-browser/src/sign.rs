@@ -620,6 +620,7 @@ async fn draw_checked(
         .await?;
     let coverage = ink.map(|ink| ink.coverage(reference));
     diagnostics.add_step("trace direct", canvas, ink).await;
+    diagnostics.set_coverage(coverage);
     if accepted(ink, coverage, threshold) {
         overlay::progress(page, 1.0).await?;
         return Ok(());
@@ -664,6 +665,7 @@ async fn draw_checked(
         .await?;
     let coverage = ink.map(|ink| ink.coverage(reference));
     diagnostics.add_step("rejeu souris", canvas, ink).await;
+    diagnostics.set_coverage(coverage);
     overlay::progress(page, 1.0).await?;
     if !accepted(ink, coverage, threshold) {
         return Err(BrowserError::new(rejection(ink, coverage, threshold)));
