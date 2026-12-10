@@ -499,6 +499,7 @@ async fn draw_checked(
     );
     trace::snapshot(canvas).await?;
     trace::draw_dom(canvas, &coordinates).await?;
+    record_samples(canvas, diagnostics).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let ink = trace::diff(canvas).await?;
     diagnostics.add_step("trace direct", canvas, ink).await;
@@ -516,9 +517,12 @@ async fn draw_checked(
             frame.height,
             options.config.signature.padding_ratio,
         );
-        trace::draw_mouse(page, &frame, &coordinates).await?;
+        let (samples, stats) =
+            trace::draw_mouse_sampled(page, canvas, &frame, &coordinates).await?;
+        diagnostics.set_samples(&samples, Some(stats));
     } else {
         trace::draw_dom(canvas, &coordinates).await?;
+        record_samples(canvas, diagnostics).await;
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     let ink = trace::diff(canvas).await?;
@@ -530,6 +534,13 @@ async fn draw_checked(
         ));
     }
     Ok(())
+}
+
+/// Relit les echantillons d'encre que le trace DOM a consignes.
+async fn record_samples(canvas: &Element, diagnostics: &mut Diagnostics) {
+    let samples = trace::samples(canvas).await.unwrap_or_default();
+    let stats = trace::sampling(canvas).await.ok().flatten();
+    diagnostics.set_samples(&samples, stats);
 }
 
 async fn verify_after_reload(page: &Page, options: &SignOptions) -> Result<(), BrowserError> {
