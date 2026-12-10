@@ -16,6 +16,7 @@ use chromiumoxide::page::Page;
 use serde_json::json;
 
 use crate::confirm;
+use crate::console_capture::ConsoleCapture;
 use crate::diagnostics::Diagnostics;
 use crate::download;
 use crate::error::{BrowserError, SignError, is_closed};
@@ -401,8 +402,10 @@ async fn sign_canvas(
     let mut diagnostics = Diagnostics::new(&options.diagnostics_dir);
     diagnostics.begin(&canvas).await;
     input_events::install(&canvas).await;
+    let capture = ConsoleCapture::start(page).await;
     let drawn = draw_signature(session, &canvas, &frame, options, points, &mut diagnostics).await;
     diagnostics.set_section("inputEvents", input_events::collect(&canvas).await);
+    diagnostics.set_section("consoleEvents", capture.finish(page).await);
     diagnostics.save(&canvas, page).await;
     drawn?;
     tokio::time::sleep(Duration::from_millis(500)).await;

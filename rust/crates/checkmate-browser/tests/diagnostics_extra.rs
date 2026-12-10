@@ -1,8 +1,9 @@
 //! Diagnostics d'entree et de console pendant la signature.
 //!
 //! `CHECKMATE_CHROMIUM_TEST=1` active ces tests, comme `sign_emulator.rs`.
-//! L'emulateur est lance avec la variante `trusted-pointer-only` pour obtenir
-//! un pointeur CDP physique en plus des evenements DOM rejoues.
+//! L'emulateur est lance avec une variante dediee : `faulty-widget` pour une
+//! erreur JavaScript pendant le trace, `trusted-pointer-only` pour obtenir un
+//! pointeur CDP physique en plus des evenements DOM rejoues.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -108,6 +109,51 @@ fn latest_diagnostic(directory: &Path) -> Value {
     let attempt = attempts.last().expect("tentative");
     let text = std::fs::read_to_string(attempt.join("diagnostic.json")).expect("diagnostic");
     serde_json::from_str(&text).expect("json")
+}
+
+#[tokio::test]
+async fn capture_les_erreurs_quand_la_signature_echoue() {
+    let Some(executable) = executable() else {
+        return;
+    };
+    let emulator = start_emulator("faulty-widget trusted-pointer-only");
+    open_attendance(&emulator.base);
+    let directory = std::env::temp_dir().join(format!(
+        "checkmate-diagnostics-errors-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("dossier");
+    let options = options(&emulator.base, &directory, &executable);
+    let outcome = sign::sign(&options).await;
+    assert!(
+        outcome.is_err(),
+        "le widget casse doit faire echouer la signature"
+    );
+
+    let diagnostic = latest_diagnostic(&options.diagnostics_dir);
+    let capture = &diagnostic["consoleEvents"];
+    assert!(
+        capture["kept"].as_u64().unwrap_or(0) >= 2,
+        "capture : {capture:?}"
+    );
+    let entries = capture["entries"].as_array().expect("entrees");
+    let levels: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry["level"].as_str())
+        .collect();
+    assert!(levels.contains(&"error"), "niveaux : {levels:?}");
+    assert!(levels.contains(&"exception"), "niveaux : {levels:?}");
+    assert!(
+        levels.contains(&"requestfailed"),
+        "requete echouee absente : {levels:?}"
+    );
+    let text = serde_json::to_string(&diagnostic).expect("json");
+    assert!(!text.contains("AAAAAAAA"), "data URL non retiree");
+    assert!(text.contains("data:<retire>"));
+    assert!(text.contains("widget casse pendant le trace"));
+    assert!(text.len() as u64 <= checkmate_browser::diagnostics::MAX_FILE_BYTES);
+    let _ = std::fs::remove_dir_all(&directory);
 }
 
 #[tokio::test]

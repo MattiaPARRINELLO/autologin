@@ -11,6 +11,7 @@
 //! n'apparait jamais dans un message d'erreur ou dans un journal.
 
 pub mod confirm;
+pub mod console_capture;
 pub mod diagnostics;
 pub mod download;
 pub mod error;
