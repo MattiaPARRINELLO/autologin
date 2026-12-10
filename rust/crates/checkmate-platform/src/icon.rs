@@ -11,9 +11,11 @@ pub const ICON_SIZE: u32 = 64;
 
 /// Logo partage avec le README et les installeurs.
 const LOGO_CHECKMATE: &[u8] = include_bytes!("../../../../watcher/assets/checkmate.png");
-const LOGO_JERKMATE: &[u8] = include_bytes!("../../../../watcher/assets/jerkmate.png");
+/// Glyphe dedie a la tray : disque clair et lettres blanches pleines, lisibles
+/// a 16 px. Le logo MLG detaille reste reserve a la fenetre.
+const LOGO_JERKMATE_TRAY: &[u8] = include_bytes!("../../../../watcher/assets/jerkmate-tray.png");
 const LOGO_PNG: &[u8] = if checkmate_core::brand::ALTERNATE {
-    LOGO_JERKMATE
+    LOGO_JERKMATE_TRAY
 } else {
     LOGO_CHECKMATE
 };
