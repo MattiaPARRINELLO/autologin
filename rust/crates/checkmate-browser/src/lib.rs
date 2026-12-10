@@ -10,6 +10,7 @@
 //! diagnostic et, si elle existe, la valeur du cookie `PHPSESSID`. Cette valeur
 //! n'apparait jamais dans un message d'erreur ou dans un journal.
 
+pub mod canvas_lifecycle;
 pub mod confirm;
 pub mod console_capture;
 pub mod diagnostics;
@@ -17,6 +18,7 @@ pub mod download;
 pub mod error;
 pub mod input_events;
 pub mod launch;
+pub mod lifecycle;
 pub mod overlay;
 pub mod sampling;
 pub mod session;

@@ -125,6 +125,10 @@ et les prérequis sont dans
   site : l'encre qui redescend trahit un canvas effacé, celle qui plafonne tôt
   un canvas qui n'accepte plus les événements, et un saut un point de départ
   déplacé.
+  `canvasLife` relève les effacements, les remplacements et les dimensions du
+  canvas. `lifecycle`, aussi écrit dans `lifecycle.json` dès l'événement,
+  horodate les fermetures de page, de contexte et de navigateur et les attribue
+  à l'application ou à une action extérieure.
 
 ## État et déduplication
 
