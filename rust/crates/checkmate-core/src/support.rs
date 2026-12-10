@@ -11,7 +11,7 @@
 /// confirmations multilignes : le paquet du 4 decembre s'arretait au
 /// 30 novembre avec 400 lignes.
 pub const MAX_LOG_LINES: usize = 3000;
-/// Taille maximale de l'extrait de journal joint.
+/// Taille maximale de `logs.txt`, saut de ligne final compris.
 ///
 /// Le plafond de 512 Kio borne la place des logs dans l'archive, meme quand
 /// les six fichiers de rotation sont presque pleins.
@@ -65,21 +65,22 @@ pub fn log_tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(MAX_LOG_LINES);
     let selected = lines[start..].join("\n");
-    bound_bytes(&redact(&selected))
+    // L'archive ajoute un saut de ligne final : le reserver dans le plafond.
+    bound_bytes(&redact(&selected), MAX_LOG_BYTES.saturating_sub(1))
 }
 
 /// Garde les dernieres lignes completes sous le plafond d'octets.
 ///
 /// Le plafond s'applique au texte deja redige : une ligne courte avant
 /// redaction peut devenir plus longue (`passwd` vers `[ligne masquee]`).
-fn bound_bytes(text: &str) -> String {
-    if text.len() <= MAX_LOG_BYTES {
+fn bound_bytes(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
         return text.to_owned();
     }
     let mut kept: Vec<&str> = Vec::new();
     let mut bytes = 0;
     for line in text.split_inclusive('\n').rev() {
-        if bytes + line.len() > MAX_LOG_BYTES {
+        if bytes + line.len() > limit {
             break;
         }
         bytes += line.len();
@@ -129,7 +130,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let tail = log_tail(&text);
-        assert!(tail.len() <= MAX_LOG_BYTES);
+        assert!(tail.len() < MAX_LOG_BYTES);
         assert!(tail.ends_with(&format!("ligne {} {filler}", MAX_LOG_LINES - 1)));
     }
 

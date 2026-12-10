@@ -301,6 +301,23 @@ mod tests {
     }
 
     #[test]
+    fn logs_txt_inclut_le_saut_de_ligne_dans_la_limite() {
+        let limit = checkmate_core::support::MAX_LOG_BYTES;
+        let directory =
+            std::env::temp_dir().join(format!("checkmate-support-limit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("dossier");
+        let log = directory.join("checkmate-watcher.log");
+        fs::write(&log, "a".repeat(limit)).expect("journal");
+        let excerpt = read_log_excerpt(&log);
+        assert!(
+            excerpt.len() < limit,
+            "logs.txt doit rester sous {limit} octets"
+        );
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn archive_sans_secret_et_liste_blanche() {
         let directory =
             std::env::temp_dir().join(format!("checkmate-support-{}", std::process::id()));
