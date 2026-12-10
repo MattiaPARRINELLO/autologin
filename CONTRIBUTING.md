@@ -436,6 +436,38 @@ reste optionnel et utilise ses propres variables et secrets documentes dans
 
 Aucun tag ni aucune release ne doit etre cree sans validation humaine.
 
+## Variante JerkMate
+
+Une variante prank, `JerkMate`, se compile depuis la meme source avec une autre
+marque et une palette MLG. Elle ne change ni le comportement, ni le planning, ni
+les chemins de configuration : seuls le nom affiche, le logo, les couleurs, le
+titre des fenetres et le prefixe des paquets different.
+
+- Variables de compilation : `CHECKMATE_BRAND_NAME`,
+  `CHECKMATE_BRAND_DISTRIBUTION` et `CHECKMATE_BRAND_ALTERNATE=1`.
+  Sans ces variables, le binaire reste CheckMate.
+- Workflow `.github/workflows/jerkmate.yml` : declenche par
+  `workflow_run` a la fin de `Release`. Il recompile les memes binaires, ajoute
+  `JerkMate-linux-*` et `JerkMate-Setup-*` a la release, puis met a jour
+  `SHA256SUMS.txt`. Le tir de release normal n'est pas modifie.
+- Mises a jour : le prefixe d'asset suit `CHECKMATE_BRAND_DISTRIBUTION`, donc
+  une installation JerkMate ne telecharge que les paquets JerkMate de la meme
+  release et reste a jour sans intervention.
+- Recompilation locale :
+
+```bash
+cd watcher
+CHECKMATE_BRAND_NAME=JerkMate \
+CHECKMATE_BRAND_DISTRIBUTION=JerkMate \
+CHECKMATE_BRAND_ALTERNATE=1 \
+CHECKMATE_BRAND_LOGO_ASSET="$PWD/assets/jerkmate.png" \
+bash packaging/build-linux.sh
+```
+
+Le declencheur `release` ne convient pas : une release creee avec le
+`GITHUB_TOKEN` ne declenche aucun workflow. C'est pourquoi la variante part de
+la fin de `Release` (`workflow_run`).
+
 ## Procedure de stabilisation beta vers main
 
 1. Verifier la CI et la validation Windows sur `beta`.
