@@ -119,7 +119,12 @@ et les prérequis sont dans
 - **Diagnostics** : `diagnostics/signature-AAAAMMJJ-HHMMSS-micro/` contient
   `diagnostic.json`, `canvas.png` et `page.png`. Le JSON ne contient ni cookie,
   ni mot de passe, ni valeur du champ caché. Seules les cinq dernières
-  tentatives sont conservées.
+  tentatives sont conservées. `samples[]` garde l'encre relevée pendant le
+  rejeu, au moins tous les dix points et vingt relevés au plus, avec la
+  progression, le nombre de pixels, l'emprise et la longueur du champ caché du
+  site : l'encre qui redescend trahit un canvas effacé, celle qui plafonne tôt
+  un canvas qui n'accepte plus les événements, et un saut un point de départ
+  déplacé.
 
 ## État et déduplication
 
