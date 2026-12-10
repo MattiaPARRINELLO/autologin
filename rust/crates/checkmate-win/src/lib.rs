@@ -9,7 +9,7 @@
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{GetLastError, HWND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
 };
 
 /// Rectangle en pixels physiques, coin superieur gauche inclus.
@@ -33,7 +33,7 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<isize, String> {
     let RawWindowHandle::Win32(raw) = handle.as_raw() else {
         return Err("handle natif non Win32".to_owned());
     };
-    Ok(raw.hwnd.get() as isize)
+    Ok(raw.hwnd.get())
 }
 
 /// Pose une fenetre deja creee au-dessus des autres, a ce rectangle.
