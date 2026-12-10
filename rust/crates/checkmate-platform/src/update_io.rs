@@ -14,7 +14,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use checkmate_core::config::Config;
-use checkmate_core::policy::update_policy;
+use checkmate_core::policy::update_policy_for;
 use checkmate_core::updates::{self, CHECKSUMS_NAME, Release, USER_AGENT};
 use sha2::{Digest, Sha256};
 
@@ -291,7 +291,12 @@ pub fn prepare(
     cache_path: &Path,
 ) -> Result<(Release, PathBuf), UpdateError> {
     let releases = releases(client, cache_path)?;
-    let policy = update_policy(checkmate_core::VERSION, &config.updates.channel, &releases);
+    let policy = update_policy_for(
+        checkmate_core::VERSION,
+        &config.updates.channel,
+        &releases,
+        crate::target(),
+    );
     let release = policy.install_target().cloned().ok_or_else(|| {
         UpdateError(format!(
             "CheckMate {} est déjà à jour",

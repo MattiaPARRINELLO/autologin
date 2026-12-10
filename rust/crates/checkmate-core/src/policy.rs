@@ -81,6 +81,46 @@ pub fn update_policy(current: &str, channel: &str, releases: &[Release]) -> Upda
     }
 }
 
+/// Calcule la politique en ignorant les releases sans paquet pour la
+/// distribution compilee.
+///
+/// La variante alternative ne doit jamais bloquer sur une version obligatoire
+/// ni cibler une migration dont le paquet n'est pas encore publie. La release
+/// officielle garde exactement le comportement de `update_policy`.
+#[must_use]
+pub fn update_policy_for(
+    current: &str,
+    channel: &str,
+    releases: &[Release],
+    platform: &str,
+) -> UpdatePolicy {
+    update_policy_ready(
+        current,
+        channel,
+        releases,
+        platform,
+        crate::brand::ALTERNATE,
+    )
+}
+
+fn update_policy_ready(
+    current: &str,
+    channel: &str,
+    releases: &[Release],
+    platform: &str,
+    alternate: bool,
+) -> UpdatePolicy {
+    let mut policy = update_policy(current, channel, releases);
+    if !alternate {
+        return policy;
+    }
+    let keep = |release: &Release| crate::updates::platform_asset(release, platform).is_some();
+    policy.latest = policy.latest.filter(keep);
+    policy.required = policy.required.filter(keep);
+    policy.migration = policy.migration.filter(keep);
+    policy
+}
+
 /// Met a jour si une version plus recente existe.
 #[must_use]
 pub fn check_for_update(current: &str, channel: &str, releases: &[Release]) -> Option<Release> {
@@ -138,6 +178,51 @@ mod tests {
             Some("watcher-v0.7.0-beta.1")
         );
         assert!(policy.blocks_startup());
+    }
+
+    fn package(name: &str) -> Asset {
+        Asset {
+            name: name.to_owned(),
+            url: format!("https://example.com/{name}"),
+            size: 1,
+        }
+    }
+
+    #[test]
+    fn la_variante_ignore_une_obligation_sans_paquet() {
+        let mut required = release("watcher-v1.0.0", false);
+        required.required_reason = Some("securite".to_owned());
+        required.markers_declared = true;
+
+        let policy = update_policy_ready("0.9.0", "stable", &[required.clone()], "linux", true);
+        assert!(policy.required.is_none());
+        assert!(!policy.blocks_startup());
+
+        required.assets = vec![package("CheckMate-linux-1.0.0.tar.gz")];
+        let policy = update_policy_ready("0.9.0", "stable", &[required], "linux", true);
+        assert!(policy.required.is_some());
+        assert!(policy.blocks_startup());
+    }
+
+    #[test]
+    fn la_variante_ignore_une_migration_sans_paquet() {
+        let mut migration = release("watcher-v0.9.1", false);
+        migration.migration_reason = Some("format v2".to_owned());
+        migration.markers_declared = true;
+        let latest = release("watcher-v1.0.0", false);
+
+        let policy = update_policy_ready(
+            "0.9.0",
+            "stable",
+            &[migration.clone(), latest.clone()],
+            "linux",
+            true,
+        );
+        assert!(policy.migration.is_none());
+
+        migration.assets = vec![package("CheckMate-linux-0.9.1.tar.gz")];
+        let policy = update_policy_ready("0.9.0", "stable", &[migration, latest], "linux", true);
+        assert!(policy.migration.is_some());
     }
 
     #[test]

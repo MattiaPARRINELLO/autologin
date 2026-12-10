@@ -115,8 +115,12 @@ impl BackgroundTasks {
             self.next_update = Instant::now() + Duration::from_hours(1);
             return;
         };
-        let policy =
-            policy::update_policy(checkmate_core::VERSION, &config.updates.channel, &releases);
+        let policy = policy::update_policy_for(
+            checkmate_core::VERSION,
+            &config.updates.channel,
+            &releases,
+            crate::target(),
+        );
         let Some(target) = policy.install_target() else {
             self.next_update = Instant::now() + UPDATE_INTERVAL;
             return;
@@ -806,7 +810,13 @@ fn required_release(config: &Config) -> Option<Release> {
     }
     let client = Http::default_client();
     let releases = releases_io::releases(&client, &paths::default_releases_cache_file()).ok()?;
-    policy::update_policy(checkmate_core::VERSION, &config.updates.channel, &releases).required
+    policy::update_policy_for(
+        checkmate_core::VERSION,
+        &config.updates.channel,
+        &releases,
+        crate::target(),
+    )
+    .required
 }
 
 fn pause(config: &Config, state: &StateStore) -> Option<engine::Pause> {
