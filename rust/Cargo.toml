@@ -5,6 +5,7 @@ members = [
   "crates/checkmate-browser",
   "crates/checkmate-platform",
   "crates/checkmate-ui",
+  "crates/checkmate-win",
   "crates/checkmate-cli",
 ]
 
@@ -63,10 +64,7 @@ futures = "=0.3.34"
 base64 = "=0.22.1"
 
 [workspace.lints.rust]
-# `deny` et non `forbid` : les appels Win32 sans API sure (mise au premier
-# plan de la popup de signature) exigent une exception locale et documentee
-# par `#[allow(unsafe_code, reason = ...)]`. Aucun autre unsafe n'est admis.
-unsafe_code = "deny"
+unsafe_code = "forbid"
 unused_must_use = "deny"
 
 [workspace.lints.clippy]

@@ -1,0 +1,23 @@
+[package]
+name = "checkmate-win"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Appels Win32 isoles pour l'interface native"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "=0.6.2"
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Hors heritage du workspace : seule cette crate admet un `unsafe` local et
+# documente, pour les appels Win32 sans API sure. Les autres crates gardent
+# `unsafe_code = "forbid"`.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"

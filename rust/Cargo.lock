@@ -1102,12 +1102,20 @@ version = "1.0.1"
 dependencies = [
  "checkmate-core",
  "checkmate-platform",
+ "checkmate-win",
  "gpui",
  "image",
  "serde",
  "serde_json",
  "time",
  "ureq",
+]
+
+[[package]]
+name = "checkmate-win"
+version = "1.0.1"
+dependencies = [
+ "raw-window-handle",
  "windows-sys 0.61.2",
 ]
 
