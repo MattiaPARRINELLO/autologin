@@ -108,8 +108,8 @@ ni d'un serveur local de configuration.
   enregistrée. Si le canvas n'en a retenu qu'une partie, sous le seuil
   `min_coverage`, le tracé est rejoué une fois. S'il reste trop incomplet,
   CheckMate refuse de valider un arc et te demande de réessayer. Le seuil se
-  règle dans `[signature]` avec `min_coverage` : `0,6` par défaut, entre `0,1` et
-  `1,0`. Plus il est haut, plus CheckMate est strict, au risque de refuser une
+  règle dans `[signature]` avec `min_coverage` : `0.6` par défaut, entre `0.1` et
+  `1.0`. Plus il est haut, plus CheckMate est strict, au risque de refuser une
   signature pourtant correcte et de forcer une nouvelle tentative.
 - Dès que la signature démarre, une petite fenêtre sans barre de titre passe au
   premier plan et affiche l'attente sans voler le clavier. Elle s'ouvre même si
