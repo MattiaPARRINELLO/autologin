@@ -14,6 +14,7 @@ pub mod confirm;
 pub mod diagnostics;
 pub mod download;
 pub mod error;
+pub mod input_events;
 pub mod launch;
 pub mod overlay;
 pub mod sampling;

@@ -37,8 +37,15 @@ HTTP_COOKIE_NAME = "PHPSESSID"
 SLOW_ANIMATION = "slow-animation"
 MOUSE_EVENTS_ONLY = "mouse-events-only"
 CANVAS_CLEARS_MIDWAY = "canvas-clears-midway"
+TRUSTED_POINTER_ONLY = "trusted-pointer-only"
 CESAR_HTTP = "cesar-http"
-VARIANT_CHOICES = (SLOW_ANIMATION, MOUSE_EVENTS_ONLY, CANVAS_CLEARS_MIDWAY, CESAR_HTTP)
+VARIANT_CHOICES = (
+    SLOW_ANIMATION,
+    MOUSE_EVENTS_ONLY,
+    CANVAS_CLEARS_MIDWAY,
+    TRUSTED_POINTER_ONLY,
+    CESAR_HTTP,
+)
 # Nombre de mouvements avant d'effacer le canvas, pour reproduire un site qui
 # vide le trace en cours de signature. Choisi pour tomber vers le milieu d'une
 # signature d'une soixantaine de points.
@@ -321,6 +328,13 @@ CANVAS_WIRING = {
 def canvas_wiring(variants: frozenset[str]) -> str:
     move = "mousemove" if MOUSE_EVENTS_ONLY in variants else "pointermove"
     base = CANVAS_WIRING["mouse" if MOUSE_EVENTS_ONLY in variants else "pointer"]
+    if TRUSTED_POINTER_ONLY in variants:
+        # Le site refuse les evenements DOM rejoues, comme certains widgets :
+        # seul un pointeur CDP `isTrusted` declenche le trace.
+        base = base.replace(
+            "(event) => {",
+            "(event) => {\n      if (!event.isTrusted) return;",
+        )
     if CANVAS_CLEARS_MIDWAY not in variants:
         return base
     # Efface le canvas au milieu du trace puis repart d'un chemin vide, comme
@@ -949,7 +963,8 @@ VARIANT_HELP = (
     "variante de comportement, repetable : slow-animation anime "
     "lentement la modale de signature, mouse-events-only fait ignorer "
     "les evenements pointer par le canvas, canvas-clears-midway efface "
-    "le trace au milieu du rejeu. Le comportement CESAR reel "
+    "le trace au milieu du rejeu, trusted-pointer-only refuse les "
+    "evenements DOM rejoues. Le comportement CESAR reel "
     "(jeton CSRF, champs _username/_password, cookie PHPSESSID, etape "
     "CVEC, calendrier) est desormais actif par defaut ; cesar-http est "
     "conserve pour compatibilite"

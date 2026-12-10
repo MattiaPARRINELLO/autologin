@@ -19,6 +19,7 @@ use crate::confirm;
 use crate::diagnostics::Diagnostics;
 use crate::download;
 use crate::error::{BrowserError, SignError, is_closed};
+use crate::input_events;
 use crate::launch::{BrowserSession, LaunchOptions};
 use crate::overlay;
 use crate::session;
@@ -399,8 +400,11 @@ async fn sign_canvas(
     }
     let mut diagnostics = Diagnostics::new(&options.diagnostics_dir);
     diagnostics.begin(&canvas).await;
-    draw_signature(session, &canvas, &frame, options, points, &mut diagnostics).await?;
+    input_events::install(&canvas).await;
+    let drawn = draw_signature(session, &canvas, &frame, options, points, &mut diagnostics).await;
+    diagnostics.set_section("inputEvents", input_events::collect(&canvas).await);
     diagnostics.save(&canvas, page).await;
+    drawn?;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let previous = confirm::confirmation_text(page, &options.config.selectors.confirmation).await?;
     let save_selector =
