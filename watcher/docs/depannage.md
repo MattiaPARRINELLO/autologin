@@ -233,6 +233,8 @@ signature :
   illisible.
 
 C'est ce qu'il faut pour reproduire un cas où la signature part de travers.
+Sur Unix, l'archive est créée en lecture réservée au propriétaire ; elle ne
+devient partageable que lorsque tu l'envoies toi-même.
 
 Envoie aussi la sortie de `self-test`.
 
