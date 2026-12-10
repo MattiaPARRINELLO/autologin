@@ -11,6 +11,12 @@ if (-not $Version) {
     $Version = (Get-Content (Join-Path $Repo "VERSION") -Raw).Trim()
 }
 
+# Variante de marque : aucune variable definie pour la release officielle.
+$BrandName = if ($env:CHECKMATE_BRAND_NAME) { $env:CHECKMATE_BRAND_NAME } else { "CheckMate" }
+$Distribution = if ($env:CHECKMATE_BRAND_DISTRIBUTION) { $env:CHECKMATE_BRAND_DISTRIBUTION } else { "CheckMate" }
+$BrandIcon = if ($env:CHECKMATE_BRAND_ICON_ASSET) { $env:CHECKMATE_BRAND_ICON_ASSET } else { Join-Path $Root "assets\checkmate.ico" }
+$SetupIcon = if ($env:CHECKMATE_BRAND_ICON_ASSET) { Split-Path $env:CHECKMATE_BRAND_ICON_ASSET -Leaf } else { "checkmate.ico" }
+
 Write-Host "Compilation des binaires Rust ($Version)" -ForegroundColor Cyan
 cargo build --manifest-path (Join-Path $Repo "rust\Cargo.toml") --release -p checkmate-cli --bin checkmate --bin checkmate-ui --bin checkmate-watcher
 if ($LASTEXITCODE -ne 0) {
@@ -18,7 +24,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $release = Join-Path $Repo "rust\target\release"
-$stage = Join-Path $Root "dist\CheckMate"
+$stage = Join-Path $Root "dist\$Distribution"
 if (Test-Path $stage) {
     Remove-Item -Recurse -Force $stage
 }
@@ -28,7 +34,7 @@ $files = @(
     @{ Source = (Join-Path $release "checkmate.exe"); Dest = "checkmate.exe" },
     @{ Source = (Join-Path $release "checkmate-watcher.exe"); Dest = "checkmate-watcher.exe" },
     @{ Source = (Join-Path $release "checkmate-ui.exe"); Dest = "checkmate-ui.exe" },
-    @{ Source = (Join-Path $Root "assets\checkmate.ico"); Dest = "checkmate.ico" },
+    @{ Source = $BrandIcon; Dest = "checkmate.ico" },
     @{ Source = (Join-Path $Root "LICENSE"); Dest = "LICENSE" },
     @{
         Source = (Join-Path $Repo "rust\crates\checkmate-ui\assets\fonts\Geist-OFL.txt")
@@ -71,7 +77,7 @@ if (-not $iscc) {
     throw "Inno Setup introuvable. Installe-le avec : choco install innosetup"
 }
 
-& $iscc "/DMyAppVersion=$Version" "packaging\checkmate.iss"
+& $iscc "/DMyAppVersion=$Version" "/DMyAppName=$BrandName" "/DMyAppDistribution=$Distribution" "/DMyAppIcon=$SetupIcon" "packaging\checkmate.iss"
 if ($LASTEXITCODE -ne 0) {
     throw "compilation de l'installeur echouee"
 }
