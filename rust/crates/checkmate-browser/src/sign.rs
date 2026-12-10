@@ -559,6 +559,8 @@ async fn click_save_again(page: &Page, options: &SignOptions) -> bool {
     click_save(&element).await.is_ok()
 }
 
+// Le suivi de vie et l'etat de confirmation s'ajoutent aux entrees du trace.
+#[allow(clippy::too_many_arguments)]
 async fn draw_signature(
     session: &BrowserSession,
     canvas: &Element,
@@ -592,6 +594,7 @@ async fn draw_signature(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn draw_checked(
     session: &BrowserSession,
     canvas: &Element,
