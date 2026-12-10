@@ -362,6 +362,11 @@ impl CheckmateApp {
             kind: gpui::WindowKind::PopUp,
             is_resizable: false,
             focus: false,
+            // Windows : la fenetre nait cachee, sans quoi GPUI l'affiche via
+            // `SetWindowPlacement` et Windows lui donne le focus clavier avant
+            // qu'on puisse la poser au-dessus. `window_front` la montre ensuite
+            // avec `SWP_NOACTIVATE`.
+            show: !cfg!(windows),
             // Sans decoration, la petite fenetre ressemble a une carte posee
             // sur le bureau ; elle se ferme d'elle-meme a la fin du resultat.
             window_decorations: Some(gpui::WindowDecorations::Client),
@@ -381,7 +386,34 @@ impl CheckmateApp {
                 }
                 #[cfg(windows)]
                 if window_front::raise_plan() == Raise::Topmost {
-                    window_front::raise_topmost_window(&window_front::signature_popup_title());
+                    let raised = handle.update(cx, |_, window, _| {
+                        let bounds = window.bounds();
+                        let rect = window_front::physical_rect(
+                            f32::from(bounds.origin.x),
+                            f32::from(bounds.origin.y),
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                            window.scale_factor(),
+                        );
+                        checkmate_win::show_topmost_without_activation(
+                            window,
+                            checkmate_win::Rect {
+                                x: rect.x,
+                                y: rect.y,
+                                width: rect.width,
+                                height: rect.height,
+                            },
+                        )
+                    });
+                    match raised {
+                        Ok(Err(error)) => checkmate_platform::log::warn(&format!(
+                            "fenetre d'animation hors premier plan : {error}"
+                        )),
+                        Err(_) => {
+                            checkmate_platform::log::warn("fenetre d'animation deja fermee");
+                        }
+                        Ok(Ok(())) => {}
+                    }
                 }
                 self.signature_window = Some(handle);
             }
