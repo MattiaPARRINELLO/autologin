@@ -1,0 +1,349 @@
+//! Service de la veille du soir : lecture CESAR, historique et notification.
+//!
+//! La detection reste dans `checkmate_core`. Ce module branche le client HTTP,
+//! le fichier `history.json` et les notifications du bureau. Il est utilise par
+//! la commande `checkmate veille check` et par la boucle de surveillance.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use checkmate_browser::launch::{BrowserSession, LaunchOptions};
+use checkmate_browser::session;
+use checkmate_core::absence::{self, Detection, Lesson};
+use checkmate_core::config::Config;
+use serde_json::json;
+use time::Date;
+use time::macros::format_description;
+
+use crate::cesar_http::CesarHttp;
+use crate::history_io::HistoryStore;
+use crate::notify::{self, Notice, NoticeUrgency};
+
+/// Resultat d'un controle.
+#[derive(Debug, Clone)]
+pub struct Outcome {
+    /// Date controlee.
+    pub date: Date,
+    /// Detection.
+    pub detection: Detection,
+    /// Cours lus dans CESAR.
+    pub lessons: Vec<Lesson>,
+    /// Instant de la lecture, en ISO local.
+    pub fetched_at: String,
+}
+
+/// Controle une journee avec une source d'absences injectee.
+///
+/// La source est appelee une seule fois. En cas d'erreur, l'historique n'est
+/// ni modifie ni horodate : le prochain controle pourra reessayer.
+pub fn check_with_source<F>(
+    config: &Config,
+    date: Date,
+    fetched_at: &str,
+    source_name: &str,
+    source: F,
+) -> Result<Outcome, String>
+where
+    F: FnOnce(Date) -> Result<Vec<Lesson>, String>,
+{
+    let mut store = HistoryStore::open(&config.watcher.history_file);
+    let lessons = source(date)?;
+    let detection = store
+        .update(|history| {
+            absence::record_and_detect(
+                history,
+                date,
+                lessons.clone(),
+                config.veille.detection(),
+                config.veille.retention_days,
+                fetched_at,
+                source_name,
+            )
+        })
+        .map_err(|error| format!("historique non enregistré : {error}"))?;
+    Ok(Outcome {
+        date,
+        detection,
+        lessons,
+        fetched_at: fetched_at.to_owned(),
+    })
+}
+
+/// Controle une journee sur CESAR, puis notifie si necessaire.
+pub fn check(config: &Config, date: Date, dry_run: bool) -> Result<Outcome, String> {
+    let mut session = CesarHttp::open(config).map_err(|error| error.0)?;
+    let fetched_at = now_iso();
+    let outcome = check_with_source(config, date, &fetched_at, "cesar", |day| {
+        let absences = session.absences(day).map_err(|error| error.0)?;
+        let lessons = match session.day_lessons(day) {
+            Ok(day_lessons) => absence::merge_lessons(day_lessons, absences),
+            Err(_) => absences,
+        };
+        Ok(lessons)
+    })?;
+    if !dry_run
+        && config.veille.notify
+        && config.notifications.enabled
+        && outcome.detection.unusual()
+    {
+        notify_detection(&outcome.detection);
+    }
+    Ok(outcome)
+}
+
+/// Fichiers produits par une capture de la page d'absences.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureOutcome {
+    /// HTML enregistre.
+    pub html: PathBuf,
+    /// Metadonnees de la capture.
+    pub metadata: PathBuf,
+    /// URL de la page au moment de la capture.
+    pub url: String,
+}
+
+/// Ouvre un navigateur visible, laisse le mainteneur se connecter et capturer
+/// la page d'absences. La capture reste locale : elle peut contenir des donnees
+/// personnelles et ne doit jamais etre committee.
+pub fn capture_page(config: &Config, output: &Path) -> Result<CaptureOutcome, String> {
+    fs::create_dir_all(output).map_err(|error| {
+        format!(
+            "dossier de capture inutilisable ({}) : {error}",
+            output.display()
+        )
+    })?;
+    let executable = if let Some(configured) = &config.watcher.executable_path {
+        let path = PathBuf::from(configured);
+        if !path.is_file() {
+            return Err(format!("executable_path introuvable : {}", path.display()));
+        }
+        path
+    } else {
+        checkmate_browser::download::ensure(&crate::paths::default_chromium_dir())
+            .map_err(|error| error.0)?
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| format!("moteur asynchrone indisponible : {error}"))?;
+    runtime.block_on(async {
+        let browser = BrowserSession::open(&LaunchOptions {
+            executable,
+            profile_dir: config.watcher.profile_dir.clone(),
+            headless: false,
+        })
+        .await
+        .map_err(|error| error.0)?;
+        let page = &browser.page;
+        session::navigate(page, &config.cesar.login_url())
+            .await
+            .map_err(|error| error.0)?;
+        println!(
+            "Connecte-toi à CESAR, ouvre la page « Mes Absences », puis appuie sur Entrée ici."
+        );
+        println!("La capture peut contenir des données personnelles : ne la commite jamais.");
+        io::stdout().flush().ok();
+        tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            io::stdin().read_line(&mut line).map(|_| ())
+        })
+        .await
+        .map_err(|error| format!("attente du terminal interrompue : {error}"))?
+        .map_err(|error| format!("lecture du terminal impossible : {error}"))?;
+        let value = session::evaluate(
+            page,
+            "function() { return document.documentElement.outerHTML; }",
+            Vec::new(),
+        )
+        .await
+        .map_err(|error| error.0)?;
+        let html = value
+            .as_str()
+            .ok_or_else(|| "page CESAR vide, rien n'a été capturé".to_owned())?;
+        let url = session::current_url(page).await;
+        let html_path = output.join("absences.html");
+        let metadata_path = output.join("capture.json");
+        fs::write(&html_path, html).map_err(|error| {
+            format!(
+                "écriture de la capture impossible ({}) : {error}",
+                html_path.display()
+            )
+        })?;
+        let metadata = json!({
+            "url": url,
+            "captured_at": now_iso(),
+            "marker": config.veille.absences_marker,
+        });
+        fs::write(
+            &metadata_path,
+            serde_json::to_string_pretty(&metadata).unwrap_or_default(),
+        )
+        .map_err(|error| {
+            format!(
+                "écriture des métadonnées impossible ({}) : {error}",
+                metadata_path.display()
+            )
+        })?;
+        browser.close().await;
+        Ok(CaptureOutcome {
+            html: html_path,
+            metadata: metadata_path,
+            url,
+        })
+    })
+}
+
+/// Envoie la notification de resume avec l'action d'ouverture de la veille.
+pub fn notify_detection(detection: &Detection) {
+    let count = detection.findings.len();
+    let title = match count {
+        1 => "1 absence inhabituelle".to_owned(),
+        count => format!("{count} absences inhabituelles"),
+    };
+    let mut items = detection
+        .findings
+        .iter()
+        .map(|finding| format!("{} à {}", finding.course, finding.start))
+        .collect::<Vec<_>>();
+    if items.len() > 4 {
+        items.truncate(4);
+        items.push(format!("et {} autres", count.saturating_sub(4)));
+    }
+    let body = format!(
+        "{}. Ouvre la veille pour confirmer ou marquer ces absences comme prévues.",
+        items.join(", ")
+    );
+    let notice = Notice::new(title, body)
+        .with_urgency(NoticeUrgency::Normal)
+        .with_action("open-veille", "Ouvrir la veille");
+    // Sur Windows, `send_and_wait` attend le clic ; un thread evite de bloquer
+    // la boucle de surveillance ou la commande.
+    std::thread::spawn(move || {
+        let _ = notify::send_and_wait(&notice);
+    });
+}
+
+/// Instant local ISO, sans dependance a l'horloge de `checkmate-core`.
+#[must_use]
+pub fn now_iso() -> String {
+    let moment =
+        time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    moment
+        .format(&format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second]"
+        ))
+        .unwrap_or_default()
+}
+
+/// Date locale du jour.
+#[must_use]
+pub fn today() -> Date {
+    time::OffsetDateTime::now_local()
+        .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+        .date()
+}
+
+/// Chemin de l'historique pour une configuration.
+#[must_use]
+pub fn history_path(config: &Config) -> &Path {
+    &config.watcher.history_file
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use checkmate_core::absence::{DayRecord, LessonStatus};
+    use checkmate_core::config::{DefaultPaths, default_config};
+    use time::macros::date;
+
+    use super::*;
+
+    fn directory(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("checkmate-veille-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("dossier");
+        path
+    }
+
+    fn config_with_history(dir: &Path) -> Config {
+        let mut paths = DefaultPaths::placeholder();
+        paths.history_file = dir.join("history.json");
+        let mut config = default_config(&paths, "1.0.0-rc.7");
+        config.watcher.history_file = paths.history_file;
+        config
+    }
+
+    fn lesson(course: &str, start: &str, status: LessonStatus) -> Lesson {
+        Lesson {
+            start: start.to_owned(),
+            end: "11:00".to_owned(),
+            course: course.to_owned(),
+            room: None,
+            status,
+        }
+    }
+
+    #[test]
+    fn enregistre_et_detecte_une_journee() {
+        let dir = directory("check");
+        let config = config_with_history(&dir);
+        let mut history = HistoryStore::open(&config.watcher.history_file);
+        for weeks in 1..=8 {
+            let day = date!(2026 - 12 - 09) - time::Duration::weeks(weeks);
+            history
+                .record_day(
+                    day,
+                    DayRecord {
+                        lessons: vec![lesson("Anglais", "10:00", LessonStatus::Present)],
+                        source: "test".to_owned(),
+                        fetched_at: None,
+                    },
+                    None,
+                )
+                .expect("reference");
+        }
+        let outcome = check_with_source(
+            &config,
+            date!(2026 - 12 - 09),
+            "2026-12-09T19:00:00",
+            "test",
+            |_| Ok(vec![lesson("Anglais", "10:00", LessonStatus::Absent)]),
+        )
+        .expect("controle");
+        assert!(outcome.detection.unusual());
+        assert_eq!(outcome.detection.findings.len(), 1);
+        let reloaded = HistoryStore::open(&config.watcher.history_file);
+        assert_eq!(reloaded.last_check_date(), Some(date!(2026 - 12 - 09)));
+        assert_eq!(
+            reloaded
+                .history()
+                .day(date!(2026 - 12 - 09))
+                .expect("journee")
+                .source,
+            "test"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn une_source_en_erreur_ne_touche_pas_l_historique() {
+        let dir = directory("source-error");
+        let config = config_with_history(&dir);
+        let error = check_with_source(
+            &config,
+            date!(2026 - 12 - 09),
+            "2026-12-09T19:00:00",
+            "test",
+            |_| Err("CESAR indisponible".to_owned()),
+        )
+        .expect_err("erreur");
+        assert!(error.contains("CESAR"));
+        assert!(!config.watcher.history_file.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

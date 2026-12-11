@@ -456,6 +456,17 @@ impl CheckmateApp {
             Effect::None | Effect::CloseOverlay => {}
             Effect::Refresh => self.refresh_status(cx),
             Effect::Run(kind) => self.run_action(kind, cx),
+            Effect::OpenVeille => self.open_veille(cx),
+            Effect::OpenDashboard => self.open_dashboard(cx),
+            Effect::VeilleCheck => self.veille_check(cx),
+            Effect::OpenVeilleSettings => self.open_veille_settings(cx),
+            Effect::SaveVeille => self.save_veille(cx),
+            Effect::VeilleReset => self.veille_reset(cx),
+            Effect::VeilleExpect {
+                date,
+                course,
+                start,
+            } => self.veille_expect(&date, &course, &start, cx),
             Effect::SetChannel(channel) => self.run_channel(channel, cx),
             Effect::DismissRelease => self.run_action(ActionKind::DismissRelease, cx),
             Effect::SaveCredentials => self.save_credentials(cx),
@@ -1027,6 +1038,127 @@ impl CheckmateApp {
         cx.notify();
     }
 
+    /// Ouvre l'ecran de la veille du soir.
+    pub fn open_veille(&mut self, cx: &mut Context<Self>) {
+        self.state.screen = Screen::Veille;
+        self.state.focus = FocusId::VeilleCheck;
+        cx.notify();
+    }
+
+    /// Revient au tableau de bord.
+    pub fn open_dashboard(&mut self, cx: &mut Context<Self>) {
+        self.state.screen = Screen::Dashboard;
+        self.state.focus = FocusId::OpenVeille;
+        cx.notify();
+    }
+
+    /// Ouvre les reglages de la veille.
+    pub fn open_veille_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self
+            .state
+            .status
+            .ready()
+            .and_then(|status| status.veille.as_ref())
+        {
+            self.state.veille_form = crate::state::VeilleForm::from_view(view);
+        }
+        self.state.overlay = Some(Overlay::VeilleSettings);
+        self.state.focus = FocusId::VeilleToggleEnabled;
+        self.state.error = None;
+        cx.notify();
+    }
+
+    fn veille_check(&mut self, cx: &mut Context<Self>) {
+        let payload = serde_json::json!({
+            "date": self.state.current_date(),
+            "dry_run": false,
+        });
+        self.run_veille_action("veille-check", payload, cx);
+    }
+
+    fn veille_expect(&mut self, date: &str, course: &str, start: &str, cx: &mut Context<Self>) {
+        let payload = serde_json::json!({
+            "date": date,
+            "course": course,
+            "start": start,
+        });
+        self.run_veille_action("veille-expect", payload, cx);
+    }
+
+    fn veille_reset(&mut self, cx: &mut Context<Self>) {
+        self.run_veille_action("veille-reset", serde_json::json!({}), cx);
+    }
+
+    fn save_veille(&mut self, cx: &mut Context<Self>) {
+        let payload = match self.state.veille_form.payload() {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.state.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        let backend = self.backend.clone();
+        self.state.veille_busy = true;
+        self.state.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let request = ActionRequest::veille("veille-save", payload);
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.action(&request) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.state.veille_busy = false;
+                match result {
+                    Ok(response) => {
+                        app.state.overlay = None;
+                        app.state.message = Some(response.display_message());
+                        app.refresh_status(cx);
+                    }
+                    Err(error) => {
+                        app.state.error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_veille_action(
+        &mut self,
+        action: &'static str,
+        payload: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend.clone();
+        self.state.veille_busy = true;
+        self.state.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let request = ActionRequest::veille(action, payload);
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.action(&request) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.state.veille_busy = false;
+                match result {
+                    Ok(response) => {
+                        app.state.message = Some(response.display_message());
+                        app.refresh_status(cx);
+                    }
+                    Err(error) => {
+                        app.state.error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Demande la sortie de la reconfiguration, avec confirmation si besoin.
     pub fn exit_reconfigure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let effect = self.state.request_exit_onboarding();
@@ -1390,6 +1522,7 @@ impl Render for CheckmateApp {
                     ))
                 }
             }
+            Screen::Veille => root.child(views::veille(&self.state, theme, cx)),
             Screen::Onboarding => root.child(views::onboarding(
                 &self.state,
                 theme,
@@ -1504,7 +1637,12 @@ fn status_changed(before: &StatusSnapshot, after: &StatusSnapshot) -> bool {
 
 /// Lance l'application en fenetre sur le tableau de bord.
 pub fn run() {
-    run_screen(false, None);
+    run_screen(false, None, None);
+}
+
+/// Lance l'application en fenetre sur la veille du soir.
+pub fn run_veille() {
+    run_screen(false, None, Some(Screen::Veille));
 }
 
 /// Duree sans signature au bout de laquelle la fenetre lancee par le moteur
@@ -1587,15 +1725,16 @@ pub fn run_signature(config_path: Option<std::path::PathBuf>) {
 
 /// Lance l'application directement sur l'assistant.
 pub fn run_setup() {
-    run_screen(true, None);
+    run_screen(true, None, None);
 }
 
 /// Lance l'assistant sur un fichier de configuration explicite.
 pub fn run_setup_at(config_path: std::path::PathBuf) {
-    run_screen(true, Some(config_path));
+    run_screen(true, Some(config_path), None);
 }
 
-fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
+#[allow(clippy::too_many_lines)]
+fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>, initial: Option<Screen>) {
     let _ = launched_at();
     let instance = checkmate_platform::instance::acquire();
     if matches!(
@@ -1661,6 +1800,16 @@ fn run_screen(setup: bool, config_path: Option<std::path::PathBuf>) {
                 app.update(cx, CheckmateApp::open_onboarding_initial);
             } else {
                 app.update(cx, CheckmateApp::start);
+                if let Some(screen) = initial {
+                    app.update(cx, |app, _| {
+                        app.state.screen = screen;
+                        app.state.focus = if screen == Screen::Veille {
+                            FocusId::VeilleCheck
+                        } else {
+                            FocusId::OpenSettings
+                        };
+                    });
+                }
             }
             let focus = app.read(cx).focus.clone();
             window.focus(&focus);
@@ -1769,8 +1918,11 @@ pub fn describe(state: &AppState) -> String {
             | Overlay::Progress(title),
         ) => title.clone(),
         Some(Overlay::Settings) => "Parametres".to_owned(),
+        Some(Overlay::VeilleSettings) => "Réglages de la veille".to_owned(),
+        Some(Overlay::ConfirmVeilleReset) => "Effacer l'historique".to_owned(),
         None => match state.screen {
             Screen::Dashboard => "Tableau de bord".to_owned(),
+            Screen::Veille => "Veille du soir".to_owned(),
             Screen::Onboarding => format!("Assistant : {}", state.step.title()),
         },
     }
