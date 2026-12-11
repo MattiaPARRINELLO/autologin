@@ -231,9 +231,10 @@ impl CesarHttp {
                 self.jar.clear();
                 self.login()?;
                 let refreshed = self.dashboard()?;
-                detection::calendar_signal(&refreshed.body, today).map_err(TransportError)
+                detection::calendar_signal(&refreshed.body, today)
+                    .map_err(|error| TransportError(page_context(&error, &refreshed)))
             }
-            Err(error) => Err(TransportError(error)),
+            Err(error) => Err(TransportError(page_context(&error, &response))),
         }
     }
 
@@ -434,6 +435,19 @@ fn forced_login_due(error: &str, last: Option<Instant>) -> bool {
         && last.is_none_or(|attempt| attempt.elapsed() >= FORCED_LOGIN_COOLDOWN)
 }
 
+/// Ajoute au message ce qu'il faut pour identifier la page recue.
+///
+/// Sans cela, « calendrier absent » ne distingue pas une page de connexion,
+/// une maintenance ou une reponse tronquee.
+fn page_context(error: &str, fetched: &Fetched) -> String {
+    format!(
+        "{error} (HTTP {}, {}, {} octets)",
+        fetched.status,
+        path_of(&fetched.url),
+        fetched.body.len()
+    )
+}
+
 /// Chemin d'une URL, sans requete ni fragment.
 #[must_use]
 pub fn path_of(url: &str) -> &str {
@@ -522,6 +536,20 @@ mod tests {
         assert!(is_loopback("::1"));
         assert!(!is_loopback("127.cesar.example.fr"));
         assert!(!is_loopback("cesar.example.fr"));
+    }
+
+    #[test]
+    fn decrit_la_page_recue() {
+        let fetched = Fetched {
+            status: 200,
+            body: "abc".to_owned(),
+            url: "https://a.fr/x?y=1".to_owned(),
+            retry_after: None,
+        };
+        assert_eq!(
+            page_context(detection::CALENDAR_ABSENT, &fetched),
+            format!("{} (HTTP 200, /x, 3 octets)", detection::CALENDAR_ABSENT)
+        );
     }
 
     #[test]
