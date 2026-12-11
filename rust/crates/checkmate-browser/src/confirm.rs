@@ -4,7 +4,7 @@
 //! `_wait_for_confirmation`. Un message qui ne contient aucun mot de succes
 //! est un echec, meme si la page a change.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chromiumoxide::page::Page;
 
@@ -54,6 +54,21 @@ pub fn is_success(text: &str) -> bool {
         .any(|keyword| normalized.contains(keyword))
 }
 
+/// Vrai si le dialogue demande encore de signer.
+///
+/// Le compte a rebours change chaque seconde dans le meme bloc : sans ce
+/// garde-fou, une simple seconde ecoulee ressemble a une confirmation.
+#[must_use]
+pub fn is_signing_prompt(text: &str) -> bool {
+    normalize_text(text).contains("merci de signer")
+}
+
+/// Vrai si le site a remplace le formulaire de signature par son succes.
+#[must_use]
+pub fn is_saved(text: &str) -> bool {
+    is_success(text) && !is_signing_prompt(text)
+}
+
 /// Texte de la premiere confirmation visible.
 pub async fn confirmation_text(page: &Page, selectors: &[String]) -> Result<String, BrowserError> {
     let Some(selector) = session::first_visible(page, selectors).await? else {
@@ -71,28 +86,6 @@ pub async fn confirmation_text(page: &Page, selectors: &[String]) -> Result<Stri
     Ok(text.trim().to_owned())
 }
 
-/// Attend un texte different du precedent, non vide.
-pub async fn wait_confirmation(
-    page: &Page,
-    selectors: &[String],
-    previous: &str,
-    timeout: Duration,
-) -> Result<String, BrowserError> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        tokio::time::sleep(CONFIRM_POLL).await;
-        let current = confirmation_text(page, selectors).await?;
-        if !current.is_empty() && current != previous {
-            return Ok(current);
-        }
-        if Instant::now() >= deadline {
-            return Err(BrowserError::new(
-                "aucune confirmation affichée après la signature",
-            ));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +97,14 @@ mod tests {
         assert!(is_success("Emargement enregistre"));
         assert!(!is_success("Une erreur est survenue"));
         assert_eq!(normalize_text("Présence"), "presence");
+    }
+
+    #[test]
+    fn le_compte_a_rebours_ne_vaut_pas_confirmation() {
+        let prompt = "Vous êtes présent, merci de signer 04:16";
+        assert!(is_signing_prompt(prompt));
+        assert!(!is_saved(prompt));
+        assert!(is_saved("Votre présence a bien été prise en compte."));
+        assert!(!is_saved("Merci de signer avant d'enregistrer."));
     }
 }

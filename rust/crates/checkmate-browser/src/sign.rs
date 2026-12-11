@@ -6,7 +6,7 @@
 //! est toujours ferme, y compris sur erreur.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use checkmate_core::config::Config;
 use checkmate_core::setup::SignaturePoint;
@@ -36,12 +36,20 @@ use crate::trace;
 pub const CANVAS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delai d'apparition du bouton de confirmation.
 pub const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
-/// Delai de confirmation apres le clic.
-pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
+/// Delai d'attente de l'enregistrement CESAR, serveur surcharge compris.
+pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delai accorde au premier clic avant de le rejouer une fois.
 pub const CONFIRM_RETRY_DELAY: Duration = Duration::from_secs(3);
+/// Premier message quand CESAR tarde a repondre.
+pub const SLOW_RESPONSE_DELAY: Duration = Duration::from_secs(4);
+/// Second message quand CESAR reste muet.
+pub const VERY_SLOW_RESPONSE_DELAY: Duration = Duration::from_secs(12);
+/// Nombre total de tentatives sur un meme creneau.
+pub const SIGN_ATTEMPTS: u32 = 3;
+/// Pause entre deux tentatives apres un echec prouve.
+pub const RETRY_PAUSE: Duration = Duration::from_secs(5);
 /// Delai avant de rafraichir pour verifier la signature.
-pub const RELOAD_VERIFY_DELAY: Duration = Duration::from_secs(1);
+pub const RELOAD_VERIFY_DELAY: Duration = Duration::from_secs(2);
 /// Delai de connexion après navigation.
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
 /// Delai d'apparition du conteneur de calendrier.
@@ -87,10 +95,10 @@ impl Outcome {
         self.status == "no_signal"
     }
 
-    fn signed_with(confirmation: String) -> Self {
+    fn signed_with(confirmation: Option<String>) -> Self {
         Self {
             status: "signed".to_owned(),
-            confirmation: Some(confirmation),
+            confirmation,
             message: None,
             label: None,
         }
@@ -106,29 +114,29 @@ impl Outcome {
     }
 }
 
-/// Echec interne avec l'information « clic de confirmation deja envoye ».
+/// Echec interne avec la preuve que la signature n'a pas ete enregistree.
 struct Failure {
     error: SignError,
-    after_confirmation: bool,
+    retryable: bool,
 }
 
-/// Signature complete, avec une seule nouvelle tentative si le navigateur est
-/// ferme avant le clic de confirmation.
+/// Signature complete, avec plusieurs tentatives tant qu'un echec prouve que
+/// CESAR n'a rien enregistre. Un echec apres le clic sans preuve contraire
+/// n'est jamais rejoue, pour ne pas signer deux fois.
 pub async fn sign(options: &SignOptions) -> Result<Outcome, SignError> {
     let points =
         signature::load(&options.config.signature.file).map_err(|error| SignError::new(error.0))?;
     let executable = executable(options).await?;
-    let mut retried = false;
-    loop {
+    for attempt_index in 1..=SIGN_ATTEMPTS {
         match attempt(options, &executable, &points).await {
             Ok(outcome) => return Ok(outcome),
-            Err(failure) if !failure.after_confirmation && !retried => {
-                retried = true;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+            Err(failure) if failure.retryable && attempt_index < SIGN_ATTEMPTS => {
+                tokio::time::sleep(RETRY_PAUSE).await;
             }
             Err(failure) => return Err(failure.error),
         }
     }
+    unreachable!("la boucle rend toujours un resultat")
 }
 
 async fn executable(options: &SignOptions) -> Result<PathBuf, SignError> {
@@ -151,16 +159,38 @@ async fn executable(options: &SignOptions) -> Result<PathBuf, SignError> {
         .map_err(|error| SignError::new(error.0))
 }
 
+/// Ce que la tentative sait de l'enregistrement au moment de son echec.
+#[derive(Debug, Default)]
+struct SaveState {
+    /// Un clic a ete tente sans preuve d'echec : ne jamais rejouer.
+    unknown_after_click: bool,
+    /// CESAR a prouve qu'il n'avait rien enregistre.
+    unsaved: bool,
+}
+
+impl SaveState {
+    /// Un nouvel essai complet est sur, soit avant tout clic, soit apres une
+    /// absence d'enregistrement constatee.
+    fn retryable(&self) -> bool {
+        !self.unknown_after_click || self.unsaved
+    }
+
+    /// Le site vient de prouver que la signature n'est pas enregistree.
+    fn proved_unsaved(&mut self) {
+        self.unsaved = true;
+    }
+}
+
 async fn attempt(
     options: &SignOptions,
     executable: &std::path::Path,
     points: &[SignaturePoint],
 ) -> Result<Outcome, Failure> {
-    let mut after_confirmation = false;
-    let result = attempt_inner(options, executable, points, &mut after_confirmation).await;
+    let mut save = SaveState::default();
+    let result = attempt_inner(options, executable, points, &mut save).await;
     result.map_err(|error| Failure {
         error: SignError::from_browser(&error),
-        after_confirmation,
+        retryable: save.retryable(),
     })
 }
 
@@ -168,7 +198,7 @@ async fn attempt_inner(
     options: &SignOptions,
     executable: &std::path::Path,
     points: &[SignaturePoint],
-    after_confirmation: &mut bool,
+    save: &mut SaveState,
 ) -> Result<Outcome, BrowserError> {
     let session = BrowserSession::open(&LaunchOptions {
         executable: executable.to_path_buf(),
@@ -187,7 +217,7 @@ async fn attempt_inner(
         &session,
         options,
         points,
-        after_confirmation,
+        save,
         &mut diagnostics,
         &lifecycle,
     )
@@ -202,7 +232,7 @@ async fn run_session(
     session: &BrowserSession,
     options: &SignOptions,
     points: &[SignaturePoint],
-    after_confirmation: &mut bool,
+    save: &mut SaveState,
     diagnostics: &mut Diagnostics,
     lifecycle: &Lifecycle,
 ) -> Result<Outcome, BrowserError> {
@@ -235,15 +265,7 @@ async fn run_session(
         .click()
         .await
         .map_err(|error| BrowserError::new(format!("clic d'emargement refuse : {error}")))?;
-    sign_canvas(
-        session,
-        options,
-        points,
-        after_confirmation,
-        diagnostics,
-        lifecycle,
-    )
-    .await
+    sign_canvas(session, options, points, save, diagnostics, lifecycle).await
 }
 
 async fn open_dashboard(
@@ -408,7 +430,7 @@ async fn sign_canvas(
     session: &BrowserSession,
     options: &SignOptions,
     points: &[SignaturePoint],
-    after_confirmation: &mut bool,
+    save: &mut SaveState,
     diagnostics: &mut Diagnostics,
     lifecycle: &Lifecycle,
 ) -> Result<Outcome, BrowserError> {
@@ -455,7 +477,7 @@ async fn sign_canvas(
                 points,
                 diagnostics,
                 lifecycle,
-                after_confirmation,
+                save,
             ),
         )
         .await;
@@ -470,50 +492,75 @@ async fn sign_canvas(
         .await;
     drawn?;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let previous = lifecycle
-        .span(
-            "lecture de la confirmation precedente",
-            confirm::confirmation_text(page, &options.config.selectors.confirmation),
-        )
-        .await?;
     let save_selector = lifecycle
         .span(
             "attente du bouton de confirmation",
             session::wait_visible(page, &options.config.selectors.signature_save, SAVE_TIMEOUT),
         )
         .await?;
-    let save = page
+    let save_button = page
         .find_element(save_selector)
         .await
         .map_err(|error| BrowserError::new(error.to_string()))?;
-    lifecycle
-        .span("bascule invisible (retrait overlay)", overlay::remove(page))
-        .await?;
+    // L'overlay reste affiche pendant l'attente : CESAR peut tarder, et il doit
+    // pouvoir l'annoncer. Il ne capture aucun clic (pointer-events: none).
     // Une erreur pendant ce clic ne prouve pas que le site n'a rien recu : ne
     // jamais rejouer toute la signature apres l'avoir tente.
-    *after_confirmation = true;
+    save.unknown_after_click = true;
     lifecycle
-        .span("clic de confirmation", click_save(&save))
+        .span("clic de confirmation", click_save(&save_button))
         .await?;
-    let confirmation = lifecycle
+    let _ = overlay::status(page, "Envoi à CESAR…").await;
+    match lifecycle
         .span(
-            "attente de la confirmation du site",
-            confirm_after_click(page, options, &previous),
+            "attente de l'enregistrement CESAR",
+            await_save(page, options),
         )
-        .await?;
-    if !confirm::is_success(&confirmation) {
-        return Err(BrowserError::new(format!(
-            "confirmation inattendue du site : {confirmation}"
-        )));
+        .await
+    {
+        Ok(confirmation) => finish_signed(page, options, save, lifecycle, confirmation).await,
+        Err(error) => finish_timeout(page, options, save, error).await,
     }
+}
+
+/// Verifie par rechargement, puis rend la main.
+async fn finish_signed(
+    page: &Page,
+    options: &SignOptions,
+    save: &mut SaveState,
+    lifecycle: &Lifecycle,
+    confirmation: String,
+) -> Result<Outcome, BrowserError> {
     tokio::time::sleep(RELOAD_VERIFY_DELAY).await;
-    lifecycle
+    let verified = lifecycle
         .span(
             "verification apres rafraichissement",
             verify_after_reload(page, options),
         )
-        .await?;
-    Ok(Outcome::signed_with(confirmation))
+        .await;
+    let _ = overlay::remove(page).await;
+    if let Err(error) = verified {
+        save.proved_unsaved();
+        return Err(error);
+    }
+    Ok(Outcome::signed_with(Some(confirmation)))
+}
+
+/// CESAR n'a pas affiche le succes : le rafraichissement tranche entre un
+/// enregistrement retarde et un echec prouve.
+async fn finish_timeout(
+    page: &Page,
+    options: &SignOptions,
+    save: &mut SaveState,
+    error: BrowserError,
+) -> Result<Outcome, BrowserError> {
+    let verified = verify_after_reload(page, options).await;
+    let _ = overlay::remove(page).await;
+    if verified.is_ok() {
+        return Ok(Outcome::signed_with(None));
+    }
+    save.proved_unsaved();
+    Err(error)
 }
 
 async fn click_save(save: &Element) -> Result<(), BrowserError> {
@@ -523,28 +570,55 @@ async fn click_save(save: &Element) -> Result<(), BrowserError> {
     Ok(())
 }
 
-/// Attend la confirmation puis rejoue le clic une fois s'il a ete perdu.
+/// Attend que CESAR remplace le formulaire de signature par sa confirmation.
 ///
-/// Une modale animee peut deplacer le bouton entre sa mesure et le clic : le
-/// site accuse alors la presence sans que le navigateur ne lise le message.
-async fn confirm_after_click(
-    page: &Page,
-    options: &SignOptions,
-    previous: &str,
-) -> Result<String, BrowserError> {
-    let selectors = &options.config.selectors.confirmation;
-    let first = confirm::wait_confirmation(page, selectors, previous, CONFIRM_RETRY_DELAY).await;
-    if let Ok(text) = first {
-        return Ok(text);
-    }
-    if click_save_again(page, options).await {
-        let again =
-            confirm::wait_confirmation(page, selectors, previous, CONFIRM_RETRY_DELAY).await;
-        if let Ok(text) = again {
+/// Le compte a rebours du dialogue change chaque seconde : seule la disparition
+/// du texte « merci de signer » compte. Un clic perdu est rejoue une fois.
+async fn await_save(page: &Page, options: &SignOptions) -> Result<String, BrowserError> {
+    let started = Instant::now();
+    let mut replayed = false;
+    let mut notice = 0;
+    loop {
+        let text = confirm::confirmation_text(page, &options.config.selectors.confirmation).await?;
+        if confirm::is_saved(&text) {
             return Ok(text);
         }
+        let elapsed = started.elapsed();
+        notice = slow_notice(page, notice, elapsed).await;
+        if !replayed && elapsed >= CONFIRM_RETRY_DELAY {
+            replayed = true;
+            let _ = overlay::status(page, "CESAR n'a pas répondu, nouvel envoi…").await;
+            let _ = click_save_again(page, options).await;
+        }
+        if elapsed >= CONFIRM_TIMEOUT {
+            return Err(BrowserError::new(
+                "CESAR n'a pas enregistré la signature à temps",
+            ));
+        }
+        tokio::time::sleep(confirm::CONFIRM_POLL).await;
     }
-    confirm::wait_confirmation(page, selectors, previous, CONFIRM_TIMEOUT).await
+}
+
+/// Affiche un message d'attente quand CESAR tarde, sans le reecrire a chaque
+/// tour de lecture.
+async fn slow_notice(page: &Page, notice: u8, elapsed: Duration) -> u8 {
+    let wanted = if elapsed >= VERY_SLOW_RESPONSE_DELAY {
+        2
+    } else if elapsed >= SLOW_RESPONSE_DELAY {
+        1
+    } else {
+        return notice;
+    };
+    if wanted == notice {
+        return notice;
+    }
+    let text = if wanted == 1 {
+        "CESAR met du temps à répondre…"
+    } else {
+        "CESAR est très lent, on attend encore…"
+    };
+    let _ = overlay::status(page, text).await;
+    wanted
 }
 
 /// Reclique le bouton s'il est encore affiche, sinon la modale est deja fermee.
@@ -569,12 +643,14 @@ async fn draw_signature(
     points: &[SignaturePoint],
     diagnostics: &mut Diagnostics,
     lifecycle: &Lifecycle,
-    after_confirmation: &mut bool,
+    save: &mut SaveState,
 ) -> Result<(), BrowserError> {
     lifecycle
         .span("bascule visible (overlay)", overlay::show(canvas))
         .await?;
-    let result = draw_checked(
+    // L'overlay n'est pas retire ici : sign_canvas le garde pendant l'envoi
+    // pour annoncer un CESAR lent, puis le retire lui-meme.
+    draw_checked(
         session,
         canvas,
         frame,
@@ -582,16 +658,9 @@ async fn draw_signature(
         points,
         diagnostics,
         lifecycle,
-        after_confirmation,
+        save,
     )
-    .await;
-    let _ = lifecycle
-        .span(
-            "bascule invisible (overlay)",
-            overlay::remove(&session.page),
-        )
-        .await;
-    result
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -603,7 +672,7 @@ async fn draw_checked(
     points: &[SignaturePoint],
     diagnostics: &mut Diagnostics,
     lifecycle: &Lifecycle,
-    after_confirmation: &mut bool,
+    save: &mut SaveState,
 ) -> Result<(), BrowserError> {
     let page = &session.page;
     let threshold = options.config.signature.min_coverage;
@@ -681,7 +750,7 @@ async fn draw_checked(
         // Relancer tout le parcours pourrait signer un autre creneau devenu
         // visible entre-temps, alors que le moteur croit encore traiter le
         // premier. Un trace partiel rend la main pour une decision fraiche.
-        *after_confirmation = true;
+        save.unknown_after_click = true;
         return Err(BrowserError::new(rejection(ink, coverage, threshold)));
     }
     Ok(())
