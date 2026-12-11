@@ -35,6 +35,8 @@ pub const REDACTED: &str = "[ligne masquee]";
 pub const CANONICAL_PREFIX: &str = "v1";
 /// Duree de vie maximale d'une commande, en secondes.
 pub const MAX_COMMAND_TTL_SECONDS: i64 = 24 * 60 * 60;
+/// Tolerance d'horloge pour une commande emise dans le futur, en secondes.
+pub const CLOCK_SKEW_SECONDS: i64 = 5 * 60;
 /// Taille maximale d'une archive de journaux acceptee par le serveur.
 pub const MAX_LOG_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 /// Magie de l'enveloppe chiffree des journaux.
@@ -96,13 +98,19 @@ impl CommandAction {
 }
 
 /// Commande signee, telle qu'elle arrive du serveur.
+///
+/// Les horodatages sont des entiers Unix en secondes, comme les stocke et les
+/// renvoie le collecteur. Les chaines numeriques restent acceptees pour ne pas
+/// casser une reponse ancienne.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedCommand {
     pub id: String,
     pub action: String,
-    pub issued_at: String,
-    pub expires_at: String,
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    pub issued_at: i64,
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    pub expires_at: i64,
     pub nonce: String,
     pub signature: String,
 }
@@ -120,11 +128,44 @@ impl SignedCommand {
             install,
             &self.id,
             &self.action,
-            &self.issued_at,
-            &self.expires_at,
+            self.issued_at,
+            self.expires_at,
             &self.nonce,
         )
     }
+}
+
+/// Deserialise un horodatage Unix, entier JSON ou chaine numerique.
+fn deserialize_timestamp<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{Error, Visitor};
+    struct TimestampVisitor;
+
+    impl Visitor<'_> for TimestampVisitor {
+        type Value = i64;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("un horodatage Unix en secondes")
+        }
+
+        fn visit_i64<E: Error>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(value)
+        }
+
+        fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
+            i64::try_from(value).map_err(|_| E::custom("horodatage hors bornes"))
+        }
+
+        fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
+            value
+                .parse::<i64>()
+                .map_err(|_| E::custom("horodatage non entier"))
+        }
+    }
+
+    deserializer.deserialize_any(TimestampVisitor)
 }
 
 /// Message canonique du protocole, sans saut de ligne final.
@@ -133,8 +174,8 @@ pub fn canonical_message(
     install: &str,
     id: &str,
     action: &str,
-    issued_at: &str,
-    expires_at: &str,
+    issued_at: i64,
+    expires_at: i64,
     nonce: &str,
 ) -> String {
     format!("{CANONICAL_PREFIX}\n{install}\n{id}\n{action}\n{issued_at}\n{expires_at}\n{nonce}")
@@ -153,6 +194,8 @@ pub enum SupportError {
     InvalidSignature,
     /// Horodatage illisible.
     InvalidTimestamp,
+    /// Commande emise trop loin dans le futur.
+    IssuedInFuture,
     /// La commande depasse la duree de vie de 24 h.
     TooLongLived,
     /// La commande est expiree.
@@ -171,6 +214,7 @@ impl std::fmt::Display for SupportError {
             Self::UnknownAction => "action d'assistance inconnue",
             Self::InvalidSignature => "signature d'assistance invalide",
             Self::InvalidTimestamp => "horodatage d'assistance illisible",
+            Self::IssuedInFuture => "commande d'assistance emise dans le futur",
             Self::TooLongLived => "commande d'assistance de plus de 24 h",
             Self::Expired => "commande d'assistance expiree",
             Self::InvalidEnvelope => "enveloppe de journaux illisible",
@@ -182,16 +226,11 @@ impl std::fmt::Display for SupportError {
 
 impl std::error::Error for SupportError {}
 
-fn parse_moment(value: &str) -> Result<time::OffsetDateTime, SupportError> {
-    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
-        .map_err(|_| SupportError::InvalidTimestamp)
-}
-
 /// Verifie la signature, l'action et l'expiration d'une commande.
 ///
 /// Rend l'action a executer. Une cle publique vide, une signature fausse, une
-/// action inconnue, une duree de vie superieure a 24 h ou une commande expiree
-/// sont refusees.
+/// action inconnue, une commande emise dans le futur, une duree de vie
+/// superieure a 24 h ou une commande expiree sont refusees.
 pub fn verify_command(
     command: &SignedCommand,
     install: &str,
@@ -202,13 +241,18 @@ pub fn verify_command(
     if verifying_key_hex.trim().is_empty() {
         return Err(SupportError::MissingPublicKey);
     }
-    let issued = parse_moment(&command.issued_at)?;
-    let expires = parse_moment(&command.expires_at)?;
+    let issued = time::OffsetDateTime::from_unix_timestamp(command.issued_at)
+        .map_err(|_| SupportError::InvalidTimestamp)?;
+    let expires = time::OffsetDateTime::from_unix_timestamp(command.expires_at)
+        .map_err(|_| SupportError::InvalidTimestamp)?;
     if expires <= issued {
         return Err(SupportError::InvalidTimestamp);
     }
     if (expires - issued).whole_seconds() > MAX_COMMAND_TTL_SECONDS {
         return Err(SupportError::TooLongLived);
+    }
+    if issued > now + time::Duration::seconds(CLOCK_SKEW_SECONDS) {
+        return Err(SupportError::IssuedInFuture);
     }
     if now >= expires {
         return Err(SupportError::Expired);
@@ -451,12 +495,18 @@ mod tests {
         );
     }
 
-    fn command(id: &str, action: &str, issued: &str, expires: &str) -> SignedCommand {
+    fn at(text: &str) -> i64 {
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339)
+            .expect("instant")
+            .unix_timestamp()
+    }
+
+    fn command(id: &str, action: &str, issued: i64, expires: i64) -> SignedCommand {
         SignedCommand {
             id: id.to_owned(),
             action: action.to_owned(),
-            issued_at: issued.to_owned(),
-            expires_at: expires.to_owned(),
+            issued_at: issued,
+            expires_at: expires,
             nonce: "abcdef".to_owned(),
             signature: String::new(),
         }
@@ -477,18 +527,29 @@ mod tests {
 
     #[test]
     fn message_canonique_identique_au_contrat() {
-        let message = canonical_message(
-            "install-1",
-            "cmd-1",
-            "logs",
-            "2026-01-01T09:00:00Z",
-            "2026-01-01T11:00:00Z",
-            "nonce-1",
-        );
+        let issued = at("2026-01-01T09:00:00Z");
+        let expires = at("2026-01-01T11:00:00Z");
+        let message = canonical_message("install-1", "cmd-1", "logs", issued, expires, "nonce-1");
         assert_eq!(
             message,
-            "v1\ninstall-1\ncmd-1\nlogs\n2026-01-01T09:00:00Z\n2026-01-01T11:00:00Z\nnonce-1"
+            format!("v1\ninstall-1\ncmd-1\nlogs\n{issued}\n{expires}\nnonce-1")
         );
+    }
+
+    #[test]
+    fn accepte_des_horodatages_entiers_et_chaines() {
+        let issued = at("2026-01-01T09:00:00Z");
+        let expires = at("2026-01-01T11:00:00Z");
+        let body = format!(
+            r#"{{"id":"c1","action":"logs","issuedAt":{issued},"expiresAt":{expires},"nonce":"n","signature":"s"}}"#
+        );
+        let parsed: SignedCommand = serde_json::from_str(&body).expect("entiers");
+        assert_eq!(parsed.issued_at, issued);
+        let body = format!(
+            r#"{{"id":"c1","action":"logs","issuedAt":"{issued}","expiresAt":"{expires}","nonce":"n","signature":"s"}}"#
+        );
+        let parsed: SignedCommand = serde_json::from_str(&body).expect("chaines");
+        assert_eq!(parsed.expires_at, expires);
     }
 
     #[test]
@@ -497,12 +558,28 @@ mod tests {
         let mut signed_command = command(
             "cmd-1",
             "restart",
-            "2026-01-01T09:00:00Z",
-            "2026-01-01T11:00:00Z",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-01T11:00:00Z"),
         );
         signed(&mut signed_command, &seed);
         let action = verify_command(&signed_command, "install-1", &public, now()).expect("valide");
         assert_eq!(action, CommandAction::Restart);
+    }
+
+    #[test]
+    fn refuse_une_commande_signee_pour_une_autre_installation() {
+        let (seed, public) = generate_signing_key();
+        let mut signed_command = command(
+            "cmd-1",
+            "logs",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-01T11:00:00Z"),
+        );
+        signed(&mut signed_command, &seed);
+        assert_eq!(
+            verify_command(&signed_command, "install-2", &public, now()),
+            Err(SupportError::InvalidSignature)
+        );
     }
 
     #[test]
@@ -511,8 +588,8 @@ mod tests {
         let mut signed_command = command(
             "cmd-1",
             "logs",
-            "2026-01-01T09:00:00Z",
-            "2026-01-01T11:00:00Z",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-01T11:00:00Z"),
         );
         signed(&mut signed_command, &seed);
         signed_command.action = "update".to_owned();
@@ -528,8 +605,8 @@ mod tests {
         let mut signed_command = command(
             "cmd-1",
             "logs",
-            "2025-12-31T09:00:00Z",
-            "2025-12-31T11:00:00Z",
+            at("2025-12-31T09:00:00Z"),
+            at("2025-12-31T11:00:00Z"),
         );
         signed(&mut signed_command, &seed);
         assert_eq!(
@@ -539,13 +616,29 @@ mod tests {
     }
 
     #[test]
+    fn refuse_une_commande_emise_dans_le_futur() {
+        let (seed, public) = generate_signing_key();
+        let mut signed_command = command(
+            "cmd-1",
+            "logs",
+            at("2026-01-01T10:10:00Z"),
+            at("2026-01-01T11:00:00Z"),
+        );
+        signed(&mut signed_command, &seed);
+        assert_eq!(
+            verify_command(&signed_command, "install-1", &public, now()),
+            Err(SupportError::IssuedInFuture)
+        );
+    }
+
+    #[test]
     fn refuse_une_duree_de_vie_trop_longue() {
         let (seed, public) = generate_signing_key();
         let mut signed_command = command(
             "cmd-1",
             "logs",
-            "2026-01-01T09:00:00Z",
-            "2026-01-02T10:00:00Z",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-02T10:00:00Z"),
         );
         signed(&mut signed_command, &seed);
         assert_eq!(
@@ -559,8 +652,8 @@ mod tests {
         let mut signed_command = command(
             "cmd-1",
             "logs",
-            "2026-01-01T09:00:00Z",
-            "2026-01-01T11:00:00Z",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-01T11:00:00Z"),
         );
         signed_command.signature = "00".to_owned();
         assert_eq!(
