@@ -540,6 +540,8 @@ class Handler(BaseHTTPRequestHandler):
     dashboard_user: str | None
     dashboard_password: str | None
     limiter: RateLimiter
+    agent_limiter: RateLimiter
+    log_dir: Path
 
     def log_message(self, fmt: str, *args) -> None:
         # Pas d'adresse IP dans les journaux.
@@ -610,8 +612,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == MESSAGES_PATH:
             self._json(200, {"messages": self.store.messages()})
             return
+        if path == AGENT_COMMANDS_PATH:
+            self._deliver_commands()
+            return
         if self._authorized():
             self._route_get(path)
+
+    def _deliver_commands(self) -> None:
+        if not self.agent_limiter.allow(self.client_address[0]):
+            self._reject(429, "rate_limited")
+            return
+        query = parse_qs(urlparse(self.path).query)
+        install = query.get("install", [""])[0]
+        if not INSTALL_RE.fullmatch(install):
+            self._reject(400, "bad_install")
+            return
+        version = query.get("version", [""])[0]
+        if version and not VERSION_RE.fullmatch(version):
+            self._reject(400, "bad_version")
+            return
+        self._json(200, {"commands": self.store.deliver_commands(install)})
 
     def _route_get(self, path: str) -> None:
         if path == "/api/stats":
@@ -1003,13 +1023,15 @@ loadMessages();
 """
 
 
-def _handler_class(store, ingest_key, dashboard_user, password):
+def _handler_class(store, ingest_key, dashboard_user, password, log_dir):
     attributes = {
         "store": store,
         "ingest_key": ingest_key,
         "dashboard_user": dashboard_user,
         "dashboard_password": password,
         "limiter": RateLimiter(),
+        "agent_limiter": RateLimiter(),
+        "log_dir": Path(log_dir),
     }
     return type("BoundHandler", (Handler,), attributes)
 
@@ -1021,8 +1043,11 @@ def make_server(
     ingest_key: str = "",
     dashboard_user: str = "checkmate",
     dashboard_password: str | None = None,
+    log_dir: str | Path = "data/logs",
 ) -> ThreadingHTTPServer:
-    handler = _handler_class(store, ingest_key, dashboard_user, dashboard_password)
+    handler = _handler_class(
+        store, ingest_key, dashboard_user, dashboard_password, log_dir
+    )
     return ThreadingHTTPServer(("0.0.0.0", port), handler)
 
 
