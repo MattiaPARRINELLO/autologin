@@ -14,11 +14,23 @@ Chaque événement contient uniquement :
   premier lancement et stocké dans `install-id` ;
 - la version de CheckMate ;
 - la famille du système (`windows`, `linux`, `macos`, `other`) ;
-- le nom de l'événement.
+- le nom de l'événement ;
+- le nom de l'ordinateur et le nom de compte CESAR configuré, quand
+  l'assistance à distance est active.
 
-Le compteur ne stocke ni adresse IP, ni identifiant CESAR, ni mot de passe, ni
-le tracé de la signature, ni le planning. Ces données servent seulement à
-compter les installations et les signatures.
+Le compteur ne stocke ni adresse IP, ni mot de passe, ni le tracé de la
+signature, ni le planning. Ces données servent à compter les installations et
+les signatures, et à retrouver un appareil pour l'assistance.
+
+L'assistance à distance permet à l'éditeur d'envoyer trois demandes à une
+installation, jamais plus : récupérer ses journaux, forcer une mise à jour,
+redémarrer le moteur. Aucun accès aux fichiers, aucun shell. Elle est active par
+défaut et se désactive dans `config.toml` :
+
+```toml
+[support]
+enabled = false
+```
 
 Tu peux désactiver ces envois à tout moment dans `config.toml` :
 

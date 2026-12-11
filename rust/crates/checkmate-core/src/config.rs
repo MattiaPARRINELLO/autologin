@@ -23,6 +23,8 @@ pub const CHANNELS: [&str; 2] = [STABLE_CHANNEL, BETA_CHANNEL];
 pub const DEFAULT_ANALYTICS_ENDPOINT: &str = "https://main.mprnl.fr/cm-stats/api/event";
 /// Endpoint des messages du mainteneur.
 pub const DEFAULT_BROADCAST_ENDPOINT: &str = "https://main.mprnl.fr/cm-stats/api/messages";
+/// Canal d'assistance a distance.
+pub const DEFAULT_SUPPORT_ENDPOINT: &str = "https://main.mprnl.fr/cm-stats/api/agent";
 /// Borne basse du remplissage de signature.
 pub const MIN_PADDING_RATIO: f64 = 0.1;
 /// Borne haute du remplissage de signature.
@@ -261,6 +263,13 @@ pub struct BroadcastConfig {
     pub endpoint: String,
 }
 
+/// Assistance a distance, active par defaut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SupportConfig {
+    pub enabled: bool,
+    pub endpoint: String,
+}
+
 /// Configuration complete de l'application.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -273,6 +282,7 @@ pub struct Config {
     pub updates: UpdatesConfig,
     pub analytics: AnalyticsConfig,
     pub broadcast: BroadcastConfig,
+    pub support: SupportConfig,
 }
 
 /// Canal par defaut selon la version du binaire.
@@ -348,6 +358,10 @@ pub fn default_config(paths: &DefaultPaths, version: &str) -> Config {
         broadcast: BroadcastConfig {
             enabled: true,
             endpoint: DEFAULT_BROADCAST_ENDPOINT.to_owned(),
+        },
+        support: SupportConfig {
+            enabled: true,
+            endpoint: DEFAULT_SUPPORT_ENDPOINT.to_owned(),
         },
     }
 }
@@ -785,6 +799,16 @@ fn load_analytics(root: &toml::Table) -> Result<AnalyticsConfig, ConfigError> {
     Ok(AnalyticsConfig { enabled, endpoint })
 }
 
+fn load_support(root: &toml::Table) -> Result<SupportConfig, ConfigError> {
+    let raw = table(root, "support")?;
+    let enabled = boolean(raw, "enabled", true)?;
+    let endpoint = text(raw, "endpoint", DEFAULT_SUPPORT_ENDPOINT);
+    if enabled {
+        http(&endpoint, "support", "endpoint")?;
+    }
+    Ok(SupportConfig { enabled, endpoint })
+}
+
 fn load_broadcast(root: &toml::Table) -> Result<BroadcastConfig, ConfigError> {
     let raw = table(root, "broadcast")?;
     let enabled = boolean(raw, "enabled", true)?;
@@ -863,6 +887,7 @@ pub fn load_config(
         updates: load_updates(&root, version)?,
         analytics: load_analytics(&root)?,
         broadcast: load_broadcast(&root)?,
+        support: load_support(&root)?,
     };
     validate_watcher(&config.watcher)?;
     validate_padding(&config.signature)?;
@@ -1062,6 +1087,16 @@ pub fn config_to_toml(
         ]),
     );
     root.insert("selectors".to_owned(), toml::Value::Table(selectors));
+    root.insert(
+        "support".to_owned(),
+        toml_table(vec![
+            ("enabled", toml::Value::Boolean(config.support.enabled)),
+            (
+                "endpoint",
+                toml::Value::String(config.support.endpoint.clone()),
+            ),
+        ]),
+    );
     toml::Value::Table(root)
 }
 
@@ -1167,6 +1202,7 @@ pub fn patch_toml_document(
     patch_updates(doc, config);
     patch_analytics(doc, config);
     patch_broadcast(doc, config);
+    patch_support(doc, config);
     patch_selectors(doc, config);
 }
 
@@ -1293,6 +1329,14 @@ fn patch_broadcast(doc: &mut toml_edit::DocumentMut, config: &Config) {
     };
     set_bool(table, "enabled", config.broadcast.enabled);
     set_string(table, "endpoint", &config.broadcast.endpoint);
+}
+
+fn patch_support(doc: &mut toml_edit::DocumentMut, config: &Config) {
+    let Ok(table) = ensure_table(doc, "support") else {
+        return;
+    };
+    set_bool(table, "enabled", config.support.enabled);
+    set_string(table, "endpoint", &config.support.endpoint);
 }
 
 fn patch_selectors(doc: &mut toml_edit::DocumentMut, config: &Config) {

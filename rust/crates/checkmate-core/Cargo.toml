@@ -17,6 +17,10 @@ url.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 time.workspace = true
+ml-dsa.workspace = true
+ml-kem.workspace = true
+aes-gcm.workspace = true
+hex.workspace = true
 
 [lints]
 workspace = true

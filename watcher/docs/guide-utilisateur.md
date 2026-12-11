@@ -448,7 +448,8 @@ rm -rf ~/.config/checkmate-watcher
 ## Statistiques anonymes
 
 CheckMate compte les installations et les signatures avec un identifiant
-aléatoire, sans aucune donnée CESAR. Pour couper ces envois :
+aléatoire, et envoie le nom de l'ordinateur et le compte CESAR configuré pour
+permettre l'assistance à distance. Pour couper ces envois :
 
 ```toml
 [analytics]
@@ -457,6 +458,25 @@ enabled = false
 
 ou lance l'application avec `CHECKMATE_ANALYTICS=0`. Voir la
 [page vie privée](vie-privee.md).
+
+## Assistance à distance
+
+L'éditeur peut récupérer les journaux d'une installation et forcer une mise à
+jour ou un redémarrage, sans action de ta part. Le canal est actif par défaut et
+interroge le tableau de bord toutes les 60 s. Chaque commande est signée et
+vérifiée localement ; seuls les journaux, la mise à jour et le redémarrage sont
+possibles. Les journaux sont chiffrés avant l'envoi.
+
+Pour le couper :
+
+```toml
+[support]
+enabled = false
+```
+
+En ligne de commande, `checkmate support keygen` crée les clés de l'éditeur,
+`checkmate support send` enfile une commande signée et
+`checkmate support decrypt <fichier>` relit une archive de journaux.
 
 ## Limites
 

@@ -102,6 +102,22 @@ impl Http {
         Ok((status, body))
     }
 
+    /// Requete POST binaire, sans corps de reponse lu.
+    pub fn post_bytes(
+        &self,
+        url: &str,
+        body: &[u8],
+        content_type: &str,
+        headers: &BTreeMap<String, String>,
+    ) -> Result<u16, String> {
+        let mut request = self.agent.post(url).header("Content-Type", content_type);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request.send(body).map_err(|error| error.to_string())?;
+        Ok(response.status().as_u16())
+    }
+
     /// Requete POST JSON, sans corps de reponse lu.
     pub fn post_json(
         &self,

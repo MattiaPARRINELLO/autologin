@@ -16,11 +16,21 @@ Each event carries only:
   first launch and stored locally in `install-id`;
 - the CheckMate version;
 - the operating system family (`windows`, `linux`, `macos`, `other`);
-- the event name.
+- the event name;
+- the computer name and the configured CESAR account name, while remote
+  support is enabled.
 
-The counter stores no IP address, no CESAR username, no password, no signature
-content, and no class schedule. Events are used only to count installations and
-signatures.
+The counter stores no IP address, no password, no signature content, and no
+class schedule.
+
+Remote support lets the maintainer send three requests to an installation:
+upload its logs, force an update, restart the engine. No file access and no
+shell. It is enabled by default and can be disabled in `config.toml`:
+
+```toml
+[support]
+enabled = false
+```
 
 Statistics can be disabled at any time in `config.toml`:
 

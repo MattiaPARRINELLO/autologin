@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -14,7 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from collector import Store, make_server
+from collector import (
+    COMMAND_MAX_DELIVERIES,
+    COMMAND_REDELIVERY,
+    RateLimiter,
+    Store,
+    make_server,
+)
 
 KEY = "cle-de-test"
 SUMMARY_EVENTS = [
@@ -25,6 +32,21 @@ SUMMARY_EVENTS = [
     ("a" * 32, "signature", "0.6.2", "linux"),
     ("b" * 32, "signature", "0.6.2", "windows"),
 ]
+COMMAND_TIME = 1_700_000_000
+
+
+def signed_command(**overrides) -> dict:
+    payload = {
+        "install": "a" * 32,
+        "id": "b" * 32,
+        "action": "logs",
+        "issuedAt": COMMAND_TIME,
+        "expiresAt": COMMAND_TIME + 3600,
+        "nonce": "c" * 32,
+        "signature": "d" * 6618,
+    }
+    payload.update(overrides)
+    return payload
 
 
 class StoreTests(unittest.TestCase):
@@ -66,6 +88,16 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(summary["versions"][0]["installs"], 2)
         self.assertEqual(summary["platforms"][0]["installs"], 2)
 
+    def test_devices_keep_the_last_identity(self) -> None:
+        self.store.record(
+            "a" * 32, "install", "1.0.3", "windows", "PC-DE-MATTIA", "mattia"
+        )
+        self.store.record("a" * 32, "signature", "1.0.3", "windows")
+        devices = self.store.devices()
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0]["host"], "PC-DE-MATTIA")
+        self.assertEqual(devices[0]["cesar"], "mattia")
+
     def test_empty_summary(self) -> None:
         totals = self.store.summary()["totals"]
         self.assertEqual(totals["installs"], 0)
@@ -80,6 +112,106 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.delete_message(first["id"]))
         self.assertFalse(self.store.delete_message(first["id"]))
 
+    def test_commands_are_unique(self) -> None:
+        self.assertTrue(self.store.add_command(signed_command()))
+        self.assertFalse(self.store.add_command(signed_command()))
+
+    def test_delivery_happens_once(self) -> None:
+        self.store.add_command(signed_command())
+        later = COMMAND_TIME + 10
+        delivered = self.store.deliver_commands("a" * 32, later)
+        self.assertEqual([command["action"] for command in delivered], ["logs"])
+        self.assertEqual(self.store.deliver_commands("a" * 32, later), [])
+        self.assertEqual(self.store.deliver_commands("e" * 32, later), [])
+
+    def test_expired_command_is_not_delivered(self) -> None:
+        self.store.add_command(signed_command())
+        self.assertEqual(self.store.deliver_commands("a" * 32, COMMAND_TIME + 7200), [])
+
+    def test_command_without_result_is_delivered_again(self) -> None:
+        self.store.add_command(signed_command())
+        later = COMMAND_TIME + 10
+        self.assertEqual(len(self.store.deliver_commands("a" * 32, later)), 1)
+        self.assertEqual(self.store.deliver_commands("a" * 32, later), [])
+        retry = later + COMMAND_REDELIVERY + 1
+        self.assertEqual(len(self.store.deliver_commands("a" * 32, retry)), 1)
+        self.store.record_result("a" * 32, "b" * 32, "ok", "")
+        self.assertEqual(
+            self.store.deliver_commands("a" * 32, retry + COMMAND_REDELIVERY + 1), []
+        )
+
+    def test_lost_response_leaves_the_command_to_deliver(self) -> None:
+        self.store.add_command(signed_command())
+        delivered = self.store.deliver_commands("a" * 32, COMMAND_TIME + 10)
+        released = self.store.release_commands(
+            "a" * 32, [command["id"] for command in delivered]
+        )
+        self.assertEqual(released, 1)
+        again = self.store.deliver_commands("a" * 32, COMMAND_TIME + 11)
+        self.assertEqual(len(again), 1)
+
+    def test_redelivery_stops_after_a_few_attempts(self) -> None:
+        self.store.add_command(signed_command())
+        now = COMMAND_TIME + 10
+        for _ in range(COMMAND_MAX_DELIVERIES):
+            self.assertEqual(len(self.store.deliver_commands("a" * 32, now)), 1)
+            now += COMMAND_REDELIVERY + 1
+        self.assertEqual(self.store.deliver_commands("a" * 32, now), [])
+        command = self.store.commands()[0]
+        self.assertEqual(command["status"], "error")
+        self.assertEqual(command["detail"], "sans resultat")
+
+    def test_polling_purges_old_commands(self) -> None:
+        self.store.add_command(signed_command())
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE commands SET created_at = ?", ("2000-01-01T00:00:00+00:00",)
+            )
+        self.store.deliver_commands("a" * 32, COMMAND_TIME + 10)
+        self.assertEqual(self.store._rows("SELECT id FROM commands"), [])
+
+    def test_result_is_scoped_to_the_installation(self) -> None:
+        self.store.add_command(signed_command())
+        self.assertFalse(self.store.record_result("e" * 32, "b" * 32, "ok", ""))
+        self.assertTrue(self.store.record_result("a" * 32, "b" * 32, "ok", "fini"))
+        command = self.store.commands()[0]
+        self.assertEqual(command["status"], "ok")
+        self.assertEqual(command["detail"], "fini")
+
+    def test_old_commands_are_purged(self) -> None:
+        self.store.add_command(signed_command())
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE commands SET created_at = ?", ("2000-01-01T00:00:00+00:00",)
+            )
+        self.assertEqual(self.store.purge_commands(), 1)
+        self.assertEqual(self.store.commands(), [])
+
+
+class RateLimiterTests(unittest.TestCase):
+    def test_keys_are_bounded(self) -> None:
+        limiter = RateLimiter(limit=5, window=3600, max_keys=10)
+        for index in range(100):
+            self.assertTrue(limiter.allow(f"install:{index:032x}"))
+        self.assertLessEqual(len(limiter._hits), 10)
+
+    def test_expired_keys_are_dropped_before_eviction(self) -> None:
+        limiter = RateLimiter(limit=1, window=60, max_keys=2)
+        self.assertTrue(limiter.allow("ancienne"))
+        with limiter._lock:
+            for hits in limiter._hits.values():
+                hits[0] -= 3600
+        self.assertTrue(limiter.allow("recente"))
+        self.assertTrue(limiter.allow("autre"))
+        self.assertNotIn("ancienne", limiter._hits)
+        self.assertIn("recente", limiter._hits)
+
+    def test_limit_still_applies(self) -> None:
+        limiter = RateLimiter(limit=2, window=3600, max_keys=10)
+        self.assertTrue(limiter.allow("a"))
+        self.assertTrue(limiter.allow("a"))
+        self.assertFalse(limiter.allow("a"))
+
 
 class HttpTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -88,7 +220,11 @@ class HttpTests(unittest.TestCase):
         self._start_http()
 
     def _start_http(self) -> None:
-        options = {"ingest_key": KEY, "dashboard_password": "secret"}
+        options = {
+            "ingest_key": KEY,
+            "dashboard_password": "secret",
+            "log_dir": Path(self.tmp.name) / "logs",
+        }
         self.server = make_server(0, self.store, **options)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -168,6 +304,21 @@ class HttpTests(unittest.TestCase):
             urllib.request.urlopen(self.base + path)
         self.assertEqual(raised.exception.code, 401)
 
+    def test_devices_endpoint_is_authenticated(self) -> None:
+        self.post(self.event(host="PC-DE-MATTIA", cesar="mattia"))
+        self._assert_unauthorized("/api/devices")
+        with urllib.request.urlopen(
+            self._authorized_request("/api/devices")
+        ) as response:
+            data = json.loads(response.read())
+        self.assertEqual(data["devices"][0]["host"], "PC-DE-MATTIA")
+        self.assertEqual(data["devices"][0]["cesar"], "mattia")
+
+    def test_bad_identity_is_dropped(self) -> None:
+        self.post(self.event(host="<script>"))
+        devices = self.store.devices()
+        self.assertIsNone(devices[0]["host"])
+
     def test_stats_endpoint(self) -> None:
         self.post(self.event())
         token = base64.b64encode(b"checkmate:secret").decode("ascii")
@@ -229,6 +380,130 @@ class HttpTests(unittest.TestCase):
         for payload in payloads:
             status, _ = self.broadcast(payload)
             self.assertEqual(status, 400, payload)
+
+    def _agent_post(self, path: str, data: bytes, headers: dict[str, str]):
+        request = urllib.request.Request(
+            self.base + path, data=data, headers=headers, method="POST"
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    def enqueue(self, payload: dict, *, authorized: bool = True):
+        headers = {"Content-Type": "application/json"}
+        if authorized:
+            headers.update(self._auth_headers())
+        return self._agent_post(
+            "/api/agent/commands", json.dumps(payload).encode("utf-8"), headers
+        )
+
+    def commands(self, install: str = "a" * 32):
+        url = self.base + f"/api/agent/commands?install={install}&version=1.0.3"
+        try:
+            with urllib.request.urlopen(url) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    def test_enqueue_requires_password(self) -> None:
+        status, _ = self.enqueue(signed_command(), authorized=False)
+        self.assertEqual(status, 401)
+        self.assertEqual(self.store.commands(), [])
+
+    def test_enqueue_and_validate_command(self) -> None:
+        status, body = self.enqueue(signed_command())
+        self.assertEqual(status, 201)
+        self.assertEqual(body["id"], "b" * 32)
+        status, _ = self.enqueue(signed_command())
+        self.assertEqual(status, 409)
+
+    def test_bad_command_is_rejected(self) -> None:
+        payloads = (
+            signed_command(install="pas-un-hex"),
+            signed_command(action="shell"),
+            signed_command(id="court"),
+            signed_command(issuedAt="1700000000"),
+            signed_command(expiresAt=COMMAND_TIME + 24 * 3600 + 1),
+            signed_command(nonce="pas-un-hex"),
+            signed_command(signature="d" * 64),
+        )
+        for payload in payloads:
+            status, _ = self.enqueue(payload)
+            self.assertEqual(status, 400, payload)
+        self.assertEqual(self.store.commands(), [])
+
+    def test_command_is_delivered_once(self) -> None:
+        issued_at = int(time.time())
+        self.enqueue(signed_command(issuedAt=issued_at, expiresAt=issued_at + 3600))
+        install = "a" * 32
+        status, body = self.commands(install)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["commands"]), 1)
+        command = body["commands"][0]
+        self.assertEqual(command["action"], "logs")
+        self.assertEqual(command["nonce"], "c" * 32)
+        self.assertEqual(command["signature"], "d" * 6618)
+        self.assertEqual(self.commands(install)[1]["commands"], [])
+        self.assertEqual(self.commands("e" * 32)[1]["commands"], [])
+
+    def test_expired_command_is_not_delivered(self) -> None:
+        issued_at = int(time.time()) - 7200
+        self.enqueue(signed_command(issuedAt=issued_at, expiresAt=issued_at + 3600))
+        self.assertEqual(self.commands()[1]["commands"], [])
+
+    def test_polling_quota_is_per_installation(self) -> None:
+        for _ in range(130):
+            status, _ = self.commands("a" * 32)
+            self.assertEqual(status, 200)
+        self.assertEqual(self.commands("e" * 32)[0], 200)
+
+    def result(self, payload: dict):
+        headers = {"Content-Type": "application/json"}
+        return self._agent_post(
+            "/api/agent/result", json.dumps(payload).encode("utf-8"), headers
+        )
+
+    def test_result_updates_the_command(self) -> None:
+        self.enqueue(signed_command())
+        payload = {"install": "a" * 32, "id": "b" * 32, "status": "ok"}
+        status, _ = self.result({**payload, "install": "e" * 32})
+        self.assertEqual(status, 404)
+        status, _ = self.result({**payload, "status": "peut-etre"})
+        self.assertEqual(status, 400)
+        status, _ = self.result({**payload, "detail": "archive prete"})
+        self.assertEqual(status, 200)
+        command = self.store.commands()[0]
+        self.assertEqual(command["status"], "ok")
+        self.assertEqual(command["detail"], "archive prete")
+
+    def upload(self, body: bytes, *, command_id: str = "b" * 32, install="a" * 32):
+        headers = {"Content-Type": "application/octet-stream"}
+        path = f"/api/agent/logs?install={install}&id={command_id}"
+        return self._agent_post(path, body, headers)
+
+    def test_log_upload_is_bounded_and_downloadable(self) -> None:
+        self.enqueue(signed_command())
+        status, _ = self.upload(b"journal", install="e" * 32)
+        self.assertEqual(status, 404)
+        status, _ = self.upload(b"journal")
+        self.assertEqual(status, 201)
+        path = Path(self.tmp.name) / "logs" / f"{'b' * 32}-{'a' * 32}.bin"
+        self.assertEqual(path.read_bytes(), b"journal")
+        self.assertTrue(self.store.commands()[0]["has_log"])
+        request = self._authorized_request(
+            f"/api/commands/log?install={'a' * 32}&id={'b' * 32}"
+        )
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual(response.read(), b"journal")
+
+    def test_oversized_log_is_rejected(self) -> None:
+        self.enqueue(signed_command())
+        status, body = self.upload(b"x" * (10 * 1024 * 1024 + 1))
+        self.assertEqual(status, 413)
+        self.assertEqual(body["error"], "too_large")
+        self.assertFalse(self.store.commands()[0]["has_log"])
 
 
 if __name__ == "__main__":

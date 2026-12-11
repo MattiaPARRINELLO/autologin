@@ -266,6 +266,36 @@ L'unité systemd utilisateur garde le nom `checkmate-watcher.service` et lance
 `checkmate run --config ...`. L'entrée Windows `CheckMate` de
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` lance la même commande.
 
+## Assistance à distance
+
+Le moteur interroge `GET <endpoint>/commands?install=<id>&version=<v>` au
+démarrage puis toutes les 60 s, dans les mêmes tâches de fond que la diffusion.
+Une interrogation simultanée est empêchée par un verrou.
+
+- Le message signé est `v1\n<install>\n<id>\n<action>\n<issuedAt>\n<expiresAt>\n<nonce>`,
+  avec `issuedAt` et `expiresAt` en entiers Unix (secondes), vérifié en ML-DSA-65
+  (FIPS 204). Les clés publiques de signature et de chiffrement des journaux sont
+  embarquées à la compilation et surchargeables par
+  `CHECKMATE_SUPPORT_SIGN_PUBKEY` et `CHECKMATE_SUPPORT_LOG_PUBKEY` ; sans clé,
+  aucune commande n'est acceptée.
+- Seules les actions `logs`, `update` et `restart` existent. Une commande de plus
+  de 24 h, expirée ou émise loin dans le futur est ignorée, et un identifiant
+  déjà traité n'est pas rejoué.
+- `logs` reprend l'archive de support existante, la chiffre en ML-KEM-768
+  (FIPS 203) puis AES-256-GCM dans l'enveloppe `CKME1`, la dépose sur
+  `POST <endpoint>/logs` (10 Mio maximum, délai de dépôt dédié) et publie
+  `POST <endpoint>/result`.
+- `update` lance `checkmate update now --yes --automatic`. `restart` écrit
+  `stop_requested`, puis un veilleur attend la fin du moteur et le relance, y
+  compris sous Windows.
+- `checkmate support keygen` écrit `sign.key` et `log.key` en `0600` dans
+  `~/.config/checkmate-support` et affiche les clés publiques. `support send`
+  signe et enfile une commande avec l'authentification du tableau de bord
+  (`CHECKMATE_SUPPORT_USER`, `CHECKMATE_SUPPORT_PASSWORD`, ou `--user` et
+  `--password-file`). `support decrypt <fichier>` déchiffre une archive de journaux.
+- `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
+  `https://main.mprnl.fr/cm-stats/api/agent`.
+
 ## Frontière de sécurité
 
 - Le mot de passe ne passe jamais dans les logs ; il vient du trousseau ou de

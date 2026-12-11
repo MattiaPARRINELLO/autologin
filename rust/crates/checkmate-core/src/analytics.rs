@@ -1,8 +1,10 @@
 //! Compteurs d'usage anonymes : construction du payload et opt-out.
 //!
 //! Port de `watcher/src/checkmate_watcher/analytics.py` pour les regles pures.
-//! Aucune donnee CESAR, aucun identifiant de compte, aucune adresse IP. Seul un
-//! identifiant d'installation aleatoire compte les utilisateurs uniques.
+//! Aucun cookie, aucune adresse IP. Seul un identifiant d'installation aleatoire
+//! compte les utilisateurs uniques. Quand l'assistance a distance est active,
+//! le nom de l'ordinateur et le compte CESAR configure sont joints pour
+//! retrouver l'appareil.
 
 use serde::Serialize;
 
@@ -28,6 +30,34 @@ pub struct Payload {
     pub event: String,
     pub version: String,
     pub os: String,
+    /// Nom de l'ordinateur, pour retrouver l'appareil dans l'assistance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Compte CESAR configure, pour la meme raison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cesar: Option<String>,
+}
+
+/// Nettoie une identite d'assistance : 64 caracteres au plus, sans espace.
+///
+/// Les caracteres autorises suffisent aux noms de machine et de compte ; tout
+/// le reste est retire pour ne jamais envoyer de texte libre.
+#[must_use]
+pub fn clean_identity(value: &str) -> Option<String> {
+    let cleaned: String = value
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | '@' | '\\')
+        })
+        .take(64)
+        .collect();
+    let cleaned =
+        cleaned.trim_matches(|character: char| matches!(character, '-' | '_' | '.' | '@' | '\\'));
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_owned())
+    }
 }
 
 /// Nom de plateforme normalise, comme `analytics._platform_name`.
@@ -69,6 +99,8 @@ pub fn payload(install: &str, event: &str, version: &str, system: &str) -> Paylo
         event: event.to_owned(),
         version: version.to_owned(),
         os: platform_name(system).to_owned(),
+        host: None,
+        cesar: None,
     }
 }
 
@@ -94,6 +126,25 @@ mod tests {
         assert_eq!(value["version"], "1.0.0");
         assert_eq!(value["os"], "linux");
         assert!(value.get("username").is_none());
+    }
+
+    #[test]
+    fn nettoie_les_identites_d_assistance() {
+        assert_eq!(
+            clean_identity("PC-DE-MATTIA"),
+            Some("PC-DE-MATTIA".to_owned())
+        );
+        assert_eq!(
+            clean_identity(" jean.dupont@exemple.fr "),
+            Some("jean.dupont@exemple.fr".to_owned())
+        );
+        assert_eq!(clean_identity("a b\tc"), Some("abc".to_owned()));
+        assert_eq!(
+            clean_identity(&"x".repeat(80)).map(|value| value.len()),
+            Some(64)
+        );
+        assert_eq!(clean_identity("   "), None);
+        assert_eq!(clean_identity("--.."), None);
     }
 
     #[test]
