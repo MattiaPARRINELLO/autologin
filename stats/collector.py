@@ -183,6 +183,8 @@ class Store:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._purge_lock = threading.Lock()
+        self._next_purge = 0.0
         with self._connect() as connection:
             connection.executescript(SCHEMA)
             columns = {
@@ -328,6 +330,7 @@ class Store:
         consomme pas.
         """
         current = int(time.time()) if now is None else now
+        self._purge_if_due()
         delivered_at = _timestamp(current)
         retry_before = _timestamp(current - COMMAND_REDELIVERY)
         with self._connect() as connection:
@@ -348,6 +351,15 @@ class Store:
                 )
                 released += cursor.rowcount
         return released
+
+    def _purge_if_due(self) -> None:
+        """Purge les commandes anciennes au plus une fois par heure."""
+        now = time.monotonic()
+        with self._purge_lock:
+            if now < self._next_purge:
+                return
+            self._next_purge = now + COMMAND_PURGE_INTERVAL
+        self.purge_commands()
 
     def record_result(
         self, install_id: str, command_id: str, status: str, detail: str
