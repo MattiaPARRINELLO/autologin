@@ -659,6 +659,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == AGENT_COMMANDS_PATH:
             self._enqueue_command()
             return
+        if path == AGENT_RESULT_PATH:
+            self._command_result()
+            return
+        if path == AGENT_LOGS_PATH:
+            self._command_logs()
+            return
         self._reject(404, "not_found")
 
     def _enqueue_command(self) -> None:
@@ -675,6 +681,55 @@ class Handler(BaseHTTPRequestHandler):
             self._reject(409, "duplicate")
             return
         self._json(201, {"ok": True, "id": command["id"]})
+
+    def _command_result(self) -> None:
+        if not self.agent_limiter.allow(self.client_address[0]):
+            self._reject(429, "rate_limited")
+            return
+        payload = self._read_payload()
+        if payload is None:
+            return
+        result = _valid_result(payload)
+        if result is None:
+            self._reject(400, "bad_result")
+            return
+        if not self.store.record_result(
+            result["install"], result["id"], result["status"], result["detail"]
+        ):
+            self._reject(404, "not_found")
+            return
+        self._json(200, {"ok": True})
+
+    def _command_logs(self) -> None:
+        if not self.agent_limiter.allow(self.client_address[0]):
+            self._reject(429, "rate_limited")
+            return
+        query = parse_qs(urlparse(self.path).query)
+        install = query.get("install", [""])[0]
+        command_id = query.get("id", [""])[0]
+        if not INSTALL_RE.fullmatch(install):
+            self._reject(400, "bad_install")
+            return
+        if not COMMAND_ID_RE.fullmatch(command_id):
+            self._reject(400, "bad_id")
+            return
+        body = self._read_raw(MAX_AGENT_BODY)
+        if body is None:
+            return
+        if not self.store.owns_command(install, command_id):
+            self._reject(404, "not_found")
+            return
+        path = self._write_log(command_id, install, body)
+        if not self.store.set_command_log(install, command_id, str(path)):
+            self._reject(404, "not_found")
+            return
+        self._json(201, {"ok": True})
+
+    def _write_log(self, command_id: str, install: str, body: bytes) -> Path:
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        path = self.log_dir / f"{command_id}-{install}.bin"
+        path.write_bytes(body)
+        return path
 
     def _create_event(self) -> None:
         if not self.limiter.allow(self.client_address[0]):
@@ -733,6 +788,19 @@ class Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._reject(400, "bad_json")
             return None
+
+    def _read_raw(self, limit: int) -> bytes | None:
+        """Corps brut borne : lit au plus ``limit + 1`` octets pour trancher."""
+        length = self._read_length()
+        if length <= 0:
+            self._reject(400, "bad_size")
+            return None
+        body = self.rfile.read(min(length, limit + 1))
+        if len(body) > limit:
+            self.close_connection = True
+            self._reject(413, "too_large")
+            return None
+        return body
 
     def _store_event(self, payload: dict) -> None:
         fields = _event_fields(payload)
@@ -1063,6 +1131,7 @@ def _server_options() -> dict:
         "ingest_key": os.environ.get("CHECKMATE_INGEST_KEY", ""),
         "dashboard_user": os.environ.get("CHECKMATE_DASHBOARD_USER", "checkmate"),
         "dashboard_password": (os.environ.get("CHECKMATE_DASHBOARD_PASSWORD") or None),
+        "log_dir": os.environ.get("CHECKMATE_AGENT_LOGS", "data/logs"),
     }
 
 
