@@ -32,6 +32,7 @@ use crate::releases_io;
 use crate::runtime::{self, Blocked, PrimitiveMoment, SnapshotInput};
 use crate::selectors_io;
 use crate::state_io::{StateStore, now};
+use crate::support_channel;
 use crate::{http::Http, paths};
 
 /// Options de la commande `checkmate run`.
@@ -46,30 +47,60 @@ pub struct Options {
 const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
 /// Intervalle de lecture des messages diffuses par le tableau de bord.
 const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
+/// Intervalle d'interrogation du canal d'assistance.
+const SUPPORT_INTERVAL: Duration = Duration::from_secs(support_channel::POLL_INTERVAL_SECONDS);
 
-/// Taches de fond : messages diffuses et mise a jour automatique.
+/// Taches de fond : messages diffuses, assistance et mise a jour automatique.
 struct BackgroundTasks {
     client: Http,
     notify_enabled: bool,
     config_path: std::path::PathBuf,
+    stop: Arc<AtomicBool>,
     next_broadcast: Instant,
+    next_support: Instant,
     next_update: Instant,
 }
 
 impl BackgroundTasks {
-    fn new(notify_enabled: bool, config_path: std::path::PathBuf) -> Self {
+    fn new(notify_enabled: bool, config_path: std::path::PathBuf, stop: Arc<AtomicBool>) -> Self {
         Self {
             client: Http::default_client(),
             notify_enabled,
             config_path,
+            stop,
             next_broadcast: Instant::now(),
+            next_support: Instant::now(),
             next_update: Instant::now(),
         }
     }
 
     fn maybe_run(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
         self.maybe_broadcast(config, state, logger);
+        self.maybe_support(config, state, logger);
         self.maybe_update(config, state, logger);
+        self.observe_stop(state, logger);
+    }
+
+    /// Applique un arret demande pendant une pause ou une attente.
+    ///
+    /// Sans cette lecture, un `restart` d'assistance reste sans effet jusqu'a
+    /// la prochaine fenetre de cours.
+    fn observe_stop(&mut self, state: &mut StateStore, logger: &Logger) {
+        if state.meta("stop_requested") != Some("1") {
+            return;
+        }
+        logger.info("watcher", "arret demande par l'interface ou l'assistance");
+        let _ = state.remove_meta("stop_requested");
+        self.stop.store(true, Ordering::Release);
+    }
+
+    /// Interroge le canal d'assistance sans retarder les autres taches.
+    fn maybe_support(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        if Instant::now() < self.next_support {
+            return;
+        }
+        self.next_support = Instant::now() + SUPPORT_INTERVAL;
+        support_channel::poll(&self.client, config, state, &self.config_path, logger);
     }
 
     fn maybe_broadcast(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
@@ -157,6 +188,7 @@ impl BackgroundTasks {
             self.maybe_run(config, state, logger);
             let next_wake = self
                 .next_broadcast
+                .min(self.next_support)
                 .min(self.next_update)
                 .saturating_duration_since(Instant::now());
             let chunk = remaining.min(next_wake).min(Duration::from_secs(30));
@@ -242,9 +274,11 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     // bloquer les mises a jour indefiniment.
     let _ = state.remove_meta("signing_started_at");
     let _ = state.save();
+    let (stop, sigint) = install_stop_flag();
     let mut background = BackgroundTasks::new(
         config.notifications.enabled && !options.dry_run,
         options.config_path.clone(),
+        stop.clone(),
     );
     if !options.dry_run
         && let Some(note) =
@@ -265,7 +299,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         &format!("CheckMate {} demarre", checkmate_core::VERSION),
     );
 
-    let (stop, sigint) = install_stop_flag();
     let snapshot = Arc::new(Mutex::new(serde_json::Value::Null));
     #[allow(clippy::cast_possible_truncation)]
     let started_at = now() as i64;

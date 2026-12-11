@@ -453,6 +453,25 @@ enabled = false
 ou lance l'application avec `CHECKMATE_ANALYTICS=0`. Voir la
 [page vie privée](vie-privee.md).
 
+## Assistance à distance
+
+L'éditeur peut récupérer les journaux d'une installation et forcer une mise à
+jour ou un redémarrage, sans action de ta part. Le canal est actif par défaut et
+interroge le tableau de bord toutes les 60 s. Chaque commande est signée et
+vérifiée localement ; seuls les journaux, la mise à jour et le redémarrage sont
+possibles. Les journaux sont chiffrés avant l'envoi.
+
+Pour le couper :
+
+```toml
+[support]
+enabled = false
+```
+
+En ligne de commande, `checkmate support keygen` crée les clés de l'éditeur,
+`checkmate support send` enfile une commande signée et
+`checkmate support decrypt <fichier>` relit une archive de journaux.
+
 ## Limites
 
 - La machine doit être allumée et la session ouverte. En veille, la reprise est
