@@ -585,13 +585,18 @@ async fn finish_timeout(
     save: &mut SaveState,
     error: BrowserError,
 ) -> Result<Outcome, BrowserError> {
-    let verified = verify_after_reload(page, options).await;
+    let verified = reload_shows_button(page, options).await;
     let _ = overlay::remove(page).await;
-    if verified.is_ok() {
-        return Ok(Outcome::signed_with(None));
+    match verified {
+        Ok(false) => Ok(Outcome::signed_with(None)),
+        Ok(true) => {
+            save.proved_unsaved();
+            Err(error)
+        }
+        // Un rechargement impossible, un navigateur ferme ou une navigation
+        // expiree ne prouvent rien : ne jamais renvoyer de signature.
+        Err(reload_error) => Err(reload_error),
     }
-    save.proved_unsaved();
-    Err(error)
 }
 
 async fn click_save(save: &Element) -> Result<(), BrowserError> {
@@ -814,13 +819,21 @@ fn rejection(ink: Option<trace::Ink>, coverage: Option<f64>, threshold: f64) -> 
     }
 }
 
-async fn verify_after_reload(page: &Page, options: &SignOptions) -> Result<(), BrowserError> {
+/// Recharge la page et dit si le bouton d'emargement y est encore.
+///
+/// Une erreur de rechargement ou de navigation n'est pas une reponse : elle ne
+/// prouve jamais que le site n'a rien enregistre.
+async fn reload_shows_button(page: &Page, options: &SignOptions) -> Result<bool, BrowserError> {
     page.reload()
         .await
         .map_err(|error| BrowserError::new(format!("rafraichissement impossible : {error}")))?;
     session::wait_interactive(page, session::NAVIGATION_TIMEOUT).await?;
     let still = session::first_visible(page, &options.config.selectors.attendance_button).await?;
-    if still.is_some() {
+    Ok(still.is_some())
+}
+
+async fn verify_after_reload(page: &Page, options: &SignOptions) -> Result<(), BrowserError> {
+    if reload_shows_button(page, options).await? {
         return Err(BrowserError::new(
             "bouton d'emargement toujours visible apres rafraichissement",
         ));
