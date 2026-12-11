@@ -442,7 +442,8 @@ rm -rf ~/.config/checkmate-watcher
 ## Statistiques anonymes
 
 CheckMate compte les installations et les signatures avec un identifiant
-aléatoire, sans aucune donnée CESAR. Pour couper ces envois :
+aléatoire, et envoie le nom de l'ordinateur et le compte CESAR configuré pour
+permettre l'assistance à distance. Pour couper ces envois :
 
 ```toml
 [analytics]
