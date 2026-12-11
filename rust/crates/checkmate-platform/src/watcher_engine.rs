@@ -125,6 +125,11 @@ impl BackgroundTasks {
             self.next_update = Instant::now() + UPDATE_INTERVAL;
             return;
         };
+        if target.prerelease {
+            // Une beta reste une installation manuelle, meme sur le canal beta.
+            self.next_update = Instant::now() + UPDATE_INTERVAL;
+            return;
+        }
         logger.info(
             "mise a jour",
             &format!("installation automatique de {}", target.version_text()),
@@ -166,8 +171,10 @@ impl BackgroundTasks {
 const UPDATE_INTERVAL: Duration = Duration::from_hours(24);
 
 /// Les betas sont des versions de test : jamais installees automatiquement.
+/// Le canal ne bloque plus la mise a jour : un utilisateur du canal beta
+/// recoit les versions stables, seule une cible beta est ecartee.
 fn auto_update_allowed(config: &Config) -> bool {
-    config.updates.enabled && config.updates.automatic && config.updates.channel != "beta"
+    config.updates.enabled && config.updates.automatic
 }
 
 /// Lance l'installation silencieuse dans un processus separe.
@@ -1089,14 +1096,17 @@ mod tests {
     use checkmate_core::config::{DefaultPaths, default_config};
 
     #[test]
-    fn les_betas_ne_sont_jamais_automatiques() {
+    fn le_canal_ne_bloque_plus_la_mise_a_jour_automatique() {
         let mut config = default_config(&DefaultPaths::placeholder(), "1.0.1");
         config.updates.channel = "beta".to_owned();
         config.updates.automatic = true;
-        assert!(!auto_update_allowed(&config));
+        assert!(auto_update_allowed(&config));
         config.updates.channel = "stable".to_owned();
         assert!(auto_update_allowed(&config));
         config.updates.automatic = false;
+        assert!(!auto_update_allowed(&config));
+        config.updates.automatic = true;
+        config.updates.enabled = false;
         assert!(!auto_update_allowed(&config));
     }
 }
