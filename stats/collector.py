@@ -155,8 +155,13 @@ INSERT_COMMAND = (
 )
 SQL_DELIVER_COMMANDS = (
     "UPDATE commands SET delivered_at = ? "
-    "WHERE install_id = ? AND delivered_at IS NULL AND expires_at > ? "
+    "WHERE install_id = ? AND expires_at > ? "
+    "AND (delivered_at IS NULL OR (status = 'pending' AND delivered_at <= ?)) "
     "RETURNING id, action, issued_at, expires_at, nonce, signature"
+)
+SQL_RELEASE_COMMANDS = (
+    "UPDATE commands SET delivered_at = NULL "
+    "WHERE install_id = ? AND id = ? AND status = 'pending'"
 )
 SQL_COMMAND_RESULT = (
     "UPDATE commands SET status = ?, detail = ? WHERE id = ? AND install_id = ?"
@@ -316,15 +321,33 @@ class Store:
         return cursor.rowcount > 0
 
     def deliver_commands(self, install_id: str, now: int | None = None) -> list[dict]:
-        """Commandes non delivrees et non expirees, marquees delivrees aussitot."""
+        """Commandes a livrer, marquees delivrees avant l'envoi de la reponse.
+
+        Une commande sans resultat est livree a nouveau apres un delai de
+        grace, pour qu'une reponse perdue ou une signature refusee ne la
+        consomme pas.
+        """
         current = int(time.time()) if now is None else now
-        delivered_at = datetime.now(UTC).isoformat(timespec="seconds")
+        delivered_at = _timestamp(current)
+        retry_before = _timestamp(current - COMMAND_REDELIVERY)
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                SQL_DELIVER_COMMANDS, (delivered_at, install_id, current)
+                SQL_DELIVER_COMMANDS,
+                (delivered_at, install_id, current, retry_before),
             ).fetchall()
         return [_command_payload(row) for row in rows]
+
+    def release_commands(self, install_id: str, command_ids: list[str]) -> int:
+        """Remet a livrer les commandes dont la reponse n'est pas partie."""
+        released = 0
+        with self._connect() as connection:
+            for command_id in command_ids:
+                cursor = connection.execute(
+                    SQL_RELEASE_COMMANDS, (install_id, command_id)
+                )
+                released += cursor.rowcount
+        return released
 
     def record_result(
         self, install_id: str, command_id: str, status: str, detail: str
@@ -489,6 +512,10 @@ def _lifetime_ok(issued_at: int | None, expires_at: int | None) -> bool:
     return 0 < expires_at - issued_at <= MAX_COMMAND_LIFETIME
 
 
+def _timestamp(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, UTC).isoformat(timespec="seconds")
+
+
 def _command_payload(row: sqlite3.Row) -> dict:
     return {
         "id": row["id"],
@@ -644,7 +671,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.agent_limiter.allow(f"install:{install}"):
             self._reject(429, "rate_limited")
             return
-        self._json(200, {"commands": self.store.deliver_commands(install)})
+        commands = self.store.deliver_commands(install)
+        try:
+            self._json(200, {"commands": commands})
+        except OSError:
+            # Reponse perdue : ces commandes restent a livrer.
+            self.store.release_commands(
+                install, [command["id"] for command in commands]
+            )
 
     def _route_get(self, path: str) -> None:
         if path == "/api/stats":
