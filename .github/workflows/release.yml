@@ -96,6 +96,9 @@ jobs:
 
       - name: Construire l'installeur
         shell: pwsh
+        env:
+          CHECKMATE_SUPPORT_SIGN_PUBKEY: ${{ vars.CHECKMATE_SUPPORT_SIGN_PUBKEY }}
+          CHECKMATE_SUPPORT_LOG_PUBKEY: ${{ vars.CHECKMATE_SUPPORT_LOG_PUBKEY }}
         run: |
           ./packaging/build-windows.ps1 -Version "${{ needs.channel.outputs.version }}"
 
@@ -158,6 +161,9 @@ jobs:
 
       - name: Compiler les binaires Rust
         working-directory: rust
+        env:
+          CHECKMATE_SUPPORT_SIGN_PUBKEY: ${{ vars.CHECKMATE_SUPPORT_SIGN_PUBKEY }}
+          CHECKMATE_SUPPORT_LOG_PUBKEY: ${{ vars.CHECKMATE_SUPPORT_LOG_PUBKEY }}
         run: cargo build --release -p checkmate-cli --bin checkmate --bin checkmate-ui
 
       - name: Archive Linux
