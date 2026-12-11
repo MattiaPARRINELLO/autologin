@@ -125,8 +125,10 @@ et les prérequis sont dans
   montre encore le bouton, relance jusqu'à trois tentatives espacées de cinq
   secondes. Après un clic sans preuve contraire, aucune seconde signature n'est
   envoyée : le cycle suivant tranche et la clé de déduplication empêche un
-  doublon. Un échec de signature ne bloque le créneau que trente secondes, pour
-  laisser une chance à un serveur surchargé.
+  doublon. Un succès annoncé puis un rechargement encore ouvert ne prouve pas
+  l'échec et ne renvoie jamais de signature. Seul un échec où le site a prouvé
+  qu'il n'avait rien enregistré ne bloque le créneau que trente secondes ; les
+  erreurs de session ou de transport gardent le délai normal.
 - **Diagnostics** : `diagnostics/signature-AAAAMMJJ-HHMMSS-micro/` contient
   `diagnostic.json`, `canvas.png` et `page.png`. Le JSON ne contient ni cookie,
   ni mot de passe, ni valeur du champ caché. Seules les cinq dernières

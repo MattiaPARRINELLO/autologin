@@ -122,8 +122,9 @@ ni d'un serveur local de configuration.
   referme après quelques secondes. Le tableau de bord garde la même animation.
 - Un clic de validation perdu par un CESAR surchargé est rejoué, puis la
   signature complète est retentée si le site prouve qu'il n'a rien enregistré.
-  Un échec ne bloque le créneau que trente secondes, pour laisser une nouvelle
-  chance avant la fermeture de la fenêtre d'émargement.
+  Ce cas ne bloque le créneau que trente secondes, pour laisser une nouvelle
+  chance avant la fermeture de la fenêtre d'émargement. Les erreurs de
+  connexion gardent, elles, le délai normal.
 - Si la detection HTTP échoue ou rencontre un blocage, CheckMate prévient et
   réessaie au cycle suivant. Aucun navigateur ne reste ouvert pendant l'attente.
 - Une fois signé sur un créneau, CheckMate ne vérifie plus rien jusqu'au créneau
