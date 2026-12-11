@@ -577,9 +577,12 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             Some(Err(error)) => {
                 consecutive_errors += 1;
                 fail(&mut state, logger, &config, &error.0);
-                // La signature se fait par CDP Rust ; on garde la session HTTP et
-                // on reessaie apres erreur.
-                session = None;
+                // Une page inattendue garde la session : son horodatage de
+                // reconnexion forcee doit survivre aux essais suivants, sinon
+                // chaque nouvel essai relance un login complet.
+                if !error.0.contains(checkmate_core::detection::CALENDAR_ABSENT) {
+                    session = None;
+                }
                 if engine::restart_boundary(consecutive_errors) {
                     logger.warn("watcher", "redémarrage de la session après 3 erreurs");
                 }

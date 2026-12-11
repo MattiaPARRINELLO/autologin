@@ -802,4 +802,74 @@ mod integration {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn ne_force_qu_une_reconnexion_par_delai() {
+        let dir = directory("cooldown-reconnexion");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("ecoute");
+        let port = listener.local_addr().expect("adresse").port();
+        let config = config_for(port, &dir);
+        let mut jar = CookieJar::load(&config.watcher.http_cookies_file, "127.0.0.1");
+        jar.store(
+            "127.0.0.1",
+            "/",
+            "PHPSESSID=stale; Path=/; HttpOnly; SameSite=Lax",
+        );
+        jar.save(&config.watcher.http_cookies_file).expect("jar");
+
+        let logins = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let compteur = std::sync::Arc::clone(&logins);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let arret = std::sync::Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).expect("non bloquant");
+            while !arret.load(std::sync::atomic::Ordering::Relaxed) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(accepted) => accepted,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let (line, _, _) = read_request(&mut stream);
+                if line.starts_with("POST /connexion") {
+                    compteur.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    respond(
+                        &mut stream,
+                        303,
+                        "Location: /\r\nSet-Cookie: PHPSESSID=fresh; Path=/; HttpOnly; SameSite=Lax\r\n",
+                        "",
+                    );
+                } else if line.starts_with("GET /connexion") {
+                    respond(
+                        &mut stream,
+                        200,
+                        "",
+                        r#"<form><input name="_csrf_token" value="tok"></form>"#,
+                    );
+                } else {
+                    // Le dashboard renvoie toujours une page sans calendrier.
+                    respond(
+                        &mut stream,
+                        200,
+                        "",
+                        r#"<form><input id="username"></form>"#,
+                    );
+                }
+            }
+        });
+
+        let mut session = CesarHttp::open(&config).expect("session");
+        let today = Date::from_calendar_date(2026, time::Month::November, 16).expect("date");
+        let first = session.check(today).expect_err("page inattendue");
+        assert!(first.0.contains(detection::CALENDAR_ABSENT));
+        let second = session.check(today).expect_err("page inattendue");
+        assert!(second.0.contains(detection::CALENDAR_ABSENT));
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        server.join().expect("serveur");
+        assert_eq!(logins.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
