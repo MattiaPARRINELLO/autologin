@@ -164,6 +164,15 @@ async fn rejoue_un_clic_perdu_par_un_cesar_lent() {
 }
 
 #[tokio::test]
+async fn rejoue_une_ouverture_perdue() {
+    if executable().is_none() {
+        return;
+    }
+    let outcome = sign_variant(Some("slow-open")).await;
+    assert!(outcome.signed(), "slow-open : {outcome:?}");
+}
+
+#[tokio::test]
 async fn signe_un_emargement_ouvert() {
     let Some(executable) = executable() else {
         return;
