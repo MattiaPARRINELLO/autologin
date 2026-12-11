@@ -750,6 +750,8 @@ mod integration {
                     }
                     Err(_) => break,
                 };
+                // Sous Windows, le flux accepte herite du mode non bloquant.
+                stream.set_nonblocking(false).expect("flux bloquant");
                 let (line, headers, _) = read_request(&mut stream);
                 if line.starts_with("POST /connexion") {
                     authenticated = true;
@@ -832,6 +834,8 @@ mod integration {
                     }
                     Err(_) => break,
                 };
+                // Sous Windows, le flux accepte herite du mode non bloquant.
+                stream.set_nonblocking(false).expect("flux bloquant");
                 let (line, _, _) = read_request(&mut stream);
                 if line.starts_with("POST /connexion") {
                     compteur.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
