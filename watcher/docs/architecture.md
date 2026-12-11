@@ -293,6 +293,10 @@ Une interrogation simultanée est empêchée par un verrou.
   signe et enfile une commande avec l'authentification du tableau de bord
   (`CHECKMATE_SUPPORT_USER`, `CHECKMATE_SUPPORT_PASSWORD`, ou `--user` et
   `--password-file`). `support decrypt <fichier>` déchiffre une archive de journaux.
+- `checkmate support ui` sert une page locale sur `127.0.0.1` (port aléatoire,
+  jeton dans l'URL, `X-Checkmate-Token` exigé) qui relaie les appareils, signe
+  les trois commandes et déchiffre les journaux à la volée. La clé privée ne
+  quitte pas la machine et le serveur n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
