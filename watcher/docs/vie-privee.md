@@ -3,10 +3,12 @@
 ## Compteurs d'usage anonymes
 
 CheckMate n'a pas de compte, pas de publicité et ne suit pas ce que tu fais sur
-CESAR. Il envoie seulement deux petits événements à un compteur auto-hébergé :
+CESAR. Il envoie seulement trois petits événements à un compteur auto-hébergé :
 
 - `install`, une fois par ordinateur ;
-- `signature`, une fois par émargement réussi.
+- `signature`, une fois par émargement réussi ;
+- `checkin`, au premier démarrage d'une nouvelle version, pour que
+  l'assistance voie la machine sans attendre une signature.
 
 Chaque événement contient uniquement :
 

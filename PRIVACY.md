@@ -5,10 +5,12 @@ no advertising, and no tracking of what users do on CESAR.
 
 ## Anonymous usage statistics
 
-CheckMate sends two small events to a self-hosted counter:
+CheckMate sends three small events to a self-hosted counter:
 
 - `install`, once per computer;
-- `signature`, one per successful attendance signature.
+- `signature`, one per successful attendance signature;
+- `checkin`, on the first launch of a new version, so remote support can see
+  the machine without waiting for a signature.
 
 Each event carries only:
 
