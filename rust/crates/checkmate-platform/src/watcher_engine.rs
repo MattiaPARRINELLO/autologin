@@ -487,13 +487,13 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                     if options.once {
                         return 1;
                     }
-                    if engine::should_restart(consecutive_errors) {
-                        consecutive_errors = 0;
+                    if engine::restart_boundary(consecutive_errors) {
+                        logger.warn("watcher", "redémarrage de la session après 3 erreurs");
                     }
                     let attente = if error.0.contains(checkmate_core::login::REFUSED_LOGIN) {
                         engine::CREDENTIALS_BACKOFF_SECONDS
                     } else {
-                        poll_seconds(&config)
+                        engine::error_backoff(consecutive_errors, poll_seconds(&config))
                     };
                     background.sleep_polling(attente, &stop, &config, &mut state, logger);
                     continue;
@@ -578,9 +578,8 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 // La signature se fait par CDP Rust ; on garde la session HTTP et
                 // on reessaie apres erreur.
                 session = None;
-                if engine::should_restart(consecutive_errors) {
+                if engine::restart_boundary(consecutive_errors) {
                     logger.warn("watcher", "redémarrage de la session après 3 erreurs");
-                    consecutive_errors = 0;
                 }
             }
             None => {}
@@ -588,7 +587,12 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         if options.once {
             return 0;
         }
-        background.sleep_polling(poll_seconds(&config), &stop, &config, &mut state, logger);
+        let attente = if consecutive_errors == 0 {
+            poll_seconds(&config)
+        } else {
+            engine::error_backoff(consecutive_errors, poll_seconds(&config))
+        };
+        background.sleep_polling(attente, &stop, &config, &mut state, logger);
     }
 }
 
