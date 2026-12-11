@@ -922,9 +922,20 @@ fn fail(state: &mut StateStore, logger: &Logger, config: &Config, message: &str)
     if !error_notice_due(state, instant) {
         return;
     }
-    notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    let outcome = notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    if !notice_delivered(&outcome) {
+        return;
+    }
     let _ = state.set_meta("last_error_notice_at", instant.to_string());
     let _ = state.set_meta("error_notice_active", "1");
+}
+
+/// Vrai seulement quand la notification a réellement été affichée.
+fn notice_delivered(outcome: &notify::NotifyOutcome) -> bool {
+    matches!(
+        outcome,
+        notify::NotifyOutcome::Shown | notify::NotifyOutcome::FallbackShown
+    )
 }
 
 /// Vrai quand une notification d'erreur est due.
@@ -970,12 +981,17 @@ fn record_success(state: &mut StateStore, logger: &Logger, config: &Config) {
     }
 }
 
-fn notify(config: &Config, title: &str, body: &str, urgency: NoticeUrgency) {
+fn notify(
+    config: &Config,
+    title: &str,
+    body: &str,
+    urgency: NoticeUrgency,
+) -> notify::NotifyOutcome {
     if !config.notifications.enabled {
-        return;
+        return notify::NotifyOutcome::Unavailable("notifications desactivees".to_owned());
     }
     let notice = Notice::new(title, body).with_urgency(urgency);
-    let _ = notify::send(&notice);
+    notify::send(&notice)
 }
 
 fn sleep_seconds(seconds: f64, stop: &AtomicBool) {
@@ -1165,9 +1181,21 @@ fn format_moment(moment: PrimitiveDateTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ERROR_NOTICE_COOLDOWN_SECONDS, auto_update_allowed, error_notice_due};
+    use super::{
+        ERROR_NOTICE_COOLDOWN_SECONDS, auto_update_allowed, error_notice_due, notice_delivered,
+    };
+    use crate::notify::NotifyOutcome;
     use crate::state_io::StateStore;
     use checkmate_core::config::{DefaultPaths, default_config};
+
+    #[test]
+    fn ne_compte_que_les_notifications_affichees() {
+        assert!(notice_delivered(&NotifyOutcome::Shown));
+        assert!(notice_delivered(&NotifyOutcome::FallbackShown));
+        assert!(!notice_delivered(&NotifyOutcome::Unavailable(
+            "service absent".to_owned()
+        )));
+    }
 
     #[test]
     fn limite_les_notifications_d_erreur() {
