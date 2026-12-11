@@ -749,6 +749,9 @@ class Handler(BaseHTTPRequestHandler):
         if version and not VERSION_RE.fullmatch(version):
             self._reject(400, "bad_version")
             return
+        if not self.agent_limiter.allow(f"ip:{self.client_address[0]}"):
+            self._reject(429, "rate_limited")
+            return
         if not self.agent_limiter.allow(f"install:{install}"):
             self._reject(429, "rate_limited")
             return
