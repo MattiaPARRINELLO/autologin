@@ -115,10 +115,15 @@ ni d'un serveur local de configuration.
   premier plan et affiche l'attente sans voler le clavier. Sous Windows, elle se
   pose au-dessus des autres fenêtres au lieu d'être activée, car le système
   refuse le premier plan à un moteur en arrière-plan. Elle s'ouvre même si
-  le tableau de bord est fermé et l'icône seule tourne. Elle enchaîne sur le
-  résultat, coche verte si la signature est passée, croix rouge avec le motif en
-  cas d'échec, puis se referme après quelques secondes. Le tableau de bord garde
-  la même animation.
+  le tableau de bord est fermé et l'icône seule tourne. Quand CESAR tarde à
+  répondre, le message le dit au bout de quelques secondes et le contrôle
+  continue, sans fermer la fenêtre. Elle enchaîne sur le résultat, coche verte
+  si la signature est passée, croix rouge avec le motif en cas d'échec, puis se
+  referme après quelques secondes. Le tableau de bord garde la même animation.
+- Un clic de validation perdu par un CESAR surchargé est rejoué, puis la
+  signature complète est retentée si le site prouve qu'il n'a rien enregistré.
+  Un échec ne bloque le créneau que trente secondes, pour laisser une nouvelle
+  chance avant la fermeture de la fenêtre d'émargement.
 - Si la detection HTTP échoue ou rencontre un blocage, CheckMate prévient et
   réessaie au cycle suivant. Aucun navigateur ne reste ouvert pendant l'attente.
 - Une fois signé sur un créneau, CheckMate ne vérifie plus rien jusqu'au créneau
