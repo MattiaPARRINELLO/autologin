@@ -135,8 +135,19 @@ pub fn record_startup(config: &Config, state: &mut StateStore) {
         return;
     }
     if analytics::record_startup(state.state_mut()) {
+        let _ = state.set_meta(analytics::VERSION_SEEN_KEY, checkmate_core::VERSION);
         let _ = state.save();
         record(config, "install");
+        return;
+    }
+    // Une version deja installee ne renvoie pas d'evenement `install` : un
+    // contact au demarrage permet a l'assistance de voir la machine des le
+    // premier lancement de la nouvelle version.
+    if config.support.enabled
+        && analytics::record_checkin(state.state_mut(), checkmate_core::VERSION)
+    {
+        let _ = state.save();
+        record(config, "checkin");
     }
 }
 
