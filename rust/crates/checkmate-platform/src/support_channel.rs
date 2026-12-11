@@ -22,6 +22,11 @@ use crate::{analytics_io, paths, support_io};
 
 /// Intervalle d'interrogation du canal.
 pub const POLL_INTERVAL_SECONDS: u64 = 60;
+/// Duree maximale du depot des journaux.
+///
+/// 10 Mio a 1 Mbit/s prennent deja 80 s : le client des commandes, limite a
+/// 10 s, ne peut pas servir pour l'archive.
+pub const LOG_UPLOAD_TIMEOUT_SECONDS: u64 = 300;
 /// Cle d'etat des identifiants deja traites.
 const SEEN_KEY: &str = "support.seen_ids";
 /// Nombre d'identifiants conserves pour ne pas rejouer une commande.
@@ -29,11 +34,6 @@ const SEEN_LIMIT: usize = 50;
 
 /// Verrou qui empeche deux interrogations simultanees.
 static POLL_LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Debug, serde::Deserialize)]
-struct CommandsReply {
-    commands: Vec<SignedCommand>,
-}
 
 #[derive(Debug, serde::Serialize)]
 struct CommandResult<'a> {
@@ -124,19 +124,42 @@ pub fn poll(
             return;
         }
     };
-    let Ok(commands) = serde_json::from_str::<CommandsReply>(&reply) else {
-        logger.warn("support", "reponse du canal illisible");
-        return;
-    };
+    let (commands, skipped) = parse_commands(&reply);
+    if skipped > 0 {
+        logger.warn(
+            "support",
+            &format!("{skipped} commande(s) illisible(s) ignoree(s)"),
+        );
+    }
     let context = Context {
         client,
         config,
         config_path,
         logger,
     };
-    for command in commands.commands {
+    for command in commands {
         handle_command(&context, state, &install, &command);
     }
+}
+
+/// Analyse les commandes une par une : une entree invalide ne doit pas faire
+/// perdre les autres du meme lot.
+fn parse_commands(reply: &str) -> (Vec<SignedCommand>, usize) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(reply) else {
+        return (Vec::new(), 0);
+    };
+    let Some(items) = value.get("commands").and_then(serde_json::Value::as_array) else {
+        return (Vec::new(), 0);
+    };
+    let mut commands = Vec::with_capacity(items.len());
+    let mut skipped = 0;
+    for item in items {
+        match serde_json::from_value::<SignedCommand>(item.clone()) {
+            Ok(command) => commands.push(command),
+            Err(_) => skipped += 1,
+        }
+    }
+    (commands, skipped)
 }
 
 fn handle_command(
@@ -197,20 +220,56 @@ fn execute(
                 ("error", error)
             }
         },
-        CommandAction::Restart => match state.set_meta("stop_requested", "1") {
+        CommandAction::Restart => match request_restart(state, context.config_path) {
             Ok(()) => {
                 context
                     .logger
-                    .info("support", "arret propre demande par l'assistance");
-                ("ok", "arret du moteur demande".to_owned())
+                    .info("support", "redemarrage demande par l'assistance");
+                ("ok", "redemarrage du moteur demande".to_owned())
             }
             Err(error) => {
-                let detail = format!("arret impossible : {error}");
-                context.logger.error("support", &detail);
-                ("error", detail)
+                context.logger.error("support", &error);
+                ("error", error)
             }
         },
     }
+}
+
+/// Demande l'arret du moteur puis lance un veilleur qui le relance.
+///
+/// Le veilleur attend la disparition de l'instance avant de demarrer : sous
+/// Windows, rien d'autre ne relance le processus apres un arret propre.
+fn request_restart(state: &mut StateStore, config_path: &Path) -> Result<(), String> {
+    state
+        .set_meta("stop_requested", "1")
+        .map_err(|error| format!("arret impossible : {error}"))?;
+    state
+        .save()
+        .map_err(|error| format!("etat non enregistre : {error}"))?;
+    spawn_watchdog(config_path)
+}
+
+fn spawn_watchdog(config_path: &Path) -> Result<(), String> {
+    let executable =
+        std::env::current_exe().map_err(|error| format!("executable introuvable : {error}"))?;
+    let mut command = std::process::Command::new(executable);
+    command
+        .args(["watchdog", "--config"])
+        .arg(config_path)
+        .args(["--wait", "60"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::hide_console(&mut command);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("lancement du veilleur impossible : {error}"))
 }
 
 fn run_logs(context: &Context<'_>, install: &str, id: &str) -> (&'static str, String) {
@@ -260,10 +319,8 @@ fn run_logs(context: &Context<'_>, install: &str, id: &str) -> (&'static str, St
         );
     }
     let url = endpoint(context.config, &format!("/logs?install={install}&id={id}"));
-    match context
-        .client
-        .post_bytes(&url, &envelope, "application/octet-stream", &headers())
-    {
+    let upload = Http::new(std::time::Duration::from_secs(LOG_UPLOAD_TIMEOUT_SECONDS));
+    match upload.post_bytes(&url, &envelope, "application/octet-stream", &headers()) {
         Ok(status) if (200..300).contains(&status) => {
             context.logger.info(
                 "support",
@@ -341,11 +398,33 @@ mod tests {
 
     #[test]
     fn analyse_la_reponse_du_canal() {
-        let reply = r#"{"commands":[{"id":"c1","action":"logs","issuedAt":"2026-01-01T09:00:00Z","expiresAt":"2026-01-01T11:00:00Z","nonce":"n","signature":"s"}]}"#;
-        let parsed: CommandsReply = serde_json::from_str(reply).expect("reponse");
-        assert_eq!(parsed.commands.len(), 1);
-        assert_eq!(parsed.commands[0].id, "c1");
-        assert_eq!(parsed.commands[0].action, "logs");
+        let reply = r#"{"commands":[{"id":"c1","action":"logs","issuedAt":1767258000,"expiresAt":1767265200,"nonce":"n","signature":"s"}]}"#;
+        let (parsed, skipped) = parse_commands(reply);
+        assert_eq!(skipped, 0);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "c1");
+        assert_eq!(parsed[0].action, "logs");
+        assert_eq!(parsed[0].issued_at, 1_767_258_000);
+    }
+
+    #[test]
+    fn une_commande_invalide_ne_perd_pas_les_autres() {
+        let reply = r#"{"commands":[
+            {"id":"c1","action":"logs","issuedAt":1767258000,"expiresAt":1767265200,"nonce":"n","signature":"s"},
+            {"id":"c2","action":"logs","issuedAt":"pas un entier","expiresAt":1767265200,"nonce":"n","signature":"s"},
+            {"id":"c3","action":"restart","issuedAt":1767258000,"expiresAt":1767265200,"nonce":"n","signature":"s"}
+        ]}"#;
+        let (parsed, skipped) = parse_commands(reply);
+        assert_eq!(skipped, 1);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].id, "c1");
+        assert_eq!(parsed[1].id, "c3");
+    }
+
+    #[test]
+    fn une_reponse_sans_liste_ne_rend_rien() {
+        assert_eq!(parse_commands("pas du json").0.len(), 0);
+        assert_eq!(parse_commands(r#"{"autre":[]}"#).0.len(), 0);
     }
 
     #[test]

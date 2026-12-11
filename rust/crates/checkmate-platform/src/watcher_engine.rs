@@ -55,17 +55,19 @@ struct BackgroundTasks {
     client: Http,
     notify_enabled: bool,
     config_path: std::path::PathBuf,
+    stop: Arc<AtomicBool>,
     next_broadcast: Instant,
     next_support: Instant,
     next_update: Instant,
 }
 
 impl BackgroundTasks {
-    fn new(notify_enabled: bool, config_path: std::path::PathBuf) -> Self {
+    fn new(notify_enabled: bool, config_path: std::path::PathBuf, stop: Arc<AtomicBool>) -> Self {
         Self {
             client: Http::default_client(),
             notify_enabled,
             config_path,
+            stop,
             next_broadcast: Instant::now(),
             next_support: Instant::now(),
             next_update: Instant::now(),
@@ -76,6 +78,20 @@ impl BackgroundTasks {
         self.maybe_broadcast(config, state, logger);
         self.maybe_support(config, state, logger);
         self.maybe_update(config, state, logger);
+        self.observe_stop(state, logger);
+    }
+
+    /// Applique un arret demande pendant une pause ou une attente.
+    ///
+    /// Sans cette lecture, un `restart` d'assistance reste sans effet jusqu'a
+    /// la prochaine fenetre de cours.
+    fn observe_stop(&mut self, state: &mut StateStore, logger: &Logger) {
+        if state.meta("stop_requested") != Some("1") {
+            return;
+        }
+        logger.info("watcher", "arret demande par l'interface ou l'assistance");
+        let _ = state.remove_meta("stop_requested");
+        self.stop.store(true, Ordering::Release);
     }
 
     /// Interroge le canal d'assistance sans retarder les autres taches.
@@ -258,9 +274,11 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     // bloquer les mises a jour indefiniment.
     let _ = state.remove_meta("signing_started_at");
     let _ = state.save();
+    let (stop, sigint) = install_stop_flag();
     let mut background = BackgroundTasks::new(
         config.notifications.enabled && !options.dry_run,
         options.config_path.clone(),
+        stop.clone(),
     );
     if !options.dry_run
         && let Some(note) =
@@ -281,7 +299,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         &format!("CheckMate {} demarre", checkmate_core::VERSION),
     );
 
-    let (stop, sigint) = install_stop_flag();
     let snapshot = Arc::new(Mutex::new(serde_json::Value::Null));
     #[allow(clippy::cast_possible_truncation)]
     let started_at = now() as i64;
