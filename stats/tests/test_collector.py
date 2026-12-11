@@ -15,7 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from collector import COMMAND_REDELIVERY, Store, make_server
+from collector import (
+    COMMAND_MAX_DELIVERIES,
+    COMMAND_REDELIVERY,
+    RateLimiter,
+    Store,
+    make_server,
+)
 
 KEY = "cle-de-test"
 SUMMARY_EVENTS = [
@@ -144,6 +150,17 @@ class StoreTests(unittest.TestCase):
         again = self.store.deliver_commands("a" * 32, COMMAND_TIME + 11)
         self.assertEqual(len(again), 1)
 
+    def test_redelivery_stops_after_a_few_attempts(self) -> None:
+        self.store.add_command(signed_command())
+        now = COMMAND_TIME + 10
+        for _ in range(COMMAND_MAX_DELIVERIES):
+            self.assertEqual(len(self.store.deliver_commands("a" * 32, now)), 1)
+            now += COMMAND_REDELIVERY + 1
+        self.assertEqual(self.store.deliver_commands("a" * 32, now), [])
+        command = self.store.commands()[0]
+        self.assertEqual(command["status"], "error")
+        self.assertEqual(command["detail"], "sans resultat")
+
     def test_polling_purges_old_commands(self) -> None:
         self.store.add_command(signed_command())
         with self.store._connect() as connection:
@@ -169,6 +186,31 @@ class StoreTests(unittest.TestCase):
             )
         self.assertEqual(self.store.purge_commands(), 1)
         self.assertEqual(self.store.commands(), [])
+
+
+class RateLimiterTests(unittest.TestCase):
+    def test_keys_are_bounded(self) -> None:
+        limiter = RateLimiter(limit=5, window=3600, max_keys=10)
+        for index in range(100):
+            self.assertTrue(limiter.allow(f"install:{index:032x}"))
+        self.assertLessEqual(len(limiter._hits), 10)
+
+    def test_expired_keys_are_dropped_before_eviction(self) -> None:
+        limiter = RateLimiter(limit=1, window=60, max_keys=2)
+        self.assertTrue(limiter.allow("ancienne"))
+        with limiter._lock:
+            for hits in limiter._hits.values():
+                hits[0] -= 3600
+        self.assertTrue(limiter.allow("recente"))
+        self.assertTrue(limiter.allow("autre"))
+        self.assertNotIn("ancienne", limiter._hits)
+        self.assertIn("recente", limiter._hits)
+
+    def test_limit_still_applies(self) -> None:
+        limiter = RateLimiter(limit=2, window=3600, max_keys=10)
+        self.assertTrue(limiter.allow("a"))
+        self.assertTrue(limiter.allow("a"))
+        self.assertFalse(limiter.allow("a"))
 
 
 class HttpTests(unittest.TestCase):
