@@ -28,6 +28,12 @@ pub const FALLBACK_WAIT_SECONDS: f64 = 3600.0;
 /// une intervention de l'utilisateur, qui redemarrera le moteur.
 pub const CREDENTIALS_BACKOFF_SECONDS: f64 = 600.0;
 
+/// Attente avant de retenter une signature qui a echoue pendant la fenetre.
+///
+/// Un serveur surcharge peut rater un clic sans que le creneau soit perdu :
+/// attendre `prompt_retry` fermerait la fenetre avant le nouvel essai.
+pub const SIGNATURE_RETRY_SECONDS: i64 = 30;
+
 /// Raison de suspendre la surveillance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseReason {

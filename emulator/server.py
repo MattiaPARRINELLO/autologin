@@ -40,6 +40,7 @@ CANVAS_CLEARS_MIDWAY = "canvas-clears-midway"
 FAULTY_WIDGET = "faulty-widget"
 TRUSTED_POINTER_ONLY = "trusted-pointer-only"
 CESAR_HTTP = "cesar-http"
+SLOW_SAVE = "slow-save"
 VARIANT_CHOICES = (
     SLOW_ANIMATION,
     MOUSE_EVENTS_ONLY,
@@ -47,6 +48,7 @@ VARIANT_CHOICES = (
     FAULTY_WIDGET,
     TRUSTED_POINTER_ONLY,
     CESAR_HTTP,
+    SLOW_SAVE,
 )
 # Nombre de mouvements avant d'effacer le canvas, pour reproduire un site qui
 # vide le trace en cours de signature. Choisi pour tomber vers le milieu d'une
@@ -250,8 +252,11 @@ DASHBOARD_SCRIPT = """
     trigger.addEventListener('click', () => modal.classList.add('visible'));
   }
 
+  let sends = 0;
   if (save) {
     save.addEventListener('click', async () => {
+      sends += 1;
+      if (__SAVE_LOST_FIRST__ && sends === 1) return;
       const response = await fetch('/api/signature', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -599,9 +604,14 @@ def _dashboard_page(state, run_id, close_delay_ms, variants) -> bytes:
 
 
 def dashboard_script(close_delay_ms: int, variants: frozenset[str]) -> str:
-    return DASHBOARD_SCRIPT.replace(
-        "__ATTENDANCE_CLOSE_DELAY_MS__", str(max(0, close_delay_ms))
-    ).replace("__CANVAS_WIRING__", canvas_wiring(variants))
+    lost_first = "true" if SLOW_SAVE in variants else "false"
+    return (
+        DASHBOARD_SCRIPT.replace(
+            "__ATTENDANCE_CLOSE_DELAY_MS__", str(max(0, close_delay_ms))
+        )
+        .replace("__CANVAS_WIRING__", canvas_wiring(variants))
+        .replace("__SAVE_LOST_FIRST__", lost_first)
+    )
 
 
 def modal_style(variants: frozenset[str]) -> str:
@@ -1004,7 +1014,8 @@ VARIANT_HELP = (
     "evenements DOM rejoues. Le comportement CESAR reel "
     "(jeton CSRF, champs _username/_password, cookie PHPSESSID, etape "
     "CVEC, calendrier) est desormais actif par defaut ; cesar-http est "
-    "conserve pour compatibilite"
+    "conserve pour compatibilite ; slow-save perd le premier clic comme un "
+    "serveur surcharge"
 )
 
 

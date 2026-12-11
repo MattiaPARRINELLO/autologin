@@ -1505,6 +1505,26 @@ impl SignaturePopup {
             cx.notify();
         })
         .detach();
+        // CESAR peut mettre plusieurs secondes a repondre : le message monte
+        // par paliers pour ne pas laisser croire que la signature est bloquee.
+        for (delay, level) in [
+            (SIGNATURE_SLOW_DELAY, 1_u8),
+            (SIGNATURE_VERY_SLOW_DELAY, 2_u8),
+        ] {
+            cx.spawn(async move |popup, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = popup.update(cx, |popup, cx| {
+                    if popup.stage.signing
+                        && popup.stage.result.is_none()
+                        && popup.stage.wait_level < level
+                    {
+                        popup.stage.wait_level = level;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         Self { stage }
     }
 }
@@ -1570,6 +1590,13 @@ fn status_changed(before: &StatusSnapshot, after: &StatusSnapshot) -> bool {
 pub fn run() {
     run_screen(false, None);
 }
+
+/// Delai au bout duquel la fenetre de signature signale un CESAR lent.
+const SIGNATURE_SLOW_DELAY: Duration = Duration::from_secs(checkmate_core::SLOW_RESPONSE_SECONDS);
+
+/// Delai au bout duquel elle signale un CESAR tres lent.
+const SIGNATURE_VERY_SLOW_DELAY: Duration =
+    Duration::from_secs(checkmate_core::VERY_SLOW_RESPONSE_SECONDS);
 
 /// Duree sans signature au bout de laquelle la fenetre lancee par le moteur
 /// s'arrete d'elle-meme, pour ne pas laisser un processus perdu.

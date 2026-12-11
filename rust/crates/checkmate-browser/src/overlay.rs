@@ -201,6 +201,13 @@ const PROGRESS_JS: &str = "function(value) {
   return true;
 }";
 
+/// Remplace le sous-titre de l'overlay, sans toucher a la progression.
+const STATUS_JS: &str = "function(text) {
+  const sub = document.querySelector('#checkmate-signature-overlay .cm-sub');
+  if (sub) sub.textContent = text;
+  return true;
+}";
+
 const REMOVE_JS: &str = "function() {
   window.__checkmateSignatureProgress = null;
   window.__checkmateSignatureCutout = null;
@@ -227,6 +234,12 @@ pub async fn progress(page: &Page, value: f64) -> Result<(), BrowserError> {
     Ok(())
 }
 
+/// Change le sous-titre affiche sous « CheckMate ».
+pub async fn status(page: &Page, text: &str) -> Result<(), BrowserError> {
+    let _ = crate::session::evaluate(page, STATUS_JS, vec![json!(text)]).await;
+    Ok(())
+}
+
 /// Retire l'overlay avant le clic de confirmation.
 pub async fn remove(page: &Page) -> Result<(), BrowserError> {
     let _ = crate::session::evaluate(page, REMOVE_JS, Vec::new()).await;
@@ -249,5 +262,11 @@ mod tests {
         assert!(super::SHOW_JS.contains("pointer-events: none"));
         assert!(super::SHOW_JS.contains("clipPath"));
         assert!(super::REMOVE_JS.contains("checkmate-signature-overlay"));
+    }
+
+    #[test]
+    fn le_statut_cible_le_sous_titre() {
+        assert!(super::STATUS_JS.contains(".cm-sub"));
+        assert!(super::STATUS_JS.contains("textContent"));
     }
 }

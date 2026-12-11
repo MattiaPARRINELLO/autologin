@@ -1720,6 +1720,8 @@ pub struct SignatureStage {
     pub signing: bool,
     pub result: Option<SignatureResult>,
     pub detail: Option<String>,
+    /// Niveau d'attente affiche : 0 normal, 1 CESAR lent, 2 CESAR tres lent.
+    pub wait_level: u8,
 }
 
 impl SignatureStage {
@@ -1733,6 +1735,7 @@ impl SignatureStage {
                 .status
                 .ready()
                 .and_then(|status| status.last_error_message.clone()),
+            wait_level: 0,
         }
     }
 }
@@ -1773,7 +1776,7 @@ pub fn signature_stage_card(stage: &SignatureStage, theme: &Theme) -> Option<Any
         .items_center()
         .gap(theme.spacing.md)
         .child(stage_mark(theme, result))
-        .child(stage_text(theme, result, detail));
+        .child(stage_text(theme, result, detail, stage.wait_level));
     let card = if theme.motion.reduced {
         card.into_any_element()
     } else {
@@ -1832,8 +1835,13 @@ fn centered_layer(child: AnyElement) -> Div {
 }
 
 /// Textes de l'attente et du resultat, superposes pour un fondu enchainee.
-fn stage_text(theme: &Theme, result: Option<SignatureResult>, detail: Option<String>) -> Div {
-    let signing = signing_text(theme);
+fn stage_text(
+    theme: &Theme,
+    result: Option<SignatureResult>,
+    detail: Option<String>,
+    wait_level: u8,
+) -> Div {
+    let signing = signing_text(theme, wait_level);
     let container = div().relative().w_full().h(px(118.0));
     let Some(result) = result else {
         return container.child(signing);
@@ -1864,7 +1872,22 @@ fn stage_text(theme: &Theme, result: Option<SignatureResult>, detail: Option<Str
     container.child(leaving).child(entering)
 }
 
-fn signing_text(theme: &Theme) -> Div {
+fn signing_text(theme: &Theme, wait_level: u8) -> Div {
+    let message = match wait_level {
+        0 => format!(
+            "{} rejoue ta signature dans CESAR en arrière-plan. Ça prend quelques secondes.",
+            checkmate_core::NAME
+        ),
+        1 => format!(
+            "CESAR met du temps à répondre. Le serveur est peut-être surchargé, \
+             {} patiente encore.",
+            checkmate_core::NAME
+        ),
+        _ => format!(
+            "CESAR est très lent. {} attend encore, sans lâcher la signature.",
+            checkmate_core::NAME
+        ),
+    };
     div()
         .absolute()
         .size_full()
@@ -1874,13 +1897,7 @@ fn signing_text(theme: &Theme) -> Div {
         .justify_center()
         .gap(theme.spacing.sm)
         .child(components::heading(theme, "Signature en cours"))
-        .child(components::muted(
-            theme,
-            format!(
-                "{} rejoue ta signature dans CESAR en arrière-plan. Ça prend quelques secondes.",
-                checkmate_core::NAME
-            ),
-        ))
+        .child(components::muted(theme, message))
         .child(signing_bar(theme))
 }
 

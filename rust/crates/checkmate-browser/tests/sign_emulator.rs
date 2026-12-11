@@ -155,6 +155,15 @@ async fn signe_sur_canvas_anime_et_souris_seule() {
 }
 
 #[tokio::test]
+async fn rejoue_un_clic_perdu_par_un_cesar_lent() {
+    if executable().is_none() {
+        return;
+    }
+    let outcome = sign_variant(Some("slow-save")).await;
+    assert!(outcome.signed(), "slow-save : {outcome:?}");
+}
+
+#[tokio::test]
 async fn signe_un_emargement_ouvert() {
     let Some(executable) = executable() else {
         return;

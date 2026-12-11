@@ -113,14 +113,22 @@ et les prérequis sont dans
   un seuil trop bas laisse passer un tracé partiel. Si la librairie du site
   ignore les événements DOM, le tracé est rejoué par `Input.dispatchMouseEvent`.
 - **Overlay** : un décor non interactif est découpé autour du canvas, donc aucun
-  clic n'est intercepté. Il suit le tracé puis est retiré avant la validation.
-- **Confirmation** : un texte de succès est reconnu accents compris. Un texte
-  différent est un échec. Le bouton d'émargement doit disparaître, sinon la page
-  est rechargée une fois pour vérifier qu'il a été retiré.
-- **Reprise** : un navigateur fermé avant le clic de confirmation déclenche une
-  seule nouvelle tentative. Après le clic, aucune seconde signature n'est
+  clic n'est intercepté. Il suit le tracé, puis reste affiché pendant l'envoi
+  pour annoncer un CESAR lent. Il est retiré une fois le résultat connu.
+- **Confirmation** : le dialogue contient aussi le compte à rebours, qui change
+  chaque seconde. Seul un texte de succès sans « merci de signer » vaut
+  confirmation, accents compris, pendant trente secondes. Un clic sans réponse
+  après trois secondes est rejoué une fois. Le bouton d'émargement doit ensuite
+  disparaître après rechargement, sinon l'enregistrement est considéré comme
+  échoué.
+- **Reprise** : un échec prouvé, avant le clic ou après un rechargement qui
+  montre encore le bouton, relance jusqu'à trois tentatives espacées de cinq
+  secondes. Après un clic sans preuve contraire, aucune seconde signature n'est
   envoyée : le cycle suivant tranche et la clé de déduplication empêche un
-  doublon.
+  doublon. Un succès annoncé puis un rechargement encore ouvert ne prouve pas
+  l'échec et ne renvoie jamais de signature. Seul un échec où le site a prouvé
+  qu'il n'avait rien enregistré ne bloque le créneau que trente secondes ; les
+  erreurs de session ou de transport gardent le délai normal.
 - **Diagnostics** : `diagnostics/signature-AAAAMMJJ-HHMMSS-micro/` contient
   `diagnostic.json`, `canvas.png` et `page.png`. Le JSON ne contient ni cookie,
   ni mot de passe, ni valeur du champ caché. Seules les cinq dernières

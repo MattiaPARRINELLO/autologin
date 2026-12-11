@@ -38,6 +38,12 @@ pub const NAME: &str = brand::NAME;
 /// Version du workspace Rust.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Delai avant d'annoncer que CESAR met du temps a repondre.
+pub const SLOW_RESPONSE_SECONDS: u64 = 8;
+
+/// Delai avant d'annoncer que CESAR est tres lent.
+pub const VERY_SLOW_RESPONSE_SECONDS: u64 = 20;
+
 pub mod actions;
 pub mod analytics;
 pub mod broadcast;

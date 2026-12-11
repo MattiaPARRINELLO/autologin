@@ -734,10 +734,15 @@ fn sign(
             let _ = state.increment("stats.errors", 1);
             record_error(state, &error.message);
             logger.error("watcher", &format!("échec de la signature : {error}"));
-            cooldowns.insert(
-                key.to_owned(),
-                engine::cooldown_until(now(), config.watcher.prompt_retry),
-            );
+            // Seul un echec ou le site a prouve qu'il n'avait rien enregistre
+            // merite un essai rapide. Les erreurs de session ou de transport
+            // gardent le delai normal pour ne pas relancer a chaque cycle.
+            let delay = if error.retry_soon {
+                engine::SIGNATURE_RETRY_SECONDS
+            } else {
+                config.watcher.prompt_retry
+            };
+            cooldowns.insert(key.to_owned(), engine::cooldown_until(now(), delay));
         }
     }
 }
