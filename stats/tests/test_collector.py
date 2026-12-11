@@ -98,6 +98,17 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(devices[0]["host"], "PC-DE-MATTIA")
         self.assertEqual(devices[0]["cesar"], "mattia")
 
+    def test_checkin_identifie_sans_compter(self) -> None:
+        self.store.record(
+            "a" * 32, "checkin", "1.1.1", "windows", "PC-DE-MATTIA", "mattia"
+        )
+        totals = self.store.summary()["totals"]
+        self.assertEqual(totals["installs"], 0)
+        self.assertEqual(totals["signatures"], 0)
+        devices = self.store.devices()
+        self.assertEqual(devices[0]["host"], "PC-DE-MATTIA")
+        self.assertEqual(devices[0]["version"], "1.1.1")
+
     def test_empty_summary(self) -> None:
         totals = self.store.summary()["totals"]
         self.assertEqual(totals["installs"], 0)
@@ -269,6 +280,12 @@ class HttpTests(unittest.TestCase):
         status, body = self.post(self.event())
         self.assertEqual(status, 202)
         self.assertTrue(body["duplicate"])
+
+    def test_checkin_event_is_accepted(self) -> None:
+        status, body = self.post(self.event(event="checkin"))
+        self.assertEqual(status, 202)
+        self.assertFalse(body["duplicate"])
+        self.assertEqual(self.store.summary()["totals"]["installs"], 0)
 
     def test_bad_key_is_rejected(self) -> None:
         status, _ = self.post(self.event(), key="faux")
