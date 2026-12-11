@@ -36,6 +36,8 @@ use crate::trace;
 /// Les modales animees peuvent mettre plus de vingt secondes sur une machine
 /// chargee ; trente secondes evitent un faux echec sans masquer une vraie panne.
 pub const CANVAS_TIMEOUT: Duration = Duration::from_secs(30);
+/// Delai accorde au canvas avant de rejouer le clic d'ouverture.
+pub const OPEN_RETRY_DELAY: Duration = Duration::from_secs(10);
 /// Delai d'apparition du bouton de confirmation.
 pub const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Delai d'attente de l'enregistrement CESAR, serveur surcharge compris.
@@ -297,6 +299,21 @@ async fn run_session(
         .click()
         .await
         .map_err(|error| BrowserError::new(format!("clic d'emargement refuse : {error}")))?;
+    // Un clic d'ouverture peut se perdre pendant l'animation ou sous charge :
+    // si le canvas n'apparait pas vite, recliquer une fois. Le canvas garde
+    // ensuite son delai complet.
+    if session::wait_visible(
+        page,
+        &options.config.selectors.signature_canvas,
+        OPEN_RETRY_DELAY,
+    )
+    .await
+    .is_err()
+        && let Ok(Some(selector)) = session::first_visible(page, buttons).await
+        && let Ok(button) = page.find_element(selector).await
+    {
+        let _ = button.click().await;
+    }
     sign_canvas(session, options, points, save, diagnostics, lifecycle).await
 }
 

@@ -41,6 +41,7 @@ FAULTY_WIDGET = "faulty-widget"
 TRUSTED_POINTER_ONLY = "trusted-pointer-only"
 CESAR_HTTP = "cesar-http"
 SLOW_SAVE = "slow-save"
+SLOW_OPEN = "slow-open"
 VARIANT_CHOICES = (
     SLOW_ANIMATION,
     MOUSE_EVENTS_ONLY,
@@ -49,6 +50,7 @@ VARIANT_CHOICES = (
     TRUSTED_POINTER_ONLY,
     CESAR_HTTP,
     SLOW_SAVE,
+    SLOW_OPEN,
 )
 # Nombre de mouvements avant d'effacer le canvas, pour reproduire un site qui
 # vide le trace en cours de signature. Choisi pour tomber vers le milieu d'une
@@ -248,8 +250,13 @@ DASHBOARD_SCRIPT = """
   }
 
   const trigger = document.querySelector('.buttonPresent');
+  let opens = 0;
   if (trigger) {
-    trigger.addEventListener('click', () => modal.classList.add('visible'));
+    trigger.addEventListener('click', () => {
+      opens += 1;
+      if (__OPEN_LOST_FIRST__ && opens === 1) return;
+      modal.classList.add('visible');
+    });
   }
 
   let sends = 0;
@@ -605,12 +612,14 @@ def _dashboard_page(state, run_id, close_delay_ms, variants) -> bytes:
 
 def dashboard_script(close_delay_ms: int, variants: frozenset[str]) -> str:
     lost_first = "true" if SLOW_SAVE in variants else "false"
+    open_lost_first = "true" if SLOW_OPEN in variants else "false"
     return (
         DASHBOARD_SCRIPT.replace(
             "__ATTENDANCE_CLOSE_DELAY_MS__", str(max(0, close_delay_ms))
         )
         .replace("__CANVAS_WIRING__", canvas_wiring(variants))
         .replace("__SAVE_LOST_FIRST__", lost_first)
+        .replace("__OPEN_LOST_FIRST__", open_lost_first)
     )
 
 
@@ -1015,7 +1024,7 @@ VARIANT_HELP = (
     "(jeton CSRF, champs _username/_password, cookie PHPSESSID, etape "
     "CVEC, calendrier) est desormais actif par defaut ; cesar-http est "
     "conserve pour compatibilite ; slow-save perd le premier clic comme un "
-    "serveur surcharge"
+    "serveur surcharge, slow-open perd le premier clic d'ouverture de la modale"
 )
 
 
