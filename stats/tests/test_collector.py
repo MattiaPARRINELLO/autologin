@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -25,6 +26,21 @@ SUMMARY_EVENTS = [
     ("a" * 32, "signature", "0.6.2", "linux"),
     ("b" * 32, "signature", "0.6.2", "windows"),
 ]
+COMMAND_TIME = 1_700_000_000
+
+
+def signed_command(**overrides) -> dict:
+    payload = {
+        "install": "a" * 32,
+        "id": "b" * 32,
+        "action": "logs",
+        "issuedAt": COMMAND_TIME,
+        "expiresAt": COMMAND_TIME + 3600,
+        "nonce": "c" * 32,
+        "signature": "d" * 6618,
+    }
+    payload.update(overrides)
+    return payload
 
 
 class StoreTests(unittest.TestCase):
@@ -90,6 +106,39 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.delete_message(first["id"]))
         self.assertFalse(self.store.delete_message(first["id"]))
 
+    def test_commands_are_unique(self) -> None:
+        self.assertTrue(self.store.add_command(signed_command()))
+        self.assertFalse(self.store.add_command(signed_command()))
+
+    def test_delivery_happens_once(self) -> None:
+        self.store.add_command(signed_command())
+        later = COMMAND_TIME + 10
+        delivered = self.store.deliver_commands("a" * 32, later)
+        self.assertEqual([command["action"] for command in delivered], ["logs"])
+        self.assertEqual(self.store.deliver_commands("a" * 32, later), [])
+        self.assertEqual(self.store.deliver_commands("e" * 32, later), [])
+
+    def test_expired_command_is_not_delivered(self) -> None:
+        self.store.add_command(signed_command())
+        self.assertEqual(self.store.deliver_commands("a" * 32, COMMAND_TIME + 7200), [])
+
+    def test_result_is_scoped_to_the_installation(self) -> None:
+        self.store.add_command(signed_command())
+        self.assertFalse(self.store.record_result("e" * 32, "b" * 32, "ok", ""))
+        self.assertTrue(self.store.record_result("a" * 32, "b" * 32, "ok", "fini"))
+        command = self.store.commands()[0]
+        self.assertEqual(command["status"], "ok")
+        self.assertEqual(command["detail"], "fini")
+
+    def test_old_commands_are_purged(self) -> None:
+        self.store.add_command(signed_command())
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE commands SET created_at = ?", ("2000-01-01T00:00:00+00:00",)
+            )
+        self.assertEqual(self.store.purge_commands(), 1)
+        self.assertEqual(self.store.commands(), [])
+
 
 class HttpTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -98,7 +147,11 @@ class HttpTests(unittest.TestCase):
         self._start_http()
 
     def _start_http(self) -> None:
-        options = {"ingest_key": KEY, "dashboard_password": "secret"}
+        options = {
+            "ingest_key": KEY,
+            "dashboard_password": "secret",
+            "log_dir": Path(self.tmp.name) / "logs",
+        }
         self.server = make_server(0, self.store, **options)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -254,6 +307,124 @@ class HttpTests(unittest.TestCase):
         for payload in payloads:
             status, _ = self.broadcast(payload)
             self.assertEqual(status, 400, payload)
+
+    def _agent_post(self, path: str, data: bytes, headers: dict[str, str]):
+        request = urllib.request.Request(
+            self.base + path, data=data, headers=headers, method="POST"
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    def enqueue(self, payload: dict, *, authorized: bool = True):
+        headers = {"Content-Type": "application/json"}
+        if authorized:
+            headers.update(self._auth_headers())
+        return self._agent_post(
+            "/api/agent/commands", json.dumps(payload).encode("utf-8"), headers
+        )
+
+    def commands(self, install: str = "a" * 32):
+        url = self.base + f"/api/agent/commands?install={install}&version=1.0.3"
+        try:
+            with urllib.request.urlopen(url) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read() or b"{}")
+
+    def test_enqueue_requires_password(self) -> None:
+        status, _ = self.enqueue(signed_command(), authorized=False)
+        self.assertEqual(status, 401)
+        self.assertEqual(self.store.commands(), [])
+
+    def test_enqueue_and_validate_command(self) -> None:
+        status, body = self.enqueue(signed_command())
+        self.assertEqual(status, 201)
+        self.assertEqual(body["id"], "b" * 32)
+        status, _ = self.enqueue(signed_command())
+        self.assertEqual(status, 409)
+
+    def test_bad_command_is_rejected(self) -> None:
+        payloads = (
+            signed_command(install="pas-un-hex"),
+            signed_command(action="shell"),
+            signed_command(id="court"),
+            signed_command(issuedAt="1700000000"),
+            signed_command(expiresAt=COMMAND_TIME + 24 * 3600 + 1),
+            signed_command(nonce="pas-un-hex"),
+            signed_command(signature="d" * 64),
+        )
+        for payload in payloads:
+            status, _ = self.enqueue(payload)
+            self.assertEqual(status, 400, payload)
+        self.assertEqual(self.store.commands(), [])
+
+    def test_command_is_delivered_once(self) -> None:
+        issued_at = int(time.time())
+        self.enqueue(signed_command(issuedAt=issued_at, expiresAt=issued_at + 3600))
+        install = "a" * 32
+        status, body = self.commands(install)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["commands"]), 1)
+        command = body["commands"][0]
+        self.assertEqual(command["action"], "logs")
+        self.assertEqual(command["nonce"], "c" * 32)
+        self.assertEqual(command["signature"], "d" * 6618)
+        self.assertEqual(self.commands(install)[1]["commands"], [])
+        self.assertEqual(self.commands("e" * 32)[1]["commands"], [])
+
+    def test_expired_command_is_not_delivered(self) -> None:
+        issued_at = int(time.time()) - 7200
+        self.enqueue(signed_command(issuedAt=issued_at, expiresAt=issued_at + 3600))
+        self.assertEqual(self.commands()[1]["commands"], [])
+
+    def result(self, payload: dict):
+        headers = {"Content-Type": "application/json"}
+        return self._agent_post(
+            "/api/agent/result", json.dumps(payload).encode("utf-8"), headers
+        )
+
+    def test_result_updates_the_command(self) -> None:
+        self.enqueue(signed_command())
+        payload = {"install": "a" * 32, "id": "b" * 32, "status": "ok"}
+        status, _ = self.result({**payload, "install": "e" * 32})
+        self.assertEqual(status, 404)
+        status, _ = self.result({**payload, "status": "peut-etre"})
+        self.assertEqual(status, 400)
+        status, _ = self.result({**payload, "detail": "archive prete"})
+        self.assertEqual(status, 200)
+        command = self.store.commands()[0]
+        self.assertEqual(command["status"], "ok")
+        self.assertEqual(command["detail"], "archive prete")
+
+    def upload(self, body: bytes, *, command_id: str = "b" * 32, install="a" * 32):
+        headers = {"Content-Type": "application/octet-stream"}
+        path = f"/api/agent/logs?install={install}&id={command_id}"
+        return self._agent_post(path, body, headers)
+
+    def test_log_upload_is_bounded_and_downloadable(self) -> None:
+        self.enqueue(signed_command())
+        status, _ = self.upload(b"journal", install="e" * 32)
+        self.assertEqual(status, 404)
+        status, _ = self.upload(b"journal")
+        self.assertEqual(status, 201)
+        path = Path(self.tmp.name) / "logs" / f"{'b' * 32}-{'a' * 32}.bin"
+        self.assertEqual(path.read_bytes(), b"journal")
+        self.assertTrue(self.store.commands()[0]["has_log"])
+        request = self._authorized_request(
+            f"/api/commands/log?install={'a' * 32}&id={'b' * 32}"
+        )
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual(response.read(), b"journal")
+
+    def test_oversized_log_is_rejected(self) -> None:
+        self.enqueue(signed_command())
+        status, body = self.upload(b"x" * (10 * 1024 * 1024 + 1))
+        self.assertEqual(status, 413)
+        self.assertEqual(body["error"], "too_large")
+        self.assertFalse(self.store.commands()[0]["has_log"])
 
 
 if __name__ == "__main__":
