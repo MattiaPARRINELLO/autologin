@@ -61,6 +61,8 @@ pub fn is_closed(message: &str) -> bool {
 pub struct SignError {
     pub message: String,
     pub browser_closed: bool,
+    /// Le site a prouve qu'il n'a rien enregistre : un essai rapide est sur.
+    pub retry_soon: bool,
 }
 
 impl SignError {
@@ -70,6 +72,7 @@ impl SignError {
         Self {
             message: message.into(),
             browser_closed: false,
+            retry_soon: false,
         }
     }
 
@@ -79,6 +82,7 @@ impl SignError {
         Self {
             message: "navigateur ferme pendant la signature".to_owned(),
             browser_closed: true,
+            retry_soon: false,
         }
     }
 
@@ -112,5 +116,6 @@ mod tests {
         assert!(!is_closed("canvas de signature sans dimensions"));
         assert!(SignError::from_browser(&BrowserError::new("Target closed")).browser_closed);
         assert!(!SignError::from_browser(&BrowserError::new("timeout")).browser_closed);
+        assert!(!SignError::from_browser(&BrowserError::new("timeout")).retry_soon);
     }
 }

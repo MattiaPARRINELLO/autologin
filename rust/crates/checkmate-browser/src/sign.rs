@@ -5,7 +5,9 @@
 //! d'encre, confirmation et verification par rafraichissement. Le navigateur
 //! est toujours ferme, y compris sur erreur.
 
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use checkmate_core::config::Config;
@@ -41,9 +43,11 @@ pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delai accorde au premier clic avant de le rejouer une fois.
 pub const CONFIRM_RETRY_DELAY: Duration = Duration::from_secs(3);
 /// Premier message quand CESAR tarde a repondre.
-pub const SLOW_RESPONSE_DELAY: Duration = Duration::from_secs(4);
+pub const SLOW_RESPONSE_DELAY: Duration =
+    Duration::from_secs(checkmate_core::SLOW_RESPONSE_SECONDS);
 /// Second message quand CESAR reste muet.
-pub const VERY_SLOW_RESPONSE_DELAY: Duration = Duration::from_secs(12);
+pub const VERY_SLOW_RESPONSE_DELAY: Duration =
+    Duration::from_secs(checkmate_core::VERY_SLOW_RESPONSE_SECONDS);
 /// Nombre total de tentatives sur un meme creneau.
 pub const SIGN_ATTEMPTS: u32 = 3;
 /// Pause entre deux tentatives apres un echec prouve.
@@ -127,11 +131,29 @@ pub async fn sign(options: &SignOptions) -> Result<Outcome, SignError> {
     let points =
         signature::load(&options.config.signature.file).map_err(|error| SignError::new(error.0))?;
     let executable = executable(options).await?;
-    for attempt_index in 1..=SIGN_ATTEMPTS {
-        match attempt(options, &executable, &points).await {
+    retry_attempts(SIGN_ATTEMPTS, RETRY_PAUSE, |_| {
+        Box::pin(attempt(options, &executable, &points))
+    })
+    .await
+}
+
+/// Future d'une tentative, pour garder la boucle testable sans navigateur.
+type Attempt<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Failure>> + 'a>>;
+
+/// Enchaine les tentatives tant que l'echec autorise un nouvel essai.
+async fn retry_attempts<'a, F>(
+    limit: u32,
+    pause: Duration,
+    mut run: F,
+) -> Result<Outcome, SignError>
+where
+    F: FnMut(u32) -> Attempt<'a>,
+{
+    for index in 1..=limit {
+        match run(index).await {
             Ok(outcome) => return Ok(outcome),
-            Err(failure) if failure.retryable && attempt_index < SIGN_ATTEMPTS => {
-                tokio::time::sleep(RETRY_PAUSE).await;
+            Err(failure) if failure.retryable && index < limit => {
+                tokio::time::sleep(pause).await;
             }
             Err(failure) => return Err(failure.error),
         }
@@ -162,8 +184,9 @@ async fn executable(options: &SignOptions) -> Result<PathBuf, SignError> {
 /// Ce que la tentative sait de l'enregistrement au moment de son echec.
 #[derive(Debug, Default)]
 struct SaveState {
-    /// Un clic a ete tente sans preuve d'echec : ne jamais rejouer.
-    unknown_after_click: bool,
+    /// Un nouvel essai complet pourrait signer un autre creneau ou doubler une
+    /// signature deja envoyee : il est interdit tant que rien ne prouve l'echec.
+    forbid_retry: bool,
     /// CESAR a prouve qu'il n'avait rien enregistre.
     unsaved: bool,
 }
@@ -172,7 +195,12 @@ impl SaveState {
     /// Un nouvel essai complet est sur, soit avant tout clic, soit apres une
     /// absence d'enregistrement constatee.
     fn retryable(&self) -> bool {
-        !self.unknown_after_click || self.unsaved
+        !self.forbid_retry || self.unsaved
+    }
+
+    /// Un essai rapide est sur uniquement apres une absence prouvee.
+    fn retry_soon(&self) -> bool {
+        self.unsaved
     }
 
     /// Le site vient de prouver que la signature n'est pas enregistree.
@@ -188,9 +216,13 @@ async fn attempt(
 ) -> Result<Outcome, Failure> {
     let mut save = SaveState::default();
     let result = attempt_inner(options, executable, points, &mut save).await;
-    result.map_err(|error| Failure {
-        error: SignError::from_browser(&error),
-        retryable: save.retryable(),
+    result.map_err(|error| {
+        let mut error = SignError::from_browser(&error);
+        error.retry_soon = save.retry_soon();
+        Failure {
+            error,
+            retryable: save.retryable(),
+        }
     })
 }
 
@@ -506,7 +538,7 @@ async fn sign_canvas(
     // pouvoir l'annoncer. Il ne capture aucun clic (pointer-events: none).
     // Une erreur pendant ce clic ne prouve pas que le site n'a rien recu : ne
     // jamais rejouer toute la signature apres l'avoir tente.
-    save.unknown_after_click = true;
+    save.forbid_retry = true;
     lifecycle
         .span("clic de confirmation", click_save(&save_button))
         .await?;
@@ -518,7 +550,7 @@ async fn sign_canvas(
         )
         .await
     {
-        Ok(confirmation) => finish_signed(page, options, save, lifecycle, confirmation).await,
+        Ok(confirmation) => finish_signed(page, options, lifecycle, confirmation).await,
         Err(error) => finish_timeout(page, options, save, error).await,
     }
 }
@@ -527,7 +559,6 @@ async fn sign_canvas(
 async fn finish_signed(
     page: &Page,
     options: &SignOptions,
-    save: &mut SaveState,
     lifecycle: &Lifecycle,
     confirmation: String,
 ) -> Result<Outcome, BrowserError> {
@@ -538,12 +569,12 @@ async fn finish_signed(
             verify_after_reload(page, options),
         )
         .await;
+    // Le site a annonce le succes : un rechargement en retard ne prouve pas
+    // le contraire. Ne jamais renvoyer une signature sur ce doute, c'est le
+    // cycle suivant qui tranchera.
+    let result = verified.map(|()| Outcome::signed_with(Some(confirmation)));
     let _ = overlay::remove(page).await;
-    if let Err(error) = verified {
-        save.proved_unsaved();
-        return Err(error);
-    }
-    Ok(Outcome::signed_with(Some(confirmation)))
+    result
 }
 
 /// CESAR n'a pas affiche le succes : le rafraichissement tranche entre un
@@ -750,7 +781,7 @@ async fn draw_checked(
         // Relancer tout le parcours pourrait signer un autre creneau devenu
         // visible entre-temps, alors que le moteur croit encore traiter le
         // premier. Un trace partiel rend la main pour une decision fraiche.
-        save.unknown_after_click = true;
+        save.forbid_retry = true;
         return Err(BrowserError::new(rejection(ink, coverage, threshold)));
     }
     Ok(())
@@ -858,5 +889,76 @@ mod tests {
     fn refuse_une_mesure_absente() {
         assert!(!accepted(None, None, 0.6));
         assert!(rejection(None, None, 0.6).contains("encre illisible"));
+    }
+
+    fn failure(retryable: bool) -> Failure {
+        Failure {
+            error: SignError::new("echec de test"),
+            retryable,
+        }
+    }
+
+    #[test]
+    fn un_echec_avant_le_clic_est_rejouable() {
+        let save = SaveState::default();
+        assert!(save.retryable());
+        assert!(!save.retry_soon());
+    }
+
+    #[test]
+    fn un_clic_sans_preuve_interdit_le_rejeu() {
+        let mut save = SaveState {
+            forbid_retry: true,
+            unsaved: false,
+        };
+        assert!(!save.retryable());
+        save.proved_unsaved();
+        assert!(save.retryable());
+        assert!(save.retry_soon());
+    }
+
+    #[tokio::test]
+    async fn trois_echecs_prouves_epuisent_les_tentatives() {
+        let mut calls = 0;
+        let result = retry_attempts(3, Duration::ZERO, |_| {
+            calls += 1;
+            let attempt: Attempt<'_> = Box::pin(async { Err(failure(true)) });
+            attempt
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls, 3);
+    }
+
+    #[tokio::test]
+    async fn un_echec_sans_preuve_ne_relance_pas() {
+        let mut calls = 0;
+        let result = retry_attempts(3, Duration::ZERO, |_| {
+            calls += 1;
+            let attempt: Attempt<'_> = Box::pin(async { Err(failure(false)) });
+            attempt
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test]
+    async fn un_succes_arrete_les_tentatives() {
+        let mut calls = 0;
+        let result = retry_attempts(3, Duration::ZERO, |index| {
+            calls += 1;
+            let attempt: Attempt<'_> = Box::pin(async move {
+                if index == 1 {
+                    Err(failure(true))
+                } else {
+                    Ok(Outcome::signed_with(None))
+                }
+            });
+            attempt
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(calls, 2);
     }
 }
