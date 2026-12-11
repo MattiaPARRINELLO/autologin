@@ -50,6 +50,8 @@ const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
 const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
 /// Intervalle d'interrogation du canal d'assistance.
 const SUPPORT_INTERVAL: Duration = Duration::from_secs(support_channel::POLL_INTERVAL_SECONDS);
+/// Une seule notification d'erreur de surveillance par quart d'heure.
+const ERROR_NOTICE_COOLDOWN_SECONDS: f64 = 900.0;
 
 /// Taches de fond : messages diffuses, assistance et mise a jour automatique.
 struct BackgroundTasks {
@@ -491,13 +493,13 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                     if options.once {
                         return 1;
                     }
-                    if engine::should_restart(consecutive_errors) {
-                        consecutive_errors = 0;
+                    if engine::restart_boundary(consecutive_errors) {
+                        logger.warn("watcher", "redémarrage de la session après 3 erreurs");
                     }
                     let attente = if error.0.contains(checkmate_core::login::REFUSED_LOGIN) {
                         engine::CREDENTIALS_BACKOFF_SECONDS
                     } else {
-                        poll_seconds(&config)
+                        engine::error_backoff(consecutive_errors, poll_seconds(&config))
                     };
                     background.sleep_polling(attente, &stop, &config, &mut state, logger);
                     continue;
@@ -508,7 +510,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         match outcome {
             Some(Ok(signal)) => {
                 consecutive_errors = 0;
-                record_success(&mut state, logger);
+                record_success(&mut state, logger, &config);
                 let Some(signal) = signal else {
                     if Instant::now() >= heartbeat_at {
                         logger.info("watcher", "surveillance active, aucun emargement");
@@ -579,12 +581,14 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             Some(Err(error)) => {
                 consecutive_errors += 1;
                 fail(&mut state, logger, &config, &error.0);
-                // La signature se fait par CDP Rust ; on garde la session HTTP et
-                // on reessaie apres erreur.
-                session = None;
-                if engine::should_restart(consecutive_errors) {
+                // Une page inattendue garde la session : son horodatage de
+                // reconnexion forcee doit survivre aux essais suivants, sinon
+                // chaque nouvel essai relance un login complet.
+                if !error.0.contains(checkmate_core::detection::CALENDAR_ABSENT) {
+                    session = None;
+                }
+                if engine::restart_boundary(consecutive_errors) {
                     logger.warn("watcher", "redémarrage de la session après 3 erreurs");
-                    consecutive_errors = 0;
                 }
             }
             None => {}
@@ -592,7 +596,12 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         if options.once {
             return 0;
         }
-        background.sleep_polling(poll_seconds(&config), &stop, &config, &mut state, logger);
+        let attente = if consecutive_errors == 0 {
+            poll_seconds(&config)
+        } else {
+            engine::error_backoff(consecutive_errors, poll_seconds(&config))
+        };
+        background.sleep_polling(attente, &stop, &config, &mut state, logger);
     }
 }
 
@@ -914,7 +923,35 @@ fn fail(state: &mut StateStore, logger: &Logger, config: &Config, message: &str)
     let _ = state.increment("stats.errors", 1);
     record_error(state, message);
     logger.error("watcher", message);
-    notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    let instant = now();
+    if !error_notice_due(state, instant) {
+        return;
+    }
+    let outcome = notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    if !notice_delivered(&outcome) {
+        return;
+    }
+    let _ = state.set_meta("last_error_notice_at", instant.to_string());
+    let _ = state.set_meta("error_notice_active", "1");
+}
+
+/// Vrai seulement quand la notification a réellement été affichée.
+fn notice_delivered(outcome: &notify::NotifyOutcome) -> bool {
+    matches!(
+        outcome,
+        notify::NotifyOutcome::Shown | notify::NotifyOutcome::FallbackShown
+    )
+}
+
+/// Vrai quand une notification d'erreur est due.
+///
+/// Un CESAR qui ne repond plus declenchait une notification par cycle de
+/// sondage, soit une toutes les dix secondes.
+fn error_notice_due(state: &StateStore, instant: f64) -> bool {
+    state
+        .meta("last_error_notice_at")
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_none_or(|sent| instant - sent >= ERROR_NOTICE_COOLDOWN_SECONDS)
 }
 
 fn record_error(state: &mut StateStore, message: &str) {
@@ -928,7 +965,7 @@ fn record_error(state: &mut StateStore, message: &str) {
     let _ = state.set_meta("last_error_message", message);
 }
 
-fn record_success(state: &mut StateStore, logger: &Logger) {
+fn record_success(state: &mut StateStore, logger: &Logger, config: &Config) {
     let Some(error_at) = state.meta("last_error_at").map(str::to_owned) else {
         return;
     };
@@ -938,14 +975,28 @@ fn record_success(state: &mut StateStore, logger: &Logger) {
     }
     let _ = state.set_meta("last_ok_at", now_iso());
     logger.info("watcher", "erreur precedente resolue");
+    if state.meta("error_notice_active") == Some("1") {
+        let _ = state.remove_meta("error_notice_active");
+        notify(
+            config,
+            "Surveillance CESAR",
+            "Connexion CESAR rétablie.",
+            NoticeUrgency::Normal,
+        );
+    }
 }
 
-fn notify(config: &Config, title: &str, body: &str, urgency: NoticeUrgency) {
+fn notify(
+    config: &Config,
+    title: &str,
+    body: &str,
+    urgency: NoticeUrgency,
+) -> notify::NotifyOutcome {
     if !config.notifications.enabled {
-        return;
+        return notify::NotifyOutcome::Unavailable("notifications desactivees".to_owned());
     }
     let notice = Notice::new(title, body).with_urgency(urgency);
-    let _ = notify::send(&notice);
+    notify::send(&notice)
 }
 
 fn sleep_seconds(seconds: f64, stop: &AtomicBool) {
@@ -1135,8 +1186,45 @@ fn format_moment(moment: PrimitiveDateTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_update_allowed;
+    use super::{
+        ERROR_NOTICE_COOLDOWN_SECONDS, auto_update_allowed, error_notice_due, notice_delivered,
+    };
+    use crate::notify::NotifyOutcome;
+    use crate::state_io::StateStore;
     use checkmate_core::config::{DefaultPaths, default_config};
+
+    #[test]
+    fn ne_compte_que_les_notifications_affichees() {
+        assert!(notice_delivered(&NotifyOutcome::Shown));
+        assert!(notice_delivered(&NotifyOutcome::FallbackShown));
+        assert!(!notice_delivered(&NotifyOutcome::Unavailable(
+            "service absent".to_owned()
+        )));
+    }
+
+    #[test]
+    fn limite_les_notifications_d_erreur() {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-notice-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&directory).expect("dossier");
+        let mut state = StateStore::open(directory.join("state.json"), 3600);
+        assert!(error_notice_due(&state, 1_000.0));
+        state
+            .set_meta("last_error_notice_at", "1000")
+            .expect("meta");
+        assert!(!error_notice_due(
+            &state,
+            1_000.0 + ERROR_NOTICE_COOLDOWN_SECONDS - 1.0
+        ));
+        assert!(error_notice_due(
+            &state,
+            1_000.0 + ERROR_NOTICE_COOLDOWN_SECONDS
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn le_canal_ne_bloque_plus_la_mise_a_jour_automatique() {

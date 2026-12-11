@@ -17,6 +17,8 @@ use crate::signal::{SignalPayload, signal_key};
 pub const SCHEDULES_ATTRIBUTE: &str = "data-tui-calendar-event-lesson-schedules-value";
 /// Attribut de l'etudiant connecte.
 pub const STUDENT_ATTRIBUTE: &str = "data-tui-calendar-student-registration-value";
+/// Page recue qui n'est pas le tableau de bord (connexion, erreur, maintenance).
+pub const CALENDAR_ABSENT: &str = "calendrier CESAR absent de la réponse HTTP";
 /// Attribut de la duree maximale d'emargement, en minutes.
 pub const MAX_MINUTES_ATTRIBUTE: &str = "data-tui-calendar-max-time-attendance-value";
 /// Attribut de l'heure serveur, en secondes.
@@ -47,8 +49,7 @@ struct CalendarSettings {
 
 /// Attributs du calendrier, avec les memes refus que `_parse_calendar`.
 pub fn calendar_attributes(html: &str) -> Result<BTreeMap<String, String>, String> {
-    let attributes = html::calendar_attributes(html)
-        .ok_or_else(|| "calendrier CESAR absent de la réponse HTTP".to_owned())?;
+    let attributes = html::calendar_attributes(html).ok_or_else(|| CALENDAR_ABSENT.to_owned())?;
     let incomplete = ATTRIBUTES
         .iter()
         .any(|name| attributes.get(*name).is_none_or(String::is_empty));

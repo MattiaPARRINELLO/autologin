@@ -51,10 +51,16 @@ detecte`, `transport HTTP indisponible`, `connexion reussie`, `signature` ou
    ```
 4. Si la connexion échoue, vérifie le mot de passe dans `checkmate-ui --setup`.
 5. Un calendrier absent, un challenge ou une erreur 403/429/5xx est journalisé
-   et réessayé au cycle suivant. Si les logs affichent `transport HTTP
+   et réessayé. CheckMate se reconnecte une fois quand CESAR renvoie une page
+   inattendue, puis double l'attente à chaque échec en partant de
+   `poll_interval` (par exemple 10, 20, 40 secondes avec la valeur par défaut),
+   sans jamais descendre sous `poll_interval` ni dépasser cinq minutes. Une
+   seule notification d'erreur est envoyée par quart d'heure, puis une
+   notification de rétablissement. Si les logs affichent `transport HTTP
    indisponible`, vérifie la connexion et la session CESAR.
-6. Si CESAR a changé son interface, les logs affichent `aucun bouton
-   d'emargement visible` ou `calendrier CESAR absent`. Les sélecteurs restent
+6. Le message `calendrier CESAR absent` est suivi du statut HTTP, du chemin et
+   de la taille de la page reçue. Si CESAR a changé son interface, les logs
+   affichent aussi `aucun bouton d'emargement visible`. Les sélecteurs restent
    configurables dans `[selectors]`, mais une mise à jour est souvent
    nécessaire.
 7. Après un test, pour oublier les émargements déjà traités, arrête le service,
