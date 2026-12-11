@@ -477,8 +477,11 @@ enabled = false
 ```
 
 En ligne de commande, `checkmate support keygen` crée les clés de l'éditeur,
-`checkmate support send` enfile une commande signée et
-`checkmate support decrypt <fichier>` relit une archive de journaux.
+`checkmate support send` enfile une commande signée,
+`checkmate support decrypt <fichier>` relit une archive de journaux, et
+`checkmate support ui` ouvre une petite page locale sur `127.0.0.1` qui liste
+les appareils, envoie les trois commandes et télécharge les journaux déjà
+déchiffrés.
 
 ## Limites
 

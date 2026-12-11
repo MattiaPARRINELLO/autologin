@@ -34,6 +34,7 @@ pub mod signature_preview;
 pub mod state_io;
 pub mod support_channel;
 pub mod support_io;
+pub mod support_ui;
 pub mod tray;
 pub mod update_io;
 pub mod watcher_engine;

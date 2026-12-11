@@ -18,7 +18,7 @@ use checkmate_platform::state_io::StateStore;
 use checkmate_platform::watcher_engine;
 use checkmate_platform::{
     analytics_io, broadcast_io, config_io, credentials, paths, release_notes_io, releases_io,
-    selectors_io, support_channel, support_io, update_io,
+    selectors_io, support_channel, support_io, support_ui, update_io,
 };
 
 /// Code de sortie quand une mise a jour obligatoire bloque `run --once`.
@@ -427,13 +427,15 @@ fn support_assist_command(args: &[String]) -> i32 {
         Some("keygen") => support_keygen(&args[1..]),
         Some("send") => support_send(&args[1..]),
         Some("decrypt") => support_decrypt(&args[1..]),
+        Some("ui") => support_ui_command(&args[1..]),
         _ => {
-            eprintln!("usage : checkmate support keygen|send|decrypt");
+            eprintln!("usage : checkmate support keygen|send|decrypt|ui");
             eprintln!("  keygen [--force]");
             eprintln!(
                 "  send --install <id> --action logs|update|restart [--ttl 1h] [--user <u>] [--password-file <f>] [--endpoint <url>]"
             );
             eprintln!("  decrypt <fichier> [--key <fichier>] [--output <fichier>]");
+            eprintln!("  ui [--user <u>] [--password-file <f>] [--endpoint <url>]");
             2
         }
     }
@@ -520,45 +522,16 @@ fn support_send(args: &[String]) -> i32 {
         Ok(signature) => signature,
         Err(error) => return fail(&error.to_string()),
     };
-    let endpoint = argument(args, "--endpoint")
-        .or_else(|| environment("CHECKMATE_SUPPORT_ENDPOINT"))
-        .unwrap_or_else(|| {
-            load_config(args, false).map_or_else(
-                |_| config::DEFAULT_SUPPORT_ENDPOINT.to_owned(),
-                |config| config.support.endpoint,
-            )
-        });
-    let Some(user) = argument(args, "--user").or_else(|| environment("CHECKMATE_SUPPORT_USER"))
-    else {
-        eprintln!("--user ou CHECKMATE_SUPPORT_USER est obligatoire");
-        return 2;
+    let (endpoint, authorization) = match support_connection(args) {
+        Ok(value) => value,
+        Err(code) => return code,
     };
-    let password = if let Some(password) = environment("CHECKMATE_SUPPORT_PASSWORD") {
-        password
-    } else {
-        let Some(path) = argument(args, "--password-file") else {
-            eprintln!("CHECKMATE_SUPPORT_PASSWORD ou --password-file est obligatoire");
-            return 2;
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(password) => password.trim().to_owned(),
-            Err(error) => {
-                return fail(&format!("lecture de {path} impossible : {error}"));
-            }
-        }
-    };
-    if password.is_empty() {
-        eprintln!("mot de passe d'assistance vide");
-        return 2;
-    }
-    let credentials =
-        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
     let body = match serde_json::to_string(&command) {
         Ok(body) => body,
         Err(error) => return fail(&format!("commande illisible : {error}")),
     };
     let headers = std::collections::BTreeMap::from([
-        ("Authorization".to_owned(), format!("Basic {credentials}")),
+        ("Authorization".to_owned(), authorization.clone()),
         (
             "User-Agent".to_owned(),
             format!("checkmate-watcher/{}", checkmate_core::VERSION),
@@ -572,6 +545,58 @@ fn support_send(args: &[String]) -> i32 {
         }
         Ok(status) => fail(&format!("commande refusee : statut {status}")),
         Err(error) => fail(&format!("envoi impossible : {error}")),
+    }
+}
+
+/// Endpoint et en-tete d'authentification du tableau de bord.
+fn support_connection(args: &[String]) -> Result<(String, String), i32> {
+    let endpoint = argument(args, "--endpoint")
+        .or_else(|| environment("CHECKMATE_SUPPORT_ENDPOINT"))
+        .unwrap_or_else(|| {
+            load_config(args, false).map_or_else(
+                |_| config::DEFAULT_SUPPORT_ENDPOINT.to_owned(),
+                |config| config.support.endpoint,
+            )
+        });
+    let Some(user) = argument(args, "--user").or_else(|| environment("CHECKMATE_SUPPORT_USER"))
+    else {
+        eprintln!("--user ou CHECKMATE_SUPPORT_USER est obligatoire");
+        return Err(2);
+    };
+    let password = if let Some(password) = environment("CHECKMATE_SUPPORT_PASSWORD") {
+        password
+    } else {
+        let Some(path) = argument(args, "--password-file") else {
+            eprintln!("CHECKMATE_SUPPORT_PASSWORD ou --password-file est obligatoire");
+            return Err(2);
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(password) => password.trim().to_owned(),
+            Err(error) => {
+                return Err(fail(&format!("lecture de {path} impossible : {error}")));
+            }
+        }
+    };
+    if password.is_empty() {
+        eprintln!("mot de passe d'assistance vide");
+        return Err(2);
+    }
+    let credentials =
+        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+    Ok((endpoint, format!("Basic {credentials}")))
+}
+
+fn support_ui_command(args: &[String]) -> i32 {
+    let (endpoint, authorization) = match support_connection(args) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+    match support_ui::run(support_ui::Options {
+        endpoint,
+        authorization,
+    }) {
+        Ok(()) => 0,
+        Err(error) => fail(&error),
     }
 }
 
