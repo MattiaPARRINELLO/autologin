@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from collector import Store, make_server
+from collector import COMMAND_REDELIVERY, Store, make_server
 
 KEY = "cle-de-test"
 SUMMARY_EVENTS = [
@@ -121,6 +121,37 @@ class StoreTests(unittest.TestCase):
     def test_expired_command_is_not_delivered(self) -> None:
         self.store.add_command(signed_command())
         self.assertEqual(self.store.deliver_commands("a" * 32, COMMAND_TIME + 7200), [])
+
+    def test_command_without_result_is_delivered_again(self) -> None:
+        self.store.add_command(signed_command())
+        later = COMMAND_TIME + 10
+        self.assertEqual(len(self.store.deliver_commands("a" * 32, later)), 1)
+        self.assertEqual(self.store.deliver_commands("a" * 32, later), [])
+        retry = later + COMMAND_REDELIVERY + 1
+        self.assertEqual(len(self.store.deliver_commands("a" * 32, retry)), 1)
+        self.store.record_result("a" * 32, "b" * 32, "ok", "")
+        self.assertEqual(
+            self.store.deliver_commands("a" * 32, retry + COMMAND_REDELIVERY + 1), []
+        )
+
+    def test_lost_response_leaves_the_command_to_deliver(self) -> None:
+        self.store.add_command(signed_command())
+        delivered = self.store.deliver_commands("a" * 32, COMMAND_TIME + 10)
+        released = self.store.release_commands(
+            "a" * 32, [command["id"] for command in delivered]
+        )
+        self.assertEqual(released, 1)
+        again = self.store.deliver_commands("a" * 32, COMMAND_TIME + 11)
+        self.assertEqual(len(again), 1)
+
+    def test_polling_purges_old_commands(self) -> None:
+        self.store.add_command(signed_command())
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE commands SET created_at = ?", ("2000-01-01T00:00:00+00:00",)
+            )
+        self.store.deliver_commands("a" * 32, COMMAND_TIME + 10)
+        self.assertEqual(self.store._rows("SELECT id FROM commands"), [])
 
     def test_result_is_scoped_to_the_installation(self) -> None:
         self.store.add_command(signed_command())
@@ -379,6 +410,12 @@ class HttpTests(unittest.TestCase):
         issued_at = int(time.time()) - 7200
         self.enqueue(signed_command(issuedAt=issued_at, expiresAt=issued_at + 3600))
         self.assertEqual(self.commands()[1]["commands"], [])
+
+    def test_polling_quota_is_per_installation(self) -> None:
+        for _ in range(130):
+            status, _ = self.commands("a" * 32)
+            self.assertEqual(status, 200)
+        self.assertEqual(self.commands("e" * 32)[0], 200)
 
     def result(self, payload: dict):
         headers = {"Content-Type": "application/json"}
