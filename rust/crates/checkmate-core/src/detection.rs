@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use time::Date;
 
 use crate::html;
-use crate::signal::{signal_key, SignalPayload};
+use crate::signal::{SignalPayload, signal_key};
 
 /// Attribut de la liste des cours.
 pub const SCHEDULES_ATTRIBUTE: &str = "data-tui-calendar-event-lesson-schedules-value";
