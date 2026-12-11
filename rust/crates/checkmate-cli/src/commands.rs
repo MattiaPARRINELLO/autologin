@@ -431,7 +431,7 @@ fn support_assist_command(args: &[String]) -> i32 {
             eprintln!("usage : checkmate support keygen|send|decrypt");
             eprintln!("  keygen [--force]");
             eprintln!(
-                "  send --install <id> --action logs|update|restart [--ttl 1h] [--user <u>] [--password <p>] [--endpoint <url>]"
+                "  send --install <id> --action logs|update|restart [--ttl 1h] [--user <u>] [--password-file <f>] [--endpoint <url>]"
             );
             eprintln!("  decrypt <fichier> [--key <fichier>] [--output <fichier>]");
             2
@@ -505,8 +505,8 @@ fn support_send(args: &[String]) -> i32 {
         }
     };
     let now = time::OffsetDateTime::now_utc();
-    let issued_at = format_moment(now);
-    let expires_at = format_moment(now + ttl);
+    let issued_at = now.unix_timestamp();
+    let expires_at = (now + ttl).unix_timestamp();
     let mut command = support_core::SignedCommand {
         id: random_hex(16),
         action,
@@ -533,12 +533,24 @@ fn support_send(args: &[String]) -> i32 {
         eprintln!("--user ou CHECKMATE_SUPPORT_USER est obligatoire");
         return 2;
     };
-    let Some(password) =
-        argument(args, "--password").or_else(|| environment("CHECKMATE_SUPPORT_PASSWORD"))
-    else {
-        eprintln!("--password ou CHECKMATE_SUPPORT_PASSWORD est obligatoire");
-        return 2;
+    let password = if let Some(password) = environment("CHECKMATE_SUPPORT_PASSWORD") {
+        password
+    } else {
+        let Some(path) = argument(args, "--password-file") else {
+            eprintln!("CHECKMATE_SUPPORT_PASSWORD ou --password-file est obligatoire");
+            return 2;
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(password) => password.trim().to_owned(),
+            Err(error) => {
+                return fail(&format!("lecture de {path} impossible : {error}"));
+            }
+        }
     };
+    if password.is_empty() {
+        eprintln!("mot de passe d'assistance vide");
+        return 2;
+    }
     let credentials =
         base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
     let body = match serde_json::to_string(&command) {
@@ -629,12 +641,6 @@ fn parse_ttl(text: &str) -> Result<time::Duration, String> {
         return Err(format!("duree hors bornes (24 h maximum) : {text}"));
     }
     Ok(time::Duration::seconds(total))
-}
-
-fn format_moment(moment: time::OffsetDateTime) -> String {
-    moment
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_default()
 }
 
 fn random_hex(bytes: usize) -> String {

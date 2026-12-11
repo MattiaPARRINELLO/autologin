@@ -134,6 +134,9 @@ pub struct WatchdogArgs {
     /// Fichier de configuration TOML
     #[arg(long, value_name = "FICHIER")]
     pub config: Option<PathBuf>,
+    /// Attend la fin du moteur courant avant de le relancer, en secondes
+    #[arg(long, value_name = "SECONDES", default_value_t = 0)]
+    pub wait: u64,
 }
 
 /// `checkmate self-test`.
@@ -306,6 +309,13 @@ fn self_test(args: &SelfTestArgs) -> i32 {
 }
 
 fn watchdog(args: &WatchdogArgs) -> i32 {
+    if args.wait > 0 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(args.wait);
+        while checkmate_platform::instance::watcher_alive() && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
     if checkmate_platform::instance::watcher_alive() {
         return 0;
     }
