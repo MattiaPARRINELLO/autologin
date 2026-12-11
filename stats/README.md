@@ -62,8 +62,8 @@ fichier cite plus haut) :
   commandes non delivrees et non expirees
   `{"id", "action", "issuedAt", "expiresAt", "nonce", "signature"}`, puis les
   marque delivrees. Une reponse perdue remet la commande a livrer, et une
-  commande sans resultat est livree de nouveau apres 10 minutes jusqu'a son
-  expiration.
+  commande sans resultat est livree de nouveau apres 10 minutes, au plus trois
+  fois, puis close en erreur si aucun resultat n'arrive.
 - `POST /api/agent/result` : public et limite par IP, corps
   `{"install", "id", "status", "detail"}` avec `status` valant `ok` ou `error`.
   La commande doit appartenir a l'installation.
