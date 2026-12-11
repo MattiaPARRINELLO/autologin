@@ -20,6 +20,7 @@ use checkmate_core::updates::Release;
 use time::PrimitiveDateTime;
 use time::macros::format_description;
 
+use crate::analytics_io;
 use crate::broadcast_io;
 use crate::cesar_http::CesarHttp;
 use crate::config_io;
@@ -268,6 +269,9 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     }
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
+    if !options.dry_run {
+        analytics_io::record_startup(&config, &mut state);
+    }
     // Un demarrage effectif annule l'arret explicite precedent.
     crate::clear_user_stop();
     // Un marqueur de signature laisse par un processus tue ne doit pas
@@ -727,6 +731,7 @@ fn sign(
         Ok(outcome) if outcome.signed() => {
             let _ = state.mark(key);
             let _ = state.increment("stats.signed", 1);
+            analytics_io::record_signature(config, state);
             let _ = state.set_meta("last_signed_at", now_iso());
             if let Some(window) = window_key {
                 let _ = state.mark_window(window, "signed");
