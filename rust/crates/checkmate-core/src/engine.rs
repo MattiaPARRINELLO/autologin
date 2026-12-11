@@ -28,6 +28,9 @@ pub const FALLBACK_WAIT_SECONDS: f64 = 3600.0;
 /// une intervention de l'utilisateur, qui redemarrera le moteur.
 pub const CREDENTIALS_BACKOFF_SECONDS: f64 = 600.0;
 
+/// Attente maximale apres des erreurs consecutives, en secondes.
+pub const ERROR_BACKOFF_MAX_SECONDS: f64 = 300.0;
+
 /// Attente avant de retenter une signature qui a echoue pendant la fenetre.
 ///
 /// Un serveur surcharge peut rater un clic sans que le creneau soit perdu :
@@ -207,6 +210,24 @@ pub fn should_restart(consecutive_errors: u32) -> bool {
     consecutive_errors >= MAX_CONSECUTIVE_ERRORS
 }
 
+/// Vrai a chaque multiple du seuil, pour ne journaliser le redemarrage qu'une fois.
+#[must_use]
+pub fn restart_boundary(consecutive_errors: u32) -> bool {
+    consecutive_errors >= MAX_CONSECUTIVE_ERRORS
+        && consecutive_errors.is_multiple_of(MAX_CONSECUTIVE_ERRORS)
+}
+
+/// Attente avant un nouvel essai apres `errors` erreurs consecutives.
+///
+/// Double le pas de sondage a chaque echec, jusqu'a cinq minutes. Sans cela,
+/// un CESAR en panne etait interroge toutes les dix secondes.
+#[must_use]
+pub fn error_backoff(errors: u32, poll_seconds: f64) -> f64 {
+    let exponent = errors.saturating_sub(1).min(5);
+    let factor = 2_f64.powi(i32::try_from(exponent).unwrap_or(0));
+    (poll_seconds.max(0.0) * factor).min(ERROR_BACKOFF_MAX_SECONDS)
+}
+
 /// Tranche d'attente avant de reverifier le planning.
 #[must_use]
 pub fn wait_chunk(remaining_seconds: f64) -> f64 {
@@ -358,6 +379,21 @@ mod tests {
         assert!(!should_restart(2));
         assert!(should_restart(3));
         assert!(should_restart(4));
+        assert!(!restart_boundary(2));
+        assert!(restart_boundary(3));
+        assert!(!restart_boundary(4));
+        assert!(restart_boundary(6));
+    }
+
+    #[test]
+    fn ralentit_apres_chaque_erreur() {
+        assert!((error_backoff(0, 10.0) - 10.0).abs() < f64::EPSILON);
+        assert!((error_backoff(1, 10.0) - 10.0).abs() < f64::EPSILON);
+        assert!((error_backoff(2, 10.0) - 20.0).abs() < f64::EPSILON);
+        assert!((error_backoff(3, 10.0) - 40.0).abs() < f64::EPSILON);
+        assert!((error_backoff(6, 10.0) - ERROR_BACKOFF_MAX_SECONDS).abs() < f64::EPSILON);
+        assert!((error_backoff(9, 10.0) - ERROR_BACKOFF_MAX_SECONDS).abs() < f64::EPSILON);
+        assert!((error_backoff(2, 0.0)).abs() < f64::EPSILON);
     }
 
     #[test]
