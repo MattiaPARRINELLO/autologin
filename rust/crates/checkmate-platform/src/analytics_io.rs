@@ -80,24 +80,34 @@ fn headers() -> BTreeMap<String, String> {
     ])
 }
 
-/// Envoie un payload, sans jamais lever d'erreur vers l'appelant.
-pub fn post(endpoint: &str, payload: &Payload) {
+/// Envoie un payload et dit si le serveur l'a accepte.
+pub fn post(endpoint: &str, payload: &Payload) -> bool {
     let client = Http::new(std::time::Duration::from_secs(TIMEOUT_SECONDS));
     let body = serde_json::to_string(payload).unwrap_or_default();
-    if let Err(error) = client.post_json(endpoint, &body, &headers()) {
-        crate::log::info(&format!("statistique non envoyee : {error}"));
+    match client.post_json(endpoint, &body, &headers()) {
+        Ok(status) if (200..300).contains(&status) => true,
+        Ok(status) => {
+            crate::log::info(&format!("statistique refusee : statut {status}"));
+            false
+        }
+        Err(error) => {
+            crate::log::info(&format!("statistique non envoyee : {error}"));
+            false
+        }
     }
 }
 
-/// Envoi en tache de fond, comme le thread daemon de Python.
-pub fn record(config: &Config, event: &str) {
+/// Envoie un evenement de facon synchrone.
+///
+/// Le moteur peut s'arreter juste apres (fin de signature, `--once`) : un
+/// envoi en tache de fond serait tue avant de partir.
+fn send(config: &Config, event: &str) -> bool {
     if !analytics::enabled(
         config.analytics.enabled,
         std::env::var(analytics::DISABLE_ENV).ok().as_deref(),
     ) {
-        return;
+        return false;
     }
-    let endpoint = config.analytics.endpoint.clone();
     let mut payload = analytics::payload(
         &install_id(&install_id_path()),
         event,
@@ -108,7 +118,7 @@ pub fn record(config: &Config, event: &str) {
         payload.host = analytics::clean_identity(&hostname());
         payload.cesar = analytics::clean_identity(&config.cesar.username);
     }
-    std::thread::spawn(move || post(&endpoint, &payload));
+    post(&config.analytics.endpoint, &payload)
 }
 
 /// Nom de l'ordinateur, tel que l'OS l'expose.
@@ -126,7 +136,7 @@ fn hostname() -> String {
     String::new()
 }
 
-/// Signale une installation une seule fois par machine.
+/// Signale une installation, ou un changement de version, au demarrage.
 pub fn record_startup(config: &Config, state: &mut StateStore) {
     if !analytics::enabled(
         config.analytics.enabled,
@@ -134,21 +144,22 @@ pub fn record_startup(config: &Config, state: &mut StateStore) {
     ) {
         return;
     }
-    if analytics::record_startup(state.state_mut()) {
-        let _ = state.set_meta(analytics::VERSION_SEEN_KEY, checkmate_core::VERSION);
-        let _ = state.save();
-        record(config, "install");
+    let first = state.meta(analytics::INSTALL_SENT_KEY) != Some("1");
+    let version_changed = state.meta(analytics::VERSION_SEEN_KEY) != Some(checkmate_core::VERSION);
+    if !first && (!config.support.enabled || !version_changed) {
         return;
     }
-    // Une version deja installee ne renvoie pas d'evenement `install` : un
-    // contact au demarrage permet a l'assistance de voir la machine des le
-    // premier lancement de la nouvelle version.
-    if config.support.enabled
-        && analytics::record_checkin(state.state_mut(), checkmate_core::VERSION)
-    {
-        let _ = state.save();
-        record(config, "checkin");
+    let event = if first { "install" } else { "checkin" };
+    // Ne marquer qu'apres un envoi accepte : une machine hors ligne au
+    // demarrage reessaiera au prochain lancement au lieu de rester invisible.
+    if !send(config, event) {
+        return;
     }
+    if first {
+        let _ = state.set_meta(analytics::INSTALL_SENT_KEY, "1");
+    }
+    let _ = state.set_meta(analytics::VERSION_SEEN_KEY, checkmate_core::VERSION);
+    let _ = state.save();
 }
 
 /// Enregistre une signature reussie, sans donnee personnelle.
@@ -160,7 +171,7 @@ pub fn record_signature(config: &Config, state: &mut StateStore) {
         return;
     }
     let _ = state.increment("analytics.signatures", 1);
-    record(config, "signature");
+    send(config, "signature");
 }
 
 /// Construit un payload pur, expose pour les tests.
