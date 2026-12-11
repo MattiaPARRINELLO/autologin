@@ -230,6 +230,17 @@ pub struct NotificationConfig {
     pub enabled: bool,
 }
 
+/// Veille des notes CESAR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GradesConfig {
+    pub enabled: bool,
+    pub outside_interval: i64,
+    pub slot_interval: i64,
+    pub path: String,
+    pub grade_scale: String,
+    pub notify_existing: bool,
+}
+
 /// Mises a jour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdatesConfig {
@@ -258,6 +269,7 @@ pub struct Config {
     pub watcher: WatcherConfig,
     pub signature: SignatureConfig,
     pub notifications: NotificationConfig,
+    pub grades: GradesConfig,
     pub selectors: Selectors,
     pub schedule: Schedule,
     pub updates: UpdatesConfig,
@@ -317,6 +329,14 @@ pub fn default_config(paths: &DefaultPaths, version: &str) -> Config {
             app_name: "CheckMate".to_owned(),
             icon: "dialog-information".to_owned(),
             enabled: true,
+        },
+        grades: GradesConfig {
+            enabled: true,
+            outside_interval: 10_800,
+            slot_interval: 7_200,
+            path: crate::grades::DEFAULT_PATH.to_owned(),
+            grade_scale: String::new(),
+            notify_existing: false,
         },
         selectors: Selectors::defaults(),
         schedule: Schedule {
@@ -727,6 +747,53 @@ fn load_notifications(root: &toml::Table) -> Result<NotificationConfig, ConfigEr
     })
 }
 
+fn load_grades(root: &toml::Table) -> Result<GradesConfig, ConfigError> {
+    let raw = table(root, "grades")?;
+    let outside = integer(raw, "outside_interval", 0)?;
+    let outside_interval = if outside > 0 {
+        outside
+    } else {
+        integer(raw, "poll_interval", 10_800)?
+    };
+    Ok(GradesConfig {
+        enabled: boolean(raw, "enabled", true)?,
+        outside_interval,
+        slot_interval: integer(raw, "slot_interval", 7_200)?,
+        path: text(raw, "path", crate::grades::DEFAULT_PATH)
+            .trim()
+            .to_owned(),
+        grade_scale: text(raw, "grade_scale", "").trim().to_owned(),
+        notify_existing: boolean(raw, "notify_existing", false)?,
+    })
+}
+
+fn validate_grades(grades: &GradesConfig) -> Result<(), ConfigError> {
+    if grades.outside_interval < 60 {
+        return Err(ConfigError::new(
+            "[grades] outside_interval doit etre >= 60 secondes",
+        ));
+    }
+    if grades.slot_interval < 60 {
+        return Err(ConfigError::new(
+            "[grades] slot_interval doit etre >= 60 secondes",
+        ));
+    }
+    if !grades.path.starts_with('/') {
+        return Err(ConfigError::new("[grades] path doit commencer par /"));
+    }
+    if grades.path.starts_with("//") || grades.path.split('/').any(|part| part == "..") {
+        return Err(ConfigError::new(
+            "[grades] path ne doit pas commencer par // ni contenir ..",
+        ));
+    }
+    if grades.grade_scale.chars().count() > 80 || grades.grade_scale.contains(['\n', '\r']) {
+        return Err(ConfigError::new(
+            "[grades] grade_scale doit rester court et sur une ligne",
+        ));
+    }
+    Ok(())
+}
+
 fn load_schedule(root: &toml::Table) -> Result<Schedule, ConfigError> {
     let raw = table(root, "schedule")?;
     let enabled = boolean(raw, "enabled", false)?;
@@ -833,6 +900,7 @@ pub fn load_config(
         watcher: load_watcher(&root, paths, environment)?,
         signature: load_signature(&root, paths, environment)?,
         notifications: load_notifications(&root)?,
+        grades: load_grades(&root)?,
         selectors: load_selectors(&root)?,
         schedule: load_schedule(&root)?,
         updates: load_updates(&root, version)?,
@@ -841,6 +909,7 @@ pub fn load_config(
     };
     validate_watcher(&config.watcher)?;
     validate_padding(&config.signature)?;
+    validate_grades(&config.grades)?;
     Ok(config)
 }
 
@@ -990,6 +1059,29 @@ pub fn config_to_toml(
         ]),
     );
     root.insert(
+        "grades".to_owned(),
+        toml_table(vec![
+            ("enabled", toml::Value::Boolean(config.grades.enabled)),
+            (
+                "outside_interval",
+                toml::Value::Integer(config.grades.outside_interval),
+            ),
+            (
+                "slot_interval",
+                toml::Value::Integer(config.grades.slot_interval),
+            ),
+            ("path", toml::Value::String(config.grades.path.clone())),
+            (
+                "grade_scale",
+                toml::Value::String(config.grades.grade_scale.clone()),
+            ),
+            (
+                "notify_existing",
+                toml::Value::Boolean(config.grades.notify_existing),
+            ),
+        ]),
+    );
+    root.insert(
         "schedule".to_owned(),
         toml_table(vec![
             ("enabled", toml::Value::Boolean(config.schedule.enabled)),
@@ -1133,6 +1225,7 @@ pub fn patch_toml_document(
     patch_watcher(doc, config);
     patch_signature(doc, config);
     patch_notifications(doc, config);
+    patch_grades(doc, config);
     patch_schedule(doc, config);
     patch_updates(doc, config);
     patch_analytics(doc, config);
@@ -1209,6 +1302,19 @@ fn patch_notifications(doc: &mut toml_edit::DocumentMut, config: &Config) {
     set_string(table, "app_name", &config.notifications.app_name);
     set_string(table, "icon", &config.notifications.icon);
     set_bool(table, "enabled", config.notifications.enabled);
+}
+
+fn patch_grades(doc: &mut toml_edit::DocumentMut, config: &Config) {
+    let Ok(table) = ensure_table(doc, "grades") else {
+        return;
+    };
+    set_bool(table, "enabled", config.grades.enabled);
+    set_int(table, "outside_interval", config.grades.outside_interval);
+    set_int(table, "slot_interval", config.grades.slot_interval);
+    set_string(table, "path", &config.grades.path);
+    set_string(table, "grade_scale", &config.grades.grade_scale);
+    set_bool(table, "notify_existing", config.grades.notify_existing);
+    remove_key(table, "poll_interval");
 }
 
 fn patch_schedule(doc: &mut toml_edit::DocumentMut, config: &Config) {
@@ -1302,6 +1408,29 @@ mod tests {
             "button.buttonPresent"
         );
         assert_eq!(config.updates.channel, "beta");
+        assert!(config.grades.enabled);
+        assert_eq!(config.grades.outside_interval, 10_800);
+        assert_eq!(config.grades.slot_interval, 7_200);
+        assert_eq!(config.grades.path, "/mes-notes");
+        assert_eq!(config.grades.grade_scale, "");
+        assert!(!config.grades.notify_existing);
+    }
+
+    #[test]
+    fn refuse_une_veille_de_notes_invalide() {
+        assert!(load(&format!("{MINIMAL}[grades]\npoll_interval = 5")).is_err());
+        assert!(load(&format!("{MINIMAL}[grades]\noutside_interval = 5")).is_err());
+        assert!(load(&format!("{MINIMAL}[grades]\nslot_interval = 5")).is_err());
+        assert!(load(&format!("{MINIMAL}[grades]\npath = \"mes-notes\"")).is_err());
+        assert!(load(&format!("{MINIMAL}[grades]\npath = \"/../admin\"")).is_err());
+        assert!(load(&format!("{MINIMAL}[grades]\npath = \"//admin\"")).is_err());
+        assert!(
+            load(&format!(
+                "{MINIMAL}[grades]\ngrade_scale = \"{}...\"",
+                "x".repeat(90)
+            ))
+            .is_err()
+        );
     }
 
     #[test]
@@ -1392,6 +1521,12 @@ mod tests {
         config.watcher.executable_path = Some("/opt/chrome".to_owned());
         config.watcher.transport = "browser".to_owned();
         config.notifications.enabled = false;
+        config.grades.enabled = false;
+        config.grades.outside_interval = 3600;
+        config.grades.slot_interval = 1800;
+        config.grades.path = "/notes".to_owned();
+        config.grades.grade_scale = "CAMPUS".to_owned();
+        config.grades.notify_existing = true;
         config.updates.channel = "beta".to_owned();
         let text = config_to_toml_string(&config, Some("secret"), None);
         let reloaded = load(&text).expect("reload");

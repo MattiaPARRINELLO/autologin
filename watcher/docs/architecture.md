@@ -59,7 +59,7 @@ boucle toutes les poll_interval secondes
   |-- hors plage ou créneau terminé -> ferme la session et attend
   |-- ouvre la session HTTP CESAR si besoin
   |-- check() -> AttendanceSignal | None
-  |     erreur -> notification, compteur, nouvelle tentative au cycle suivant
+  |     erreur -> compteur, notification au plus toutes les 15 min, nouvelle tentative au cycle suivant
   |-- signal déjà traité (dedupe_ttl) -> ignorer
   |-- plan_signal() : dry-run, auto, ou confirmation utilisateur
   |     PRESENT -> sign
@@ -92,6 +92,44 @@ HTTPS du dépôt. Seules des listes de sélecteurs non vides sont acceptées, sa
 URL ni JavaScript. Le fichier validé est mis en cache ; en cas de panne réseau,
 le cache local puis les valeurs locales sont utilisés. La variable
 `CHECKMATE_REMOTE_SELECTORS=0` désactive ce mécanisme.
+
+## Veille des notes
+
+`checkmate-core::grades` lit `/mes-notes` avec la même session HTTP que
+l'émargement. Quand CESAR rend des tableaux, il extrait les lignes, la colonne
+« Note » et le titre de cours le plus proche. Quand la page rend des cartes ou
+accordéons, il lit les blocs `Moyenne :` associés au titre UV/matière, ignore
+`Moyenne du groupe` et les états vides « Aucune note pour cette matière ».
+
+Quand CESAR expose plusieurs catégories de notes (grade scales), les onglets
+Live sont lus dans la page. Si `[grades] grade_scale` est renseigné, CheckMate
+envoie l'action `changeGradeScale` au composant `StudentGradeScalesComponent`
+avec les propriétés et le checksum de la page, puis lit le fragment renvoyé.
+Sans ce réglage, seule la catégorie active est lue. Les propriétés Live
+contiennent l'identifiant étudiant et les notes : elles restent en mémoire et ne
+sont jamais journalisées.
+
+L'instantané `grades` de `state.json` conserve les clés déjà vues et les 50
+dernières notes détectées. L'historique est exposé à l'interface native et
+rempli au premier passage sans notification. Les textes stockés sont bornés et
+les lignes de journal du module `notes` ne contiennent que des compteurs.
+
+Le planificateur `checkmate-platform::grades_io::Monitor` suit le créneau
+courant : vérification au début, puis après `slot_interval` (2 h par défaut).
+Hors créneau, il vérifie toutes les `outside_interval` (3 h par défaut). Un
+réveil après veille ou hibernation, détecté par un saut d'horloge murale,
+déclenche une vérification immédiate. Après une erreur réseau ou de session, le
+délai double à partir de 5 minutes, plafonné à `outside_interval` ; aucune
+notification d'erreur n'est émise.
+
+Chaque entrée d'historique porte un drapeau `notified`. Une notification qui
+échoue (service de bureau indisponible) laisse les entrées en attente ; le
+watcher réessaie avec un backoff de 5 minutes à 1 heure et marque les entrées
+une fois l'envoi réussi. Les anciennes entrées sans ce champ sont considérées
+comme notifiées pour éviter de renvoyer tout l'historique.
+
+La notification reprend la matière (UV ou évaluation), la note, la catégorie
+CESAR et la date de détection. Le corps est plafonné à cinq lignes de notes.
 
 ## Signature CDP
 
@@ -135,6 +173,8 @@ Répondre "Absent" marque le créneau comme terminé avec le motif `absent` : la
 surveillance reprend au créneau suivant, même après un redémarrage.
 `checkmate mark-signed` marque le créneau courant comme signé à la main.
 
+
+Les ?critures de notes repartent de la derni?re version du disque avant de remplacer uniquement la cl? `grades`. Un marquage d'?margement concurrent n'est donc pas ?cras?, et le fichier est remplac? atomiquement par un temporaire voisin.
 ## Interface et API locale
 
 La fenêtre est une coquille GPUI. Le moteur sert une API locale limitée à

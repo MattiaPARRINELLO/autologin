@@ -22,6 +22,7 @@ use time::macros::format_description;
 
 use crate::cesar_http::CesarHttp;
 use crate::config_io;
+use crate::grades_io;
 use crate::instance::{self, Acquisition};
 use crate::logging::Logger;
 use crate::migration;
@@ -43,6 +44,16 @@ pub struct Options {
 }
 
 const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
+
+/// Ecart mural au-dela duquel on considere une reprise (veille, hibernation).
+/// Il doit rester superieur a la duree normale d'un cycle de surveillance.
+const GRADES_RESUME_GAP_SECONDS: f64 = 300.0;
+
+/// Intervalle minimal entre deux notifications d'erreur de surveillance.
+///
+/// Les erreurs repetees restent journalisees et comptees, mais ne doivent pas
+/// produire une notification a chaque cycle.
+const ERROR_NOTIFY_COOLDOWN_SECONDS: f64 = 900.0;
 
 /// Point d'entree de la boucle. Rend le code de sortie du processus.
 #[allow(clippy::too_many_lines)]
@@ -177,6 +188,9 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         return stop_exit_code(sigint.load(Ordering::Relaxed));
     }
 
+    let mut session: Option<CesarHttp> = None;
+    let mut grade_monitor = grades_io::Monitor::new(&config);
+
     if let Some(pause) = pause(&config, &state) {
         logger.info(
             "watcher",
@@ -187,6 +201,15 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             ),
         );
         if options.once {
+            let _ = maybe_check_grades(
+                &config,
+                &mut state,
+                &mut session,
+                &mut grade_monitor,
+                logger,
+                options.dry_run,
+                GRADES_RESUME_GAP_SECONDS,
+            );
             return 0;
         }
         // Sans cet instantane, `/api/status` repond `null` pendant toute
@@ -205,13 +228,19 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             &stop,
             tray.as_mut(),
             logger,
+            &mut state,
+            &mut session,
+            &mut grade_monitor,
+            options.dry_run,
+            &snapshot,
+            &options.config_path,
+            started_at,
         );
         if stop.load(Ordering::Relaxed) {
             return stop_exit_code(sigint.load(Ordering::Relaxed));
         }
     }
 
-    let mut session: Option<CesarHttp> = None;
     let mut consecutive_errors: u32 = 0;
     let mut cooldowns: BTreeMap<String, f64> = BTreeMap::new();
     let mut heartbeat_at = Instant::now() + Duration::from_secs_f64(engine::HEARTBEAT_SECONDS);
@@ -259,6 +288,13 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 &stop,
                 tray.as_mut(),
                 logger,
+                &mut state,
+                &mut session,
+                &mut grade_monitor,
+                options.dry_run,
+                &snapshot,
+                &options.config_path,
+                started_at,
             );
             continue;
         }
@@ -368,6 +404,29 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 }
             }
             None => {}
+        }
+        // La priorite reste l'emargement : la veille des notes passe apres le
+        // cycle de detection et de signature.
+        let checked = maybe_check_grades(
+            &config,
+            &mut state,
+            &mut session,
+            &mut grade_monitor,
+            logger,
+            options.dry_run,
+            GRADES_RESUME_GAP_SECONDS,
+        );
+        let retried =
+            !checked && !options.dry_run && grades_io::retry_pending(&config, &mut state, logger);
+        if checked || retried {
+            publish(
+                &snapshot,
+                &config,
+                &state,
+                &options.config_path,
+                started_at,
+                None,
+            );
         }
         if options.once {
             return 0;
@@ -646,17 +705,64 @@ fn pause(config: &Config, state: &StateStore) -> Option<engine::Pause> {
     )
 }
 
+fn maybe_check_grades(
+    config: &Config,
+    state: &mut StateStore,
+    session: &mut Option<CesarHttp>,
+    monitor: &mut grades_io::Monitor,
+    logger: &Logger,
+    dry_run: bool,
+    max_gap_seconds: f64,
+) -> bool {
+    if dry_run || !config.grades.enabled {
+        return false;
+    }
+    let started = local_now();
+    if !monitor.due(&config.schedule, started, max_gap_seconds) {
+        return false;
+    }
+    let result = grades_io::check(config, state, session, logger);
+    let finished = local_now();
+    match result {
+        Ok(_) => monitor.defer_success(&config.schedule, finished),
+        Err(_) => monitor.defer_error(&config.schedule, finished),
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
 fn wait_for_new_window(
     config: &Config,
     current_key: Option<&str>,
     stop: &AtomicBool,
     tray: Option<&mut TrayGuard>,
     logger: &Logger,
+    state: &mut StateStore,
+    session: &mut Option<CesarHttp>,
+    grades: &mut grades_io::Monitor,
+    dry_run: bool,
+    snapshot: &Mutex<serde_json::Value>,
+    config_path: &std::path::Path,
+    started_at: i64,
 ) {
     let mut tray = tray;
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
+        }
+        let _ = state.reload();
+        let checked = maybe_check_grades(
+            config,
+            state,
+            session,
+            grades,
+            logger,
+            dry_run,
+            GRADES_RESUME_GAP_SECONDS,
+        );
+        let retried = !checked && !dry_run && grades_io::retry_pending(config, state, logger);
+        if checked || retried {
+            publish(snapshot, config, state, config_path, started_at, None);
         }
         let now = local_now();
         let schedule = &config.schedule;
@@ -679,7 +785,17 @@ fn fail(state: &mut StateStore, logger: &Logger, config: &Config, message: &str)
     let _ = state.increment("stats.errors", 1);
     record_error(state, message);
     logger.error("watcher", message);
-    notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    let due = error_notification_due(state.meta("last_error_notify_at"), now());
+    if due {
+        notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+        let _ = state.set_meta("last_error_notify_at", now().to_string());
+    }
+}
+
+/// Vrai si une notification d'erreur peut etre envoyee sans boucle.
+fn error_notification_due(last: Option<&str>, now: f64) -> bool {
+    last.and_then(|value| value.parse::<f64>().ok())
+        .is_none_or(|at| now - at >= ERROR_NOTIFY_COOLDOWN_SECONDS)
 }
 
 fn record_error(state: &mut StateStore, message: &str) {
@@ -896,4 +1012,24 @@ fn now_iso() -> String {
 fn format_moment(moment: PrimitiveDateTime) -> String {
     let pattern = format_description!("[day]/[month] [hour]:[minute]");
     moment.format(&pattern).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ERROR_NOTIFY_COOLDOWN_SECONDS, error_notification_due};
+
+    #[test]
+    fn les_erreurs_repetees_ne_notifient_pas_en_boucle() {
+        assert!(error_notification_due(None, 1_000.0));
+        assert!(error_notification_due(Some("invalide"), 1_000.0));
+        assert!(error_notification_due(Some("100"), 1_000.0));
+        assert!(!error_notification_due(
+            Some(&(1_000.0 - ERROR_NOTIFY_COOLDOWN_SECONDS + 1.0).to_string()),
+            1_000.0
+        ));
+        assert!(error_notification_due(
+            Some(&(1_000.0 - ERROR_NOTIFY_COOLDOWN_SECONDS).to_string()),
+            1_000.0
+        ));
+    }
 }

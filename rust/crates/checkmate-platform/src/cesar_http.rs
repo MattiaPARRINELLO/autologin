@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use checkmate_core::config::Config;
 use checkmate_core::detection::{self, AttendanceSignal};
+use checkmate_core::grades::{GRADE_SCALE_ACTION, GRADE_SCALE_COMPONENT};
 use checkmate_core::html;
 use checkmate_core::login;
 use time::Date;
@@ -173,13 +174,64 @@ impl CesarHttp {
 
     /// Tableau de bord, apres renouvellement de session si besoin.
     pub fn dashboard(&mut self) -> Result<Fetched, TransportError> {
-        let response = self.follow(Method::Get, self.dashboard_url.clone(), None, &[])?;
+        self.get_authenticated(self.dashboard_url.clone())
+    }
+
+    /// Page des notes, apres renouvellement de session si besoin.
+    pub fn grades(&mut self, path: &str) -> Result<Fetched, TransportError> {
+        let url = if path.starts_with('/') {
+            format!("{}{path}", self.base_url)
+        } else {
+            format!("{}/{path}", self.base_url)
+        };
+        self.get_authenticated(url)
+    }
+
+    /// Change la categorie de notes (grade scale) sur le composant Live.
+    ///
+    /// Le corps renvoye est le fragment HTML du composant pour la categorie
+    /// demandee. La charge utile contient les proprietes privees du composant :
+    /// elle ne doit jamais etre journalisee.
+    pub fn change_grade_scale(
+        &mut self,
+        path: &str,
+        payload: &str,
+    ) -> Result<Fetched, TransportError> {
+        let url = format!(
+            "{}/_components/{GRADE_SCALE_COMPONENT}/{GRADE_SCALE_ACTION}",
+            self.base_url
+        );
+        let headers = [
+            (
+                "Accept".to_owned(),
+                "application/vnd.live-component+html".to_owned(),
+            ),
+            ("X-Requested-With".to_owned(), "XMLHttpRequest".to_owned()),
+            ("X-Live-Url".to_owned(), path.to_owned()),
+        ];
+        let fields = [("data".to_owned(), payload.to_owned())];
+        let response = self.follow(Method::Post, url.clone(), Some(&fields), &headers)?;
         response.check()?;
         if !login::is_login_path(path_of(&response.url), &self.login_path) {
             return Ok(response);
         }
         self.login()?;
-        let refreshed = self.follow(Method::Get, self.dashboard_url.clone(), None, &[])?;
+        let retried = self.follow(Method::Post, url, Some(&fields), &headers)?;
+        retried.check()?;
+        if login::is_login_path(path_of(&retried.url), &self.login_path) {
+            return Err(TransportError(login::EXPIRED_SESSION.to_owned()));
+        }
+        Ok(retried)
+    }
+
+    fn get_authenticated(&mut self, url: String) -> Result<Fetched, TransportError> {
+        let response = self.follow(Method::Get, url.clone(), None, &[])?;
+        response.check()?;
+        if !login::is_login_path(path_of(&response.url), &self.login_path) {
+            return Ok(response);
+        }
+        self.login()?;
+        let refreshed = self.follow(Method::Get, url, None, &[])?;
         refreshed.check()?;
         if login::is_login_path(path_of(&refreshed.url), &self.login_path) {
             return Err(TransportError(login::EXPIRED_SESSION.to_owned()));
@@ -213,12 +265,14 @@ impl CesarHttp {
             let path = path_of(&current).to_owned();
             let secure = current.starts_with("https://");
             let cookie = self.jar.header(&host, &path, secure);
+            let accepts = headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("accept"));
             let mut response = if let (Method::Post, Some(fields)) = (method, form) {
-                let mut request = self
-                    .agent
-                    .post(&current)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Accept", ACCEPT);
+                let mut request = self.agent.post(&current).header("User-Agent", USER_AGENT);
+                if !accepts {
+                    request = request.header("Accept", ACCEPT);
+                }
                 if let Some(cookie) = cookie {
                     request = request.header("Cookie", &cookie);
                 }
@@ -229,11 +283,10 @@ impl CesarHttp {
                     .send_form(fields.iter().map(|(name, value)| (name, value)))
                     .map_err(|error| transport_reason(&error))?
             } else {
-                let mut request = self
-                    .agent
-                    .get(&current)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Accept", ACCEPT);
+                let mut request = self.agent.get(&current).header("User-Agent", USER_AGENT);
+                if !accepts {
+                    request = request.header("Accept", ACCEPT);
+                }
                 if let Some(cookie) = cookie {
                     request = request.header("Cookie", &cookie);
                 }
@@ -446,7 +499,7 @@ mod integration {
         let listener = TcpListener::bind("127.0.0.1:0").expect("ecoute");
         let port = listener.local_addr().expect("adresse").port();
         let server = std::thread::spawn(move || {
-            for _ in 0..6 {
+            for _ in 0..7 {
                 let (mut stream, _) = listener.accept().expect("connexion");
                 let (line, _headers, _body) = read_request(&mut stream);
                 if line.starts_with("GET /connexion") {
@@ -472,6 +525,13 @@ mod integration {
                     );
                 } else if line.starts_with("POST /upload/cvec") {
                     respond(&mut stream, 303, "Location: /\r\n", "");
+                } else if line.starts_with("GET /mes-notes") {
+                    respond(
+                        &mut stream,
+                        200,
+                        "",
+                        r#"<div data-live-name-value="StudentGradeScalesComponent"></div>"#,
+                    );
                 } else if line.starts_with("GET /") {
                     respond(&mut stream, 200, "", "<html>accueil</html>");
                 } else {
@@ -485,6 +545,8 @@ mod integration {
         assert_eq!(session.session_cookie().as_deref(), Some("abc"));
         let dashboard = session.dashboard().expect("tableau de bord");
         assert_eq!(dashboard.body, "<html>accueil</html>");
+        let notes = session.grades("/mes-notes").expect("notes");
+        assert!(notes.body.contains("StudentGradeScalesComponent"));
         let saved = CookieJar::load(&config.watcher.http_cookies_file, "127.0.0.1");
         assert_eq!(
             saved

@@ -7,16 +7,18 @@
 
 use std::path::PathBuf;
 
+use serde_json::Value;
+
 use checkmate_core::config::{self, Config};
 use checkmate_core::policy::{self, UpdatePolicy};
 use checkmate_core::updates;
 use checkmate_platform::http::Http;
-use checkmate_platform::logging::Logger;
+use checkmate_platform::logging::{Level, Logger};
 use checkmate_platform::state_io::StateStore;
 use checkmate_platform::watcher_engine;
 use checkmate_platform::{
-    analytics_io, broadcast_io, config_io, credentials, paths, release_notes_io, releases_io,
-    selectors_io, support_io, update_io,
+    analytics_io, broadcast_io, config_io, credentials, grades_io, paths, release_notes_io,
+    releases_io, selectors_io, support_io, update_io,
 };
 
 /// Code de sortie quand une mise a jour obligatoire bloque `run --once`.
@@ -32,7 +34,9 @@ fn flag(args: &[String], name: &str) -> bool {
 }
 
 fn config_path(args: &[String]) -> PathBuf {
-    argument(args, "--path").map_or_else(paths::default_config_path, PathBuf::from)
+    argument(args, "--path")
+        .or_else(|| argument(args, "--config"))
+        .map_or_else(paths::default_config_path, PathBuf::from)
 }
 
 fn state_path(args: &[String]) -> PathBuf {
@@ -93,6 +97,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("run") => run_command(&args[1..]),
         Some("release-channel") => release_channel_command(&args[1..]),
         Some("notes") => notes_command(&args[1..]),
+        Some("grades") => grades_command(&args[1..]),
         Some("analytics") => analytics_command(&args[1..]),
         Some("broadcast") => broadcast_command(&args[1..]),
         Some("selectors") => selectors_command(&args[1..]),
@@ -118,6 +123,7 @@ fn usage() {
     println!("  run [--once] [--dry-run] [--auto]");
     println!("  release-channel <tag>");
     println!("  notes [--celebrate|--dismiss <version>]");
+    println!("  grades check|list|history");
     println!("  analytics <evenement>");
     println!("  broadcast [--notify]");
     println!("  selectors [fetch]");
@@ -162,7 +168,13 @@ fn state_command(args: &[String]) -> i32 {
     let mut store = StateStore::open(state_path(&args[1..]), 3600);
     match args.first().map(String::as_str) {
         Some("show") => {
-            println!("{}", store.state().to_json());
+            let mut value: Value =
+                serde_json::from_str(&store.state().to_json()).unwrap_or(Value::Null);
+            redact_grades(&mut value);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
             0
         }
         Some("mark") => {
@@ -220,6 +232,17 @@ fn state_command(args: &[String]) -> i32 {
             eprintln!("usage : checkmate state show|mark|meta|window");
             2
         }
+    }
+}
+
+fn redact_grades(value: &mut Value) {
+    if let Some(object) = value.as_object_mut()
+        && object.contains_key("grades")
+    {
+        object.insert(
+            "grades".to_owned(),
+            serde_json::json!({"redacted": "notes masquees"}),
+        );
     }
 }
 
@@ -329,6 +352,98 @@ fn notes_command(args: &[String]) -> i32 {
             0
         }
         Err(error) => fail(&error.to_string()),
+    }
+}
+
+fn grades_arguments(args: &[String]) -> (&str, &[String]) {
+    (
+        args.first().map_or("check", String::as_str),
+        args.get(1..).unwrap_or(&[]),
+    )
+}
+
+fn grades_command(args: &[String]) -> i32 {
+    let (action, rest) = grades_arguments(args);
+    let require_password = action != "history";
+    let config = match load_config(rest, require_password) {
+        Ok(config) => config,
+        Err(error) => return fail(&error),
+    };
+    let mut session = None;
+    match action {
+        "list" => match grades_io::fetch_page(&config, &mut session) {
+            Ok(page) => match checkmate_core::grades::parse_grades(&page) {
+                Ok(parsed) => {
+                    if parsed.items.is_empty() {
+                        match parsed.empty_message {
+                            Some(message) => println!("aucune note publiee : {message}"),
+                            None => println!("aucune note publiee"),
+                        }
+                    } else {
+                        println!("{} note(s) :", parsed.items.len());
+                        for item in parsed.items {
+                            println!("{}", item.display());
+                        }
+                    }
+                    0
+                }
+                Err(error) => fail(&error),
+            },
+            Err(error) => fail(&error),
+        },
+        "check" => {
+            let state_file = argument(rest, "--state")
+                .map_or_else(|| config.watcher.state_file.clone(), PathBuf::from);
+            let mut store = StateStore::open(state_file, config.watcher.dedupe_ttl);
+            let logger = Logger::console_only(Level::Info);
+            match grades_io::check(&config, &mut store, &mut session, &logger) {
+                Ok(count) => {
+                    println!("{count} nouvelle(s) note(s)");
+                    0
+                }
+                Err(error) => fail(&error),
+            }
+        }
+        "history" => {
+            let state_file = argument(rest, "--state")
+                .map_or_else(|| config.watcher.state_file.clone(), PathBuf::from);
+            let store = StateStore::open(state_file, config.watcher.dedupe_ttl);
+            print_grade_history(store.extra("grades"));
+            0
+        }
+        _ => {
+            eprintln!("usage : checkmate grades check|list|history");
+            2
+        }
+    }
+}
+
+fn print_grade_history(grades: Option<&Value>) {
+    let entries = grades
+        .and_then(|value| value.get("history"))
+        .and_then(Value::as_array)
+        .filter(|entries| !entries.is_empty());
+    let Some(entries) = entries else {
+        println!("aucun historique de notes");
+        return;
+    };
+    for entry in entries.iter().rev() {
+        let at = entry.get("at").and_then(Value::as_str).unwrap_or("");
+        let label = entry.get("label").and_then(Value::as_str).unwrap_or("");
+        let category = entry.get("category").and_then(Value::as_str).unwrap_or("");
+        let value = entry.get("value").and_then(Value::as_str).unwrap_or("");
+        let subject = match (category.is_empty(), label.is_empty()) {
+            (false, false) => format!("{category} - {label}"),
+            (false, true) => category.to_owned(),
+            (true, false) => label.to_owned(),
+            (true, true) => String::new(),
+        };
+        println!(
+            "{} - {} : {}",
+            checkmate_core::timefmt::date_time(at),
+            subject,
+            value
+        );
     }
 }
 
@@ -446,4 +561,44 @@ fn credentials_command(args: &[String]) -> i32 {
 fn fail(message: &str) -> i32 {
     eprintln!("erreur : {message}");
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{config_path, grades_arguments, redact_grades};
+
+    #[test]
+    fn le_chemin_de_config_accepte_path_et_config() {
+        assert_eq!(
+            config_path(&["--path".to_owned(), "a.toml".to_owned()]),
+            std::path::PathBuf::from("a.toml")
+        );
+        assert_eq!(
+            config_path(&["--config".to_owned(), "b.toml".to_owned()]),
+            std::path::PathBuf::from("b.toml")
+        );
+    }
+
+    #[test]
+    fn grades_sans_argument_ne_panique_pas() {
+        let (action, rest) = grades_arguments(&[]);
+        assert_eq!(action, "check");
+        assert_eq!(rest.len(), 0);
+    }
+
+    #[test]
+    fn state_show_masque_les_notes() {
+        let mut value = serde_json::json!({
+            "meta": {"last_grade_at": "2026-12-03T19:00:00"},
+            "grades": {
+                "seen": {"cle": 1.0},
+                "history": [{"label": "Maths", "value": "12/20"}]
+            }
+        });
+        redact_grades(&mut value);
+        assert_eq!(value["grades"]["redacted"], "notes masquees");
+        assert!(value["grades"].get("history").is_none());
+        assert!(value["grades"].get("seen").is_none());
+        assert_eq!(value["meta"]["last_grade_at"], "2026-12-03T19:00:00");
+    }
 }

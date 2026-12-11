@@ -666,6 +666,7 @@ impl CheckmateApp {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.state.form.password.clear();
+                app.state.show_password = false;
                 match result {
                     Ok(response) => {
                         app.state.message = Some(response.message);
@@ -697,6 +698,7 @@ impl CheckmateApp {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.state.form.password.clear();
+                app.state.show_password = false;
                 match result {
                     Ok(response) => {
                         app.state.message = Some(response.message);
@@ -1022,6 +1024,15 @@ impl CheckmateApp {
     /// Ouvre le panneau de parametres.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.open_settings();
+        self.state.ensure_focus();
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    /// Ouvre la liste complete des notes.
+    pub fn open_grades(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.overlay = Some(Overlay::Grades);
+        self.state.focus = FocusId::DialogCancel;
         self.state.ensure_focus();
         window.focus(&self.focus);
         cx.notify();
@@ -1769,6 +1780,7 @@ pub fn describe(state: &AppState) -> String {
             | Overlay::Progress(title),
         ) => title.clone(),
         Some(Overlay::Settings) => "Parametres".to_owned(),
+        Some(Overlay::Grades) => "Toutes les notes".to_owned(),
         None => match state.screen {
             Screen::Dashboard => "Tableau de bord".to_owned(),
             Screen::Onboarding => format!("Assistant : {}", state.step.title()),

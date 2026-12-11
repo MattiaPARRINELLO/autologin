@@ -72,7 +72,8 @@ ni d'un serveur local de configuration.
 
 1. **Mise en route** : ce que fait CheckMate et ce qui reste sur l'ordinateur.
 2. **Connexion CESAR** : identifiant et mot de passe, avec un test de connexion
-   réel avant l'enregistrement.
+   réel avant l'enregistrement. Le mot de passe peut être collé avec
+   Ctrl+V et affiché ou masqué avec le bouton « Afficher / Masquer ».
 3. **Signature** : dessin à la souris ou au doigt. Tu peux aussi importer une
    image de signature (PNG ou JPG) via le bouton "Parcourir...".
 4. **Planning** : jours et créneaux surveillés. Par défaut, du lundi au vendredi,
@@ -117,6 +118,82 @@ délai, rien n'est signé : la fenêtre se ferme et une notification critique
 une absence de réponse. La demande peut revenir après le délai de nouvelle
 tentative configuré. Ces deux délais se règlent dans `[watcher]` avec
 `confirm_timeout` et `prompt_retry`.
+
+## Notifications de notes
+
+CheckMate peut aussi surveiller tes notes CESAR. Cette veille est indépendante
+des créneaux d'émargement : elle continue hors des heures de cours, pendant les
+vacances et pendant l'attente du prochain créneau.
+
+Par défaut, CheckMate vérifie au début de chaque créneau, puis 2 heures plus
+tard. Hors créneau, il vérifie toutes les 3 heures. Quand une note apparaît,
+une notification indique le cours, la note, la catégorie CESAR et la date de
+détection.
+
+- Après une erreur réseau ou une session CESAR expirée, la vérification suivante
+  attend 5 minutes, puis 10, 20… sans dépasser 3 heures. Ces erreurs ne
+  déclenchent pas de notification : seules les nouvelles notes en produisent.
+- Si le service de notification du bureau est indisponible, la note reste en
+  attente et CheckMate réessaie plus tard (de 5 minutes à 1 heure), sans
+  renvoyer les notes déjà affichées.
+- Au premier lancement, les notes déjà présentes sont mémorisées sans
+  notification, pour ne pas envoyer tout l'historique d'un coup.
+- Si l'ordinateur était éteint, les notes publiées entre-temps sont comparées au
+  dernier état enregistré. Elles sont notifiées au démarrage suivant, dès que la
+  session utilisateur est ouverte.
+- Après une veille ou une hibernation, une vérification immédiate est lancée au
+  réveil.
+- Si le mode "Ne pas déranger" de Windows est actif, le toast peut rester dans le
+  centre de notifications jusqu'au déverrouillage.
+
+Les réglages sont dans `[grades]` :
+
+```toml
+[grades]
+# false = aucune veille des notes.
+enabled = true
+# Rythme pendant un créneau : au début, puis après ce délai (minimum 60 s).
+slot_interval = 7200
+# Rythme hors créneau et plafond du backoff après une erreur (minimum 60 s).
+outside_interval = 10800
+# Page CESAR personnelle des notes. Ne pas pointer vers une page de classe.
+path = "/mes-notes"
+# Catégorie de notes à suivre (filtre sur le libellé de l'onglet CESAR).
+# Vide = catégorie actuellement active. Exemple : "CAMPUS".
+grade_scale = ""
+# true = notifier aussi les notes présentes au premier lancement.
+notify_existing = false
+```
+
+Quand CESAR propose plusieurs catégories de notes (par exemple deux campus),
+`grade_scale` permet de n'en suivre qu'une. CheckMate sélectionne l'onglet
+correspondant avant de lire les notes ; sans ce réglage, il lit l'onglet
+actuellement affiché.
+
+Pour vérifier sans attendre :
+
+```bash
+checkmate grades list     # affiche les notes lues, sans modifier l'état
+checkmate grades check    # compare et notifie les nouvelles notes
+checkmate grades history  # affiche les notes déjà détectées
+```
+
+Les notes détectées sont conservées dans `state.json` et affichées dans la carte
+« Dernières notes » du tableau de bord, avec les cinq plus récentes. Elles ne
+quittent pas l'ordinateur et n'apparaissent pas dans les logs.
+
+Selon la présentation de CESAR, CheckMate lit les tableaux de notes ou, quand la
+page affiche des cartes UV/matière, les moyennes `Moyenne :`. La moyenne du
+groupe n'est jamais utilisée comme note personnelle. Dans ce second cas, la
+notification porte sur la moyenne de l'UV ou de la matière, pas sur chaque
+évaluation individuelle.
+
+La notification peut afficher le cours et la note sur l'écran verrouillé ou dans
+le centre de notifications. Désactive les notifications ou l'aperçu de l'écran
+verrouillé si ton écran peut être vu par quelqu'un d'autre.
+
+Garde `path = "/mes-notes"` : cette page est personnelle. Une page de classe
+pourrait exposer les notes d'autres élèves.
 
 ## Tableau de bord et icône
 

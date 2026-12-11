@@ -47,6 +47,8 @@ pub enum Overlay {
         body: String,
     },
     Settings,
+    /// Liste complete des notes detectees.
+    Grades,
     /// Travail en cours, sans action possible.
     Progress(String),
     /// Resultat d'une action, ferme par Échap ou le bouton.
@@ -78,6 +80,7 @@ impl<T> Loadable<T> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FocusId {
     DashboardAction(ActionKind),
+    GradesOpen,
     OpenSettings,
     SettingsCredentials,
     SettingsSignature,
@@ -366,7 +369,7 @@ impl AppState {
     pub fn focus_order(&self) -> Vec<FocusId> {
         if let Some(overlay) = &self.overlay {
             return match overlay {
-                Overlay::ReleaseNotes(_) | Overlay::Notice { .. } => {
+                Overlay::ReleaseNotes(_) | Overlay::Notice { .. } | Overlay::Grades => {
                     vec![FocusId::DialogCancel]
                 }
                 Overlay::SignatureConfirmation | Overlay::ConfirmAction { .. } => {
@@ -400,6 +403,13 @@ impl AppState {
         }
         if self.should_offer_support() {
             order.push(FocusId::SupportProposal);
+        }
+        if self
+            .status
+            .ready()
+            .is_some_and(|status| status.grades_history.len() > 3)
+        {
+            order.push(FocusId::GradesOpen);
         }
         order.push(FocusId::OpenSettings);
         order
@@ -617,7 +627,8 @@ impl AppState {
                 (
                     Overlay::ConfirmExitReconfigure
                     | Overlay::ConfirmAction { .. }
-                    | Overlay::Notice { .. },
+                    | Overlay::Notice { .. }
+                    | Overlay::Grades,
                     _,
                 ) => {
                     self.overlay = None;
@@ -629,6 +640,11 @@ impl AppState {
         }
         match self.focus.clone() {
             FocusId::DashboardAction(action) => self.dashboard_action(action),
+            FocusId::GradesOpen => {
+                self.overlay = Some(Overlay::Grades);
+                self.reset_focus();
+                Effect::None
+            }
             FocusId::OpenSettings => {
                 self.overlay = Some(Overlay::Settings);
                 self.reset_focus();
@@ -1050,6 +1066,19 @@ mod tests {
         let mut state = AppState::default();
         state.overlay = Some(Overlay::SignatureConfirmation);
         state.focus = FocusId::DialogAccept;
+        assert_eq!(state.handle_key(Key::Escape), Effect::CloseOverlay);
+        assert!(state.overlay.is_none());
+    }
+
+    #[test]
+    fn la_liste_des_notes_s_ouvre_et_se_ferme_au_clavier() {
+        let mut state = AppState::default();
+        state.screen = super::Screen::Dashboard;
+        state.focus = FocusId::GradesOpen;
+        assert_eq!(state.handle_key(Key::Enter), Effect::None);
+        assert_eq!(state.overlay, Some(Overlay::Grades));
+        assert_eq!(state.focus, FocusId::DialogCancel);
+
         assert_eq!(state.handle_key(Key::Escape), Effect::CloseOverlay);
         assert!(state.overlay.is_none());
     }

@@ -13,7 +13,7 @@ use gpui::{
 
 use checkmate_core::actions::ActionKind;
 use checkmate_core::setup::{DAYS, PointKind, SetupStep, SignaturePoint};
-use checkmate_core::status::StatusSnapshot;
+use checkmate_core::status::{GradeHistoryView, StatusSnapshot, Tone};
 use checkmate_core::timefmt;
 
 use crate::animation;
@@ -152,6 +152,7 @@ fn describe_focus(state: &AppState) -> String {
         FocusId::SettingsSupportBundle => "focus : archive de support".to_owned(),
         FocusId::SettingsQuit => "focus : quitter".to_owned(),
         FocusId::SupportProposal => "focus : signaler un probleme".to_owned(),
+        FocusId::GradesOpen => "focus : voir toutes les notes".to_owned(),
         FocusId::Retry => "focus : Réessayer".to_owned(),
         FocusId::Channel(channel) => format!("focus : canal {channel}"),
         FocusId::Field(field) => format!("focus : {}", field_label(field)),
@@ -296,6 +297,7 @@ fn dashboard_ready(
         .child(facts_row(status, theme));
     let hero = animate_hero(hero, theme, &status.mode);
     let mut column = components::content_column(theme)
+        .gap(theme.spacing.lg)
         .child(hero)
         .when(
             status.last_error_kind.as_deref() == Some("credentials"),
@@ -333,10 +335,24 @@ fn dashboard_ready(
         .child(
             div()
                 .flex()
-                .items_start()
                 .gap(theme.spacing.lg)
-                .child(div().flex_1().child(signature_card(state, theme)))
-                .child(div().w(px(300.0)).child(schedule_card(status, theme))),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h_full()
+                        .child(signature_card(state, theme)),
+                )
+                .child(
+                    div()
+                        .w(px(300.0))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .gap(theme.spacing.lg)
+                        .child(schedule_card(status, theme).flex_none())
+                        .child(grades_card(state, status, theme, cx).flex_1()),
+                ),
         )
         .child(counters_card(status, theme))
         .child(events_card(status, theme));
@@ -598,6 +614,7 @@ fn facts_row(status: &StatusSnapshot, theme: &Theme) -> Div {
 fn signature_card(state: &AppState, theme: &Theme) -> Div {
     if let Some((path, name)) = &state.last_sent_signature {
         return components::card(theme)
+            .h_full()
             .child(components::section_label(
                 theme,
                 "Derniere signature envoyee",
@@ -606,6 +623,7 @@ fn signature_card(state: &AppState, theme: &Theme) -> Div {
                 div()
                     .w_full()
                     .h(px(170.0))
+                    .flex_grow()
                     .rounded(theme.radius_sm())
                     .overflow_hidden()
                     .bg(gpui::rgb(0x00F7_F4EE))
@@ -626,6 +644,7 @@ fn signature_card(state: &AppState, theme: &Theme) -> Div {
             ));
     }
     components::card(theme)
+        .h_full()
         .child(components::section_label(theme, "Signature enregistrée"))
         .child(trace_canvas(
             &state.dashboard_signature,
@@ -716,6 +735,248 @@ fn visible_error(status: &StatusSnapshot) -> Option<String> {
         .last_error_message
         .clone()
         .filter(|message| !message.is_empty())
+}
+
+fn grades_card(
+    state: &AppState,
+    status: &StatusSnapshot,
+    theme: &Theme,
+    cx: &mut Context<CheckmateApp>,
+) -> Div {
+    let count = status.grades_history.len();
+    let focused = state.focus == FocusId::GradesOpen;
+    let mut card = components::card(theme).child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.spacing.sm)
+            .child(components::section_label(theme, "Dernières notes"))
+            .when(count > 3, |header| {
+                header.child(
+                    components::button(
+                        theme,
+                        "grades-open",
+                        format!("Voir tout ({count})"),
+                        ButtonKind::Ghost,
+                        true,
+                    )
+                    .h(px(26.0))
+                    .px(theme.spacing.sm)
+                    .text_size(px(11.0))
+                    .when(focused, |button| {
+                        button.border_2().border_color(theme.focus_ring)
+                    })
+                    .debug_selector(|| "grades-open".to_owned())
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.open_grades(window, cx);
+                        },
+                    )),
+                )
+            }),
+    );
+    let Some(latest) = status.grades_history.last() else {
+        return card.child(components::muted(
+            theme,
+            "Aucune note détectée pour le moment.".to_owned(),
+        ));
+    };
+    card = card.child(latest_grade_row(theme, latest));
+    let previous = status
+        .grades_history
+        .iter()
+        .rev()
+        .skip(1)
+        .take(2)
+        .map(|entry| compact_grade_row(theme, entry))
+        .collect::<Vec<_>>();
+    if !previous.is_empty() {
+        card = card.child(components::divider(theme)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.xs)
+                .children(previous),
+        );
+    }
+    card
+}
+
+fn latest_grade_row(theme: &Theme, entry: &GradeHistoryView) -> Div {
+    div()
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(theme.spacing.md)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.0))
+                        .text_color(theme.text)
+                        .child(grade_course(entry)),
+                )
+                .child(
+                    components::muted(theme, timefmt::date_short(&entry.at))
+                        .font_family(theme.mono_family.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(30.0))
+                .font_family(theme.mono_family.clone())
+                .font_weight(Theme::weight_bold())
+                .text_color(theme.text)
+                .child(entry.value.clone()),
+        )
+}
+
+fn compact_grade_row(theme: &Theme, entry: &GradeHistoryView) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.sm)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(theme.spacing.xs)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(theme.mono_family.clone())
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child(timefmt::date_short(&entry.at)),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(13.0))
+                        .text_color(theme.text)
+                        .child(grade_course(entry)),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(theme.mono_family.clone())
+                .text_size(px(13.0))
+                .font_weight(Theme::weight_medium())
+                .text_color(theme.text)
+                .child(entry.value.clone()),
+        )
+}
+
+fn grade_course(entry: &GradeHistoryView) -> String {
+    if !entry.label.is_empty() {
+        entry.label.clone()
+    } else if !entry.category.is_empty() {
+        entry.category.clone()
+    } else {
+        "Note".to_owned()
+    }
+}
+
+fn grades_modal(
+    state: &AppState,
+    theme: &Theme,
+    cx: &mut Context<CheckmateApp>,
+) -> gpui::Stateful<Div> {
+    let focused = state.focus == FocusId::DialogCancel;
+    let history: &[GradeHistoryView] = state
+        .status
+        .ready()
+        .map_or(&[], |status| status.grades_history.as_slice());
+    let mut card = components::card(theme)
+        .id("grades-card")
+        .w(px(560.0))
+        .max_h(px(600.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(theme.spacing.md)
+                .child(components::heading(theme, "Toutes les notes"))
+                .child(
+                    components::badge(theme, history.len().to_string(), Tone::Active)
+                        .font_family(theme.mono_family.clone()),
+                ),
+        );
+    if history.is_empty() {
+        card = card.child(components::muted(
+            theme,
+            "Aucune note détectée pour le moment.".to_owned(),
+        ));
+    } else {
+        card = card.child(
+            div()
+                .id("grades-list")
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.sm)
+                .max_h(px(440.0))
+                .overflow_y_scroll()
+                .children(
+                    history
+                        .iter()
+                        .rev()
+                        .map(|entry| grades_modal_row(theme, entry)),
+                ),
+        );
+    }
+    card.child(
+        div().flex().justify_end().child(
+            components::button(theme, "grades-close", "Fermer", ButtonKind::Primary, true)
+                .when(focused, |button| {
+                    button.border_2().border_color(theme.focus_ring)
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.cancel_modal(window, cx);
+                })),
+        ),
+    )
+}
+
+fn grades_modal_row(theme: &Theme, entry: &GradeHistoryView) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(theme.spacing.md)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(2.0))
+                .child(components::body(theme, grade_course(entry)))
+                .child(
+                    components::muted(theme, timefmt::date_short(&entry.at))
+                        .font_family(theme.mono_family.clone()),
+                ),
+        )
+        .child(
+            div()
+                .font_family(theme.mono_family.clone())
+                .text_size(px(15.0))
+                .font_weight(Theme::weight_bold())
+                .text_color(theme.text)
+                .child(entry.value.clone()),
+        )
 }
 
 fn events_card(status: &StatusSnapshot, theme: &Theme) -> Div {
@@ -1072,6 +1333,7 @@ fn text_field(
                     input.child(
                         div()
                             .id("toggle-password")
+                            .debug_selector(|| "toggle-password".to_owned())
                             .cursor_pointer()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
@@ -1586,6 +1848,7 @@ pub fn modal(
             body,
         } => confirm_card(state, theme, *action, title.clone(), body.clone(), cx),
         Overlay::Settings => settings_card(state, theme, cx),
+        Overlay::Grades => grades_modal(state, theme, cx),
         Overlay::Progress(title) => progress_card(theme, title),
         Overlay::Notice {
             title,
@@ -3145,6 +3408,7 @@ pub fn screen_name(state: &AppState) -> String {
             Overlay::ConfirmExitReconfigure => "confirmation-quitter".to_owned(),
             Overlay::ConfirmAction { .. } => "confirmation".to_owned(),
             Overlay::Settings => "parametres".to_owned(),
+            Overlay::Grades => "notes".to_owned(),
             Overlay::Progress(_) => "attente".to_owned(),
             Overlay::Notice { .. } => "resultat".to_owned(),
         };
@@ -3175,8 +3439,8 @@ pub fn preview_points(points: &[SignaturePoint]) -> Vec<(f32, f32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::visible_error;
-    use checkmate_core::status::StatusSnapshot;
+    use super::{grade_course, visible_error};
+    use checkmate_core::status::{GradeHistoryView, StatusSnapshot};
 
     fn status(mode: &str, message: Option<&str>) -> StatusSnapshot {
         StatusSnapshot {
@@ -3184,6 +3448,22 @@ mod tests {
             last_error_message: message.map(str::to_owned),
             ..StatusSnapshot::default()
         }
+    }
+
+    #[test]
+    fn le_libelle_d_une_note_prefere_le_cours() {
+        let entry = GradeHistoryView {
+            at: "2026-12-03T19:00:00".to_owned(),
+            label: "Maths".to_owned(),
+            value: "12/20".to_owned(),
+            category: "2.28 PREPA CPI - PARIS".to_owned(),
+        };
+        assert_eq!(grade_course(&entry), "Maths");
+        let without_label = GradeHistoryView {
+            label: String::new(),
+            ..entry
+        };
+        assert_eq!(grade_course(&without_label), "2.28 PREPA CPI - PARIS");
     }
 
     #[test]
