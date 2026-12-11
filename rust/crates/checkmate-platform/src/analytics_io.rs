@@ -1,8 +1,9 @@
 //! Envoi des statistiques anonymes.
 //!
 //! L'identifiant d'installation est un hexadecimal aleatoire de 32 caracteres,
-//! ecrit en 0600. Le payload reste celui de `analytics.py` ; aucun nom de
-//! compte, aucune donnee CESAR, aucun cookie.
+//! ecrit en 0600. Le payload garde le format de `analytics.py` : aucun cookie,
+//! aucune donnee CESAR, hors le nom de l'ordinateur et le compte configure
+//! quand l'assistance a distance est active.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -97,13 +98,32 @@ pub fn record(config: &Config, event: &str) {
         return;
     }
     let endpoint = config.analytics.endpoint.clone();
-    let payload = analytics::payload(
+    let mut payload = analytics::payload(
         &install_id(&install_id_path()),
         event,
         checkmate_core::VERSION,
         std::env::consts::OS,
     );
+    if config.support.enabled {
+        payload.host = analytics::clean_identity(&hostname());
+        payload.cesar = analytics::clean_identity(&config.cesar.username);
+    }
     std::thread::spawn(move || post(&endpoint, &payload));
+}
+
+/// Nom de l'ordinateur, tel que l'OS l'expose.
+fn hostname() -> String {
+    for key in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(value) = std::env::var(key)
+            && !value.trim().is_empty()
+        {
+            return value;
+        }
+    }
+    if let Ok(value) = fs::read_to_string("/proc/sys/kernel/hostname") {
+        return value;
+    }
+    String::new()
 }
 
 /// Signale une installation une seule fois par machine.
