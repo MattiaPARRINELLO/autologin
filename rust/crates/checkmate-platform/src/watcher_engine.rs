@@ -49,6 +49,8 @@ const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
 const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
 /// Intervalle d'interrogation du canal d'assistance.
 const SUPPORT_INTERVAL: Duration = Duration::from_secs(support_channel::POLL_INTERVAL_SECONDS);
+/// Une seule notification d'erreur de surveillance par quart d'heure.
+const ERROR_NOTICE_COOLDOWN_SECONDS: f64 = 900.0;
 
 /// Taches de fond : messages diffuses, assistance et mise a jour automatique.
 struct BackgroundTasks {
@@ -504,7 +506,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         match outcome {
             Some(Ok(signal)) => {
                 consecutive_errors = 0;
-                record_success(&mut state, logger);
+                record_success(&mut state, logger, &config);
                 let Some(signal) = signal else {
                     if Instant::now() >= heartbeat_at {
                         logger.info("watcher", "surveillance active, aucun emargement");
@@ -913,7 +915,24 @@ fn fail(state: &mut StateStore, logger: &Logger, config: &Config, message: &str)
     let _ = state.increment("stats.errors", 1);
     record_error(state, message);
     logger.error("watcher", message);
+    let instant = now();
+    if !error_notice_due(state, instant) {
+        return;
+    }
     notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    let _ = state.set_meta("last_error_notice_at", instant.to_string());
+    let _ = state.set_meta("error_notice_active", "1");
+}
+
+/// Vrai quand une notification d'erreur est due.
+///
+/// Un CESAR qui ne repond plus declenchait une notification par cycle de
+/// sondage, soit une toutes les dix secondes.
+fn error_notice_due(state: &StateStore, instant: f64) -> bool {
+    state
+        .meta("last_error_notice_at")
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_none_or(|sent| instant - sent >= ERROR_NOTICE_COOLDOWN_SECONDS)
 }
 
 fn record_error(state: &mut StateStore, message: &str) {
@@ -927,7 +946,7 @@ fn record_error(state: &mut StateStore, message: &str) {
     let _ = state.set_meta("last_error_message", message);
 }
 
-fn record_success(state: &mut StateStore, logger: &Logger) {
+fn record_success(state: &mut StateStore, logger: &Logger, config: &Config) {
     let Some(error_at) = state.meta("last_error_at").map(str::to_owned) else {
         return;
     };
@@ -937,6 +956,15 @@ fn record_success(state: &mut StateStore, logger: &Logger) {
     }
     let _ = state.set_meta("last_ok_at", now_iso());
     logger.info("watcher", "erreur precedente resolue");
+    if state.meta("error_notice_active") == Some("1") {
+        let _ = state.remove_meta("error_notice_active");
+        notify(
+            config,
+            "Surveillance CESAR",
+            "Connexion CESAR rétablie.",
+            NoticeUrgency::Normal,
+        );
+    }
 }
 
 fn notify(config: &Config, title: &str, body: &str, urgency: NoticeUrgency) {
@@ -1134,8 +1162,33 @@ fn format_moment(moment: PrimitiveDateTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_update_allowed;
+    use super::{ERROR_NOTICE_COOLDOWN_SECONDS, auto_update_allowed, error_notice_due};
+    use crate::state_io::StateStore;
     use checkmate_core::config::{DefaultPaths, default_config};
+
+    #[test]
+    fn limite_les_notifications_d_erreur() {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-notice-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&directory).expect("dossier");
+        let mut state = StateStore::open(directory.join("state.json"), 3600);
+        assert!(error_notice_due(&state, 1_000.0));
+        state
+            .set_meta("last_error_notice_at", "1000")
+            .expect("meta");
+        assert!(!error_notice_due(
+            &state,
+            1_000.0 + ERROR_NOTICE_COOLDOWN_SECONDS - 1.0
+        ));
+        assert!(error_notice_due(
+            &state,
+            1_000.0 + ERROR_NOTICE_COOLDOWN_SECONDS
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn le_canal_ne_bloque_plus_la_mise_a_jour_automatique() {
