@@ -200,10 +200,21 @@ impl CesarHttp {
 
     /// Tableau de bord, apres renouvellement de session si besoin.
     pub fn dashboard(&mut self) -> Result<Fetched, TransportError> {
+        self.dashboard_with_login(true)
+    }
+
+    /// Tableau de bord, avec ou sans reconnexion automatique sur `/connexion`.
+    ///
+    /// La reconnexion forcee de `check` a deja fait un login : refuser ici
+    /// evite un second POST dans le meme cycle.
+    fn dashboard_with_login(&mut self, relogin: bool) -> Result<Fetched, TransportError> {
         let response = self.follow(Method::Get, self.dashboard_url.clone(), None, &[])?;
         response.check()?;
         if !login::is_login_path(path_of(&response.url), &self.login_path) {
             return Ok(response);
+        }
+        if !relogin {
+            return Err(TransportError(login::EXPIRED_SESSION.to_owned()));
         }
         self.login()?;
         let refreshed = self.follow(Method::Get, self.dashboard_url.clone(), None, &[])?;
@@ -230,7 +241,7 @@ impl CesarHttp {
                 self.last_forced_login = Some(Instant::now());
                 self.jar.clear();
                 self.login()?;
-                let refreshed = self.dashboard()?;
+                let refreshed = self.dashboard_with_login(false)?;
                 detection::calendar_signal(&refreshed.body, today)
                     .map_err(|error| TransportError(page_context(&error, &refreshed)))
             }
@@ -870,6 +881,90 @@ mod integration {
         assert!(first.0.contains(detection::CALENDAR_ABSENT));
         let second = session.check(today).expect_err("page inattendue");
         assert!(second.0.contains(detection::CALENDAR_ABSENT));
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        server.join().expect("serveur");
+        assert_eq!(logins.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ne_reconnecte_pas_deux_fois_dans_le_meme_controle() {
+        let dir = directory("double-login");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("ecoute");
+        let port = listener.local_addr().expect("adresse").port();
+        let config = config_for(port, &dir);
+        let mut jar = CookieJar::load(&config.watcher.http_cookies_file, "127.0.0.1");
+        jar.store(
+            "127.0.0.1",
+            "/",
+            "PHPSESSID=stale; Path=/; HttpOnly; SameSite=Lax",
+        );
+        jar.save(&config.watcher.http_cookies_file).expect("jar");
+
+        let logins = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let compteur = std::sync::Arc::clone(&logins);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let arret = std::sync::Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).expect("non bloquant");
+            let mut authenticated = false;
+            let mut dashboards = 0_u8;
+            while !arret.load(std::sync::atomic::Ordering::Relaxed) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(accepted) => accepted,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                stream.set_nonblocking(false).expect("flux bloquant");
+                let (line, _, _) = read_request(&mut stream);
+                if line.starts_with("POST /connexion") {
+                    authenticated = true;
+                    compteur.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    respond(
+                        &mut stream,
+                        303,
+                        "Location: /\r\nSet-Cookie: PHPSESSID=fresh; Path=/; HttpOnly; SameSite=Lax\r\n",
+                        "",
+                    );
+                } else if line.starts_with("GET /connexion") {
+                    respond(
+                        &mut stream,
+                        200,
+                        "",
+                        r#"<form><input name="_csrf_token" value="tok"></form>"#,
+                    );
+                } else if authenticated && dashboards == 0 {
+                    // Le GET qui suit le POST termine la connexion.
+                    dashboards += 1;
+                    respond(
+                        &mut stream,
+                        200,
+                        "",
+                        r#"<div data-tui-calendar-event-lesson-schedules-value="[]" data-tui-calendar-student-registration-value="{&quot;uuid&quot;:&quot;etudiant&quot;}" data-tui-calendar-max-time-attendance-value="60" data-tui-calendar-time-server-value="1700000030"></div>"#,
+                    );
+                } else if authenticated {
+                    // La session forcee expire aussitot : le dashboard renvoie
+                    // vers la connexion, sans nouveau login.
+                    respond(&mut stream, 303, "Location: /connexion\r\n", "");
+                } else {
+                    respond(
+                        &mut stream,
+                        200,
+                        "",
+                        r#"<form><input id="username"></form>"#,
+                    );
+                }
+            }
+        });
+
+        let mut session = CesarHttp::open(&config).expect("session");
+        let today = Date::from_calendar_date(2026, time::Month::November, 16).expect("date");
+        let error = session.check(today).expect_err("session expiree");
+        assert_eq!(error.0, login::EXPIRED_SESSION);
 
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         server.join().expect("serveur");
