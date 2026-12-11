@@ -300,7 +300,9 @@ async fn run_session(
         .await
         .map_err(|error| BrowserError::new(format!("clic d'emargement refuse : {error}")))?;
     // Un clic d'ouverture peut se perdre pendant l'animation ou sous charge :
-    // si le canvas n'apparait pas vite, recliquer une fois. Le canvas garde
+    // si le canvas n'apparait pas vite, recliquer une fois. On ne rejoue que
+    // si la modale n'est pas ouverte (bouton de validation absent), pour ne
+    // pas cliquer pendant une ouverture encore en cours. Le canvas garde
     // ensuite son delai complet.
     if session::wait_visible(
         page,
@@ -309,10 +311,17 @@ async fn run_session(
     )
     .await
     .is_err()
-        && let Ok(Some(selector)) = session::first_visible(page, buttons).await
-        && let Ok(button) = page.find_element(selector).await
     {
-        let _ = button.click().await;
+        let modal_closed = matches!(
+            session::first_visible(page, &options.config.selectors.signature_save).await,
+            Ok(None)
+        );
+        if modal_closed
+            && let Ok(Some(selector)) = session::first_visible(page, buttons).await
+            && let Ok(button) = page.find_element(selector).await
+        {
+            let _ = button.click().await;
+        }
     }
     sign_canvas(session, options, points, save, diagnostics, lifecycle).await
 }
