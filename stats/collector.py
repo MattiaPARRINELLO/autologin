@@ -44,7 +44,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -71,6 +71,7 @@ MAX_MESSAGE_TEXT = 400
 MAX_MESSAGES = 50
 RATE_WINDOW = 3600
 RATE_LIMIT = 120
+MAX_RATE_KEYS = 2000
 AGENT_RATE_LIMIT = 600
 COMMAND_REDELIVERY = 600
 COMMAND_PURGE_INTERVAL = 3600
@@ -407,22 +408,55 @@ class Store:
 
 
 class RateLimiter:
-    def __init__(self, limit: int = RATE_LIMIT, window: int = RATE_WINDOW) -> None:
+    """Fenetre glissante par cle, avec un nombre de cles borne.
+
+    Les cles fournies par des endpoints publics ne sont jamais supprimees
+    d'elles-memes : au-dela de ``max_keys``, les plus anciennes expirees sont
+    oubliees puis les plus anciennes cles sont evincees.
+    """
+
+    def __init__(
+        self,
+        limit: int = RATE_LIMIT,
+        window: int = RATE_WINDOW,
+        max_keys: int = MAX_RATE_KEYS,
+    ) -> None:
         self.limit = limit
         self.window = window
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self.max_keys = max_keys
+        self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
         now = time.time()
         with self._lock:
-            hits = self._hits[key]
-            while hits and now - hits[0] > self.window:
-                hits.popleft()
+            hits = self._hits.get(key)
+            if hits is None:
+                self._make_room(now)
+                hits = self._hits[key] = deque()
+            else:
+                self._expire(hits, now)
             if len(hits) >= self.limit:
                 return False
             hits.append(now)
             return True
+
+    def _expire(self, hits: deque[float], now: float) -> None:
+        while hits and now - hits[0] > self.window:
+            hits.popleft()
+
+    def _make_room(self, now: float) -> None:
+        if len(self._hits) < self.max_keys:
+            return
+        for name in [
+            name
+            for name, hits in self._hits.items()
+            if not hits or now - hits[-1] > self.window
+        ]:
+            del self._hits[name]
+        while len(self._hits) >= self.max_keys:
+            oldest = min(self._hits, key=lambda name: self._hits[name][-1])
+            del self._hits[oldest]
 
 
 def _event_fields(payload: dict) -> tuple:
