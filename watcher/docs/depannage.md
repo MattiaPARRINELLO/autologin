@@ -52,8 +52,9 @@ detecte`, `transport HTTP indisponible`, `connexion reussie`, `signature` ou
 4. Si la connexion échoue, vérifie le mot de passe dans `checkmate-ui --setup`.
 5. Un calendrier absent, un challenge ou une erreur 403/429/5xx est journalisé
    et réessayé. CheckMate se reconnecte une fois quand CESAR renvoie une page
-   inattendue, puis espace ses essais : dix secondes, vingt, quarante, jusqu'à
-   cinq minutes. Une seule notification d'erreur est envoyée par quart
+   inattendue, puis double l'attente à chaque échec en partant de
+   `poll_interval` (par exemple 10, 20, 40 secondes avec la valeur par défaut)
+   jusqu'à cinq minutes. Une seule notification d'erreur est envoyée par quart
    d'heure, puis une notification de rétablissement. Si les logs affichent
    `transport HTTP indisponible`, vérifie la connexion et la session CESAR.
 6. Le message `calendrier CESAR absent` est suivi du statut HTTP, du chemin et
