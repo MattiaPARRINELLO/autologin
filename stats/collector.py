@@ -52,7 +52,7 @@ from urllib.parse import parse_qs, urlparse
 
 logger = logging.getLogger("checkmate-stats")
 
-EVENTS = {"install", "signature"}
+EVENTS = {"install", "signature", "checkin"}
 PLATFORMS = {"windows", "linux", "macos", "other"}
 INSTALL_RE = re.compile(r"^[0-9a-f]{8,64}$")
 VERSION_RE = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")

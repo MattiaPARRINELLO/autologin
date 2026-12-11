@@ -22,6 +22,8 @@ pub const INGEST_HEADER: &str = "X-CheckMate-Key";
 pub const TIMEOUT_SECONDS: u64 = 5;
 /// Cle d'etat qui garantit un seul envoi d'installation.
 pub const INSTALL_SENT_KEY: &str = "analytics.install_sent";
+/// Derniere version vue, pour signaler un passage de version au demarrage.
+pub const VERSION_SEEN_KEY: &str = "analytics.version";
 
 /// Evenement envoye au collecteur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -113,6 +115,19 @@ pub fn record_startup(state: &mut State) -> bool {
     true
 }
 
+/// Signale un passage de version une seule fois, et dit si l'envoi doit partir.
+///
+/// Sert de point de contact a l'assistance : la machine se signale avec sa
+/// version et son identite des le premier demarrage de la nouvelle version,
+/// sans attendre une signature.
+pub fn record_checkin(state: &mut State, version: &str) -> bool {
+    if state.meta(VERSION_SEEN_KEY) == Some(version) {
+        return false;
+    }
+    state.set_meta(VERSION_SEEN_KEY, version);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +175,14 @@ mod tests {
         let mut state = State::default();
         assert!(record_startup(&mut state));
         assert!(!record_startup(&mut state));
+    }
+
+    #[test]
+    fn un_seul_contact_par_version() {
+        let mut state = State::default();
+        assert!(record_checkin(&mut state, "1.1.1"));
+        assert!(!record_checkin(&mut state, "1.1.1"));
+        assert!(record_checkin(&mut state, "1.2.0"));
     }
 
     #[test]
