@@ -547,12 +547,20 @@ class Handler(BaseHTTPRequestHandler):
         # Pas d'adresse IP dans les journaux.
         logger.info("%s", fmt % args)
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -643,7 +651,38 @@ class Handler(BaseHTTPRequestHandler):
         if path in {"/", "/stats"}:
             self._serve_dashboard()
             return
+        if path == COMMANDS_PATH:
+            self._json(200, {"commands": self.store.commands()})
+            return
+        if path == COMMAND_LOG_PATH:
+            self._download_command_log()
+            return
         self._json(404, {"error": "not_found"})
+
+    def _download_command_log(self) -> None:
+        query = parse_qs(urlparse(self.path).query)
+        install = query.get("install", [""])[0]
+        command_id = query.get("id", [""])[0]
+        if not INSTALL_RE.fullmatch(install) or not COMMAND_ID_RE.fullmatch(command_id):
+            self._reject(400, "bad_id")
+            return
+        path = self.store.command_log(install, command_id)
+        if not path:
+            self._reject(404, "not_found")
+            return
+        try:
+            body = Path(path).read_bytes()
+        except OSError:
+            self._reject(404, "not_found")
+            return
+        self._send(
+            200,
+            body,
+            "application/octet-stream",
+            {
+                "Content-Disposition": f'attachment; filename="{command_id}-{install}.bin"'
+            },
+        )
 
     def _serve_dashboard(self) -> None:
         self._send(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
@@ -892,6 +931,7 @@ DASHBOARD_HTML = """<!doctype html>
   .row-actions { text-align: right; }
   .link-button { border: 0; background: none; padding: 0; font: inherit;
   color: var(--accent); cursor: pointer; }
+  a { color: var(--accent); }
 </style>
 <main>
   <h1>CheckMate</h1>
@@ -927,6 +967,13 @@ DASHBOARD_HTML = """<!doctype html>
     <h2>Appareils</h2>
     <table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Version</th>
     <th>Systeme</th><th>Vu</th></tr></thead><tbody id="devices"></tbody></table>
+  </section>
+
+  <section>
+    <h2>Commandes d'assistance</h2>
+    <table><thead><tr><th>Installation</th><th>Action</th><th>Statut</th>
+    <th>Detail</th><th>Date</th><th>Journal</th></tr></thead><tbody
+    id="commands"></tbody></table>
   </section>
 
   <section>
@@ -983,6 +1030,37 @@ function devices(rows) {
     }
     body.append(tr);
   }
+}
+function commandLog(row) {
+  const td = document.createElement("td");
+  if (!row.has_log) { td.textContent = "-"; return td; }
+  const link = document.createElement("a");
+  link.href = "api/commands/log?install=" + encodeURIComponent(row.install) +
+    "&id=" + encodeURIComponent(row.id);
+  link.textContent = "Telecharger";
+  td.append(link);
+  return td;
+}
+function commandRow(row) {
+  const tr = document.createElement("tr");
+  const date = new Date(row.created_at).toLocaleString("fr-FR");
+  tr.append(cell(row.install, "message-text"), cell(row.action), cell(row.status),
+    cell(row.detail || "-", "message-text"), cell(date), commandLog(row));
+  return tr;
+}
+function renderCommands(commands) {
+  const body = document.getElementById("commands");
+  body.replaceChildren(...commands.map(commandRow));
+  if (commands.length) return;
+  const tr = document.createElement("tr");
+  const td = cell("Aucune commande", "empty");
+  td.colSpan = 6; tr.append(td); body.append(tr);
+}
+function loadCommands() {
+  fetch("api/commands", {headers: {"Accept": "application/json"}})
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(data => renderCommands(data.commands))
+    .catch(() => renderCommands([]));
 }
 fetch("api/devices", {headers: {"Accept": "application/json"}})
   .then(r => r.ok ? r.json() : Promise.reject(r.status))
@@ -1086,6 +1164,7 @@ broadcastForm.addEventListener("submit", event => {
 });
 
 loadMessages();
+loadCommands();
 </script>
 </html>
 """
