@@ -57,10 +57,13 @@ fichier cite plus haut) :
   action `logs`, `update` ou `restart`, horodatages en secondes Unix, duree de
   vie entre 1 seconde et 24 h, nonce et signature en hexadecimal, identifiant
   unique.
-- `GET /api/agent/commands?install=<id>&version=<v>` : public et limite par IP.
-  Renvoie les commandes non delivrees et non expirees
+- `GET /api/agent/commands?install=<id>&version=<v>` : public, limite par
+  installation (600 requetes par heure, le sondage dure 60 s). Renvoie les
+  commandes non delivrees et non expirees
   `{"id", "action", "issuedAt", "expiresAt", "nonce", "signature"}`, puis les
-  marque delivrees : une commande n'est servie qu'une fois.
+  marque delivrees. Une reponse perdue remet la commande a livrer, et une
+  commande sans resultat est livree de nouveau apres 10 minutes jusqu'a son
+  expiration.
 - `POST /api/agent/result` : public et limite par IP, corps
   `{"install", "id", "status", "detail"}` avec `status` valant `ok` ou `error`.
   La commande doit appartenir a l'installation.
@@ -74,7 +77,8 @@ fichier cite plus haut) :
 
 Le tableau de bord affiche les commandes avec installation, action, statut,
 detail, date et lien de telechargement. Les commandes de plus de 30 jours sont
-purgees avec leur journal.
+purgees avec leur journal, au plus une fois par heure pendant le sondage et a
+chaque chargement du tableau de bord.
 
 ## Diffusion
 
