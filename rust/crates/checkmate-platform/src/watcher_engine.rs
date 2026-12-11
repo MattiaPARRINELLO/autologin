@@ -32,6 +32,7 @@ use crate::releases_io;
 use crate::runtime::{self, Blocked, PrimitiveMoment, SnapshotInput};
 use crate::selectors_io;
 use crate::state_io::{StateStore, now};
+use crate::support_channel;
 use crate::{http::Http, paths};
 
 /// Options de la commande `checkmate run`.
@@ -46,13 +47,16 @@ pub struct Options {
 const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
 /// Intervalle de lecture des messages diffuses par le tableau de bord.
 const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
+/// Intervalle d'interrogation du canal d'assistance.
+const SUPPORT_INTERVAL: Duration = Duration::from_secs(support_channel::POLL_INTERVAL_SECONDS);
 
-/// Taches de fond : messages diffuses et mise a jour automatique.
+/// Taches de fond : messages diffuses, assistance et mise a jour automatique.
 struct BackgroundTasks {
     client: Http,
     notify_enabled: bool,
     config_path: std::path::PathBuf,
     next_broadcast: Instant,
+    next_support: Instant,
     next_update: Instant,
 }
 
@@ -63,13 +67,24 @@ impl BackgroundTasks {
             notify_enabled,
             config_path,
             next_broadcast: Instant::now(),
+            next_support: Instant::now(),
             next_update: Instant::now(),
         }
     }
 
     fn maybe_run(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
         self.maybe_broadcast(config, state, logger);
+        self.maybe_support(config, state, logger);
         self.maybe_update(config, state, logger);
+    }
+
+    /// Interroge le canal d'assistance sans retarder les autres taches.
+    fn maybe_support(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        if Instant::now() < self.next_support {
+            return;
+        }
+        self.next_support = Instant::now() + SUPPORT_INTERVAL;
+        support_channel::poll(&self.client, config, state, &self.config_path, logger);
     }
 
     fn maybe_broadcast(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
@@ -157,6 +172,7 @@ impl BackgroundTasks {
             self.maybe_run(config, state, logger);
             let next_wake = self
                 .next_broadcast
+                .min(self.next_support)
                 .min(self.next_update)
                 .saturating_duration_since(Instant::now());
             let chunk = remaining.min(next_wake).min(Duration::from_secs(30));

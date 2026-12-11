@@ -107,6 +107,15 @@ pub fn default_support_dir() -> PathBuf {
     data_dir().join("support")
 }
 
+/// Dossier des cles de signature et de chiffrement de l'assistance.
+///
+/// Les cles privees restent hors du dossier de configuration de l'application
+/// pour ne jamais partir avec une sauvegarde ou un paquet de support.
+#[must_use]
+pub fn support_keys_dir() -> PathBuf {
+    home().join(".config").join("checkmate-support")
+}
+
 /// Bureau de l'utilisateur, ou dossier de donnees s'il n'existe pas.
 #[must_use]
 pub fn desktop_dir() -> PathBuf {
