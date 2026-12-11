@@ -709,7 +709,7 @@ fn sign(
             logger.warn("watcher", "émargement absent à l'ouverture du navigateur");
             cooldowns.insert(
                 key.to_owned(),
-                engine::cooldown_until(now(), config.watcher.prompt_retry),
+                engine::cooldown_until(now(), engine::SIGNATURE_RETRY_SECONDS),
             );
         }
         Ok(outcome) => {
@@ -721,7 +721,7 @@ fn sign(
             logger.error("watcher", &format!("échec de la signature : {message}"));
             cooldowns.insert(
                 key.to_owned(),
-                engine::cooldown_until(now(), config.watcher.prompt_retry),
+                engine::cooldown_until(now(), engine::SIGNATURE_RETRY_SECONDS),
             );
             notify(
                 config,
@@ -736,7 +736,7 @@ fn sign(
             logger.error("watcher", &format!("échec de la signature : {error}"));
             cooldowns.insert(
                 key.to_owned(),
-                engine::cooldown_until(now(), config.watcher.prompt_retry),
+                engine::cooldown_until(now(), engine::SIGNATURE_RETRY_SECONDS),
             );
         }
     }
