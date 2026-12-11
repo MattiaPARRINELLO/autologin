@@ -49,6 +49,7 @@ EVENTS = {"install", "signature"}
 PLATFORMS = {"windows", "linux", "macos", "other"}
 INSTALL_RE = re.compile(r"^[0-9a-f]{8,64}$")
 VERSION_RE = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
+IDENTITY_RE = re.compile(r"^[0-9A-Za-z._@\\-]{1,64}$")
 EVENT_PATH = "/api/event"
 MESSAGES_PATH = "/api/messages"
 MAX_BODY = 4096
@@ -78,12 +79,27 @@ CREATE TABLE IF NOT EXISTS messages (
     message TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS commands (
+    id TEXT PRIMARY KEY,
+    install_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    issued_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    nonce TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    detail TEXT,
+    log_path TEXT
+);
+CREATE INDEX IF NOT EXISTS commands_by_install ON commands(install_id);
 """
 
 INSERT_EVENT = (
     "INSERT OR IGNORE INTO events "
-    "(install_id, name, version, os, day, created_at) "
-    "VALUES (?, ?, ?, ?, ?, ?)"
+    "(install_id, name, version, os, day, created_at, host, cesar) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 SQL_INSTALLS = "SELECT COUNT(DISTINCT install_id) FROM events WHERE name = 'install'"
 SQL_SIGNATURES = "SELECT COUNT(*) FROM events WHERE name = 'signature'"
@@ -116,16 +132,34 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(SCHEMA)
+            columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(events)").fetchall()
+            }
+            for column in ("host", "cesar"):
+                if column not in columns:
+                    connection.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.execute("PRAGMA journal_mode=WAL")
         return connection
 
-    def record(self, install_id, name, version, os_name, *, day=None) -> bool:
+    def record(
+        self, install_id, name, version, os_name, host=None, cesar=None, *, day=None
+    ) -> bool:
         current_day = day or datetime.now(UTC).date().isoformat()
         created_at = datetime.now(UTC).isoformat(timespec="seconds")
-        values = (install_id, name, version, os_name, current_day, created_at)
+        values = (
+            install_id,
+            name,
+            version,
+            os_name,
+            current_day,
+            created_at,
+            host,
+            cesar,
+        )
         with self._connect() as connection:
             cursor = connection.execute(INSERT_EVENT, values)
             return cursor.rowcount > 0
@@ -180,6 +214,23 @@ class Store:
             "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
 
+    def devices(self, limit: int = 200) -> list[dict]:
+        """Dernier evenement de chaque installation, avec la derniere identite vue."""
+        return [
+            dict(row)
+            for row in self._rows(
+                "SELECT e.install_id, e.version, e.os, e.created_at AS seen_at, "
+                "(SELECT h.host FROM events h WHERE h.install_id = e.install_id "
+                "AND h.host IS NOT NULL ORDER BY h.id DESC LIMIT 1) AS host, "
+                "(SELECT c.cesar FROM events c WHERE c.install_id = e.install_id "
+                "AND c.cesar IS NOT NULL ORDER BY c.id DESC LIMIT 1) AS cesar "
+                "FROM events e WHERE e.id IN "
+                "(SELECT MAX(id) FROM events GROUP BY install_id) "
+                "ORDER BY seen_at DESC LIMIT ?",
+                limit,
+            )
+        ]
+
     def messages(self, limit: int = MAX_MESSAGES) -> list[dict]:
         return [dict(row) for row in self._rows(SQL_MESSAGES, limit)]
 
@@ -219,17 +270,27 @@ class RateLimiter:
             return True
 
 
-def _event_fields(payload: dict) -> tuple[str, str, str, str]:
+def _event_fields(payload: dict) -> tuple:
     return (
         str(payload.get("install", "")),
         str(payload.get("event", "")),
         str(payload.get("version", "")),
         str(payload.get("os", "")),
+        _identity(payload.get("host")),
+        _identity(payload.get("cesar")),
     )
 
 
-def _first_error(fields: tuple[str, str, str, str]) -> str | None:
-    install, name, version, platform = fields
+def _identity(value) -> str | None:
+    """Identite d'assistance nettoyee, ou None si elle est invalide."""
+    if value is None:
+        return None
+    text = str(value)
+    return text if IDENTITY_RE.fullmatch(text) else None
+
+
+def _first_error(fields: tuple) -> str | None:
+    install, name, version, platform = fields[:4]
     if not INSTALL_RE.fullmatch(install):
         return "bad_install"
     if name not in EVENTS:
@@ -345,6 +406,9 @@ class Handler(BaseHTTPRequestHandler):
     def _route_get(self, path: str) -> None:
         if path == "/api/stats":
             self._json(200, self.store.summary())
+            return
+        if path == "/api/devices":
+            self._json(200, {"devices": self.store.devices()})
             return
         if path in {"/", "/stats"}:
             self._serve_dashboard()
@@ -544,6 +608,12 @@ DASHBOARD_HTML = """<!doctype html>
   </section>
 
   <section>
+    <h2>Appareils</h2>
+    <table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Version</th>
+    <th>Systeme</th><th>Vu</th></tr></thead><tbody id="devices"></tbody></table>
+  </section>
+
+  <section>
     <h2>Diffusion a toutes les installations</h2>
     <form class="composer" id="broadcast">
       <input id="broadcast-title" maxlength="80" placeholder="Titre"
@@ -579,6 +649,29 @@ function table(id, rows, key) {
     tr.append(a, b); body.append(tr);
   }
 }
+function devices(rows) {
+  const body = document.getElementById("devices");
+  body.replaceChildren();
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5; td.className = "empty"; td.textContent = "Aucun appareil";
+    tr.append(td); body.append(tr); return;
+  }
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const cells = [row.host || "-", row.cesar || "-", row.version, row.os,
+      row.seen_at];
+    for (const value of cells) {
+      const td = document.createElement("td"); td.textContent = value; tr.append(td);
+    }
+    body.append(tr);
+  }
+}
+fetch("api/devices", {headers: {"Accept": "application/json"}})
+  .then(r => r.ok ? r.json() : Promise.reject(r.status))
+  .then(data => devices(data.devices))
+  .catch(() => devices([]));
 fetch("api/stats", {headers: {"Accept": "application/json"}})
   .then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(data => {

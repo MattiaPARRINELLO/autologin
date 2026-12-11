@@ -66,6 +66,16 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(summary["versions"][0]["installs"], 2)
         self.assertEqual(summary["platforms"][0]["installs"], 2)
 
+    def test_devices_keep_the_last_identity(self) -> None:
+        self.store.record(
+            "a" * 32, "install", "1.0.3", "windows", "PC-DE-MATTIA", "mattia"
+        )
+        self.store.record("a" * 32, "signature", "1.0.3", "windows")
+        devices = self.store.devices()
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0]["host"], "PC-DE-MATTIA")
+        self.assertEqual(devices[0]["cesar"], "mattia")
+
     def test_empty_summary(self) -> None:
         totals = self.store.summary()["totals"]
         self.assertEqual(totals["installs"], 0)
@@ -167,6 +177,21 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as raised:
             urllib.request.urlopen(self.base + path)
         self.assertEqual(raised.exception.code, 401)
+
+    def test_devices_endpoint_is_authenticated(self) -> None:
+        self.post(self.event(host="PC-DE-MATTIA", cesar="mattia"))
+        self._assert_unauthorized("/api/devices")
+        with urllib.request.urlopen(
+            self._authorized_request("/api/devices")
+        ) as response:
+            data = json.loads(response.read())
+        self.assertEqual(data["devices"][0]["host"], "PC-DE-MATTIA")
+        self.assertEqual(data["devices"][0]["cesar"], "mattia")
+
+    def test_bad_identity_is_dropped(self) -> None:
+        self.post(self.event(host="<script>"))
+        devices = self.store.devices()
+        self.assertIsNone(devices[0]["host"])
 
     def test_stats_endpoint(self) -> None:
         self.post(self.event())
