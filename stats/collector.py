@@ -9,6 +9,11 @@ Il heberge aussi la diffusion de messages : le mainteneur publie un court
 message depuis le tableau de bord, les installations le lisent via
 ``GET /api/messages`` et l'affichent en notification.
 
+Il porte enfin le canal d'assistance : le mainteneur enfile une commande deja
+signee depuis le tableau de bord, l'installation la retire via
+``GET /api/agent/commands``, puis renvoie son resultat et, pour ``logs``, son
+archive sous ``POST /api/agent/logs``.
+
 La base SQLite ne contient ni adresse IP, ni identifiant CESAR, ni contenu de
 signature. Seul un identifiant d'installation aleatoire distingue les machines.
 
@@ -52,12 +57,28 @@ VERSION_RE = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
 IDENTITY_RE = re.compile(r"^[0-9A-Za-z._@\\-]{1,64}$")
 EVENT_PATH = "/api/event"
 MESSAGES_PATH = "/api/messages"
+AGENT_COMMANDS_PATH = "/api/agent/commands"
+AGENT_RESULT_PATH = "/api/agent/result"
+AGENT_LOGS_PATH = "/api/agent/logs"
+COMMANDS_PATH = "/api/commands"
+COMMAND_LOG_PATH = "/api/commands/log"
 MAX_BODY = 4096
+MAX_COMMAND_BODY = 16 * 1024
 MAX_MESSAGE_TITLE = 80
 MAX_MESSAGE_TEXT = 400
 MAX_MESSAGES = 50
 RATE_WINDOW = 3600
 RATE_LIMIT = 120
+COMMAND_ACTIONS = {"logs", "update", "restart"}
+COMMAND_STATUSES = {"ok", "error"}
+COMMAND_ID_RE = re.compile(r"^[0-9a-f]{8,64}$")
+NONCE_RE = re.compile(r"^[0-9a-f]{16,128}$")
+SIGNATURE_RE = re.compile(r"^[0-9a-f]{128,16384}$")
+MAX_COMMAND_LIFETIME = 24 * 3600
+MAX_COMMAND_DETAIL = 1000
+MAX_AGENT_BODY = 10 * 1024 * 1024
+COMMAND_RETENTION_DAYS = 30
+MAX_COMMANDS = 200
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -122,6 +143,28 @@ SQL_MESSAGES = (
 )
 INSERT_MESSAGE = "INSERT INTO messages (title, message, created_at) VALUES (?, ?, ?)"
 DELETE_MESSAGE = "DELETE FROM messages WHERE id = ?"
+INSERT_COMMAND = (
+    "INSERT OR IGNORE INTO commands "
+    "(id, install_id, action, issued_at, expires_at, nonce, signature, created_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+)
+SQL_DELIVER_COMMANDS = (
+    "UPDATE commands SET delivered_at = ? "
+    "WHERE install_id = ? AND delivered_at IS NULL AND expires_at > ? "
+    "RETURNING id, action, issued_at, expires_at, nonce, signature"
+)
+SQL_COMMAND_RESULT = (
+    "UPDATE commands SET status = ?, detail = ? WHERE id = ? AND install_id = ?"
+)
+SQL_COMMAND_OWNER = "SELECT 1 FROM commands WHERE id = ? AND install_id = ?"
+SQL_COMMAND_LOG = "UPDATE commands SET log_path = ? WHERE id = ? AND install_id = ?"
+SQL_COMMANDS = (
+    "SELECT id, install_id, action, status, detail, created_at, delivered_at, "
+    "log_path FROM commands ORDER BY created_at DESC, rowid DESC LIMIT ?"
+)
+SQL_PURGE_COMMANDS = "SELECT id, log_path FROM commands WHERE created_at < ?"
+DELETE_COMMAND = "DELETE FROM commands WHERE id = ?"
+SQL_COMMAND_LOGS = "SELECT log_path FROM commands WHERE id = ? AND install_id = ?"
 
 
 class Store:
@@ -250,6 +293,78 @@ class Store:
             cursor = connection.execute(DELETE_MESSAGE, (message_id,))
         return cursor.rowcount > 0
 
+    def add_command(self, command: dict) -> bool:
+        """Enfile une commande deja signee, ``False`` si son identifiant existe."""
+        created_at = datetime.now(UTC).isoformat(timespec="seconds")
+        values = (
+            command["id"],
+            command["install"],
+            command["action"],
+            command["issuedAt"],
+            command["expiresAt"],
+            command["nonce"],
+            command["signature"],
+            created_at,
+        )
+        with self._connect() as connection:
+            cursor = connection.execute(INSERT_COMMAND, values)
+        return cursor.rowcount > 0
+
+    def deliver_commands(self, install_id: str, now: int | None = None) -> list[dict]:
+        """Commandes non delivrees et non expirees, marquees delivrees aussitot."""
+        current = int(time.time()) if now is None else now
+        delivered_at = datetime.now(UTC).isoformat(timespec="seconds")
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                SQL_DELIVER_COMMANDS, (delivered_at, install_id, current)
+            ).fetchall()
+        return [_command_payload(row) for row in rows]
+
+    def record_result(
+        self, install_id: str, command_id: str, status: str, detail: str
+    ) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                SQL_COMMAND_RESULT, (status, detail, command_id, install_id)
+            )
+        return cursor.rowcount > 0
+
+    def owns_command(self, install_id: str, command_id: str) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                SQL_COMMAND_OWNER, (command_id, install_id)
+            ).fetchone()
+        return row is not None
+
+    def set_command_log(self, install_id: str, command_id: str, path: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(SQL_COMMAND_LOG, (path, command_id, install_id))
+        return cursor.rowcount > 0
+
+    def command_log(self, install_id: str, command_id: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                SQL_COMMAND_LOGS, (command_id, install_id)
+            ).fetchone()
+        return row[0] if row else None
+
+    def commands(self, limit: int = MAX_COMMANDS) -> list[dict]:
+        self.purge_commands()
+        return [_command_row(row) for row in self._rows(SQL_COMMANDS, limit)]
+
+    def purge_commands(self, days: int = COMMAND_RETENTION_DAYS) -> int:
+        cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat(
+            timespec="seconds"
+        )
+        with self._connect() as connection:
+            rows = connection.execute(SQL_PURGE_COMMANDS, (cutoff,)).fetchall()
+            for command_id, _ in rows:
+                connection.execute(DELETE_COMMAND, (command_id,))
+        for _, path in rows:
+            _remove_log(path)
+        return len(rows)
+
 
 class RateLimiter:
     def __init__(self, limit: int = RATE_LIMIT, window: int = RATE_WINDOW) -> None:
@@ -321,6 +436,101 @@ def _valid_message(payload: dict) -> tuple[str, str] | None:
 
 def _text_field(payload: dict, key: str) -> str:
     return str(payload.get(key, "")).strip()
+
+
+def _integer_field(payload: dict, key: str) -> int | None:
+    """Entier strict : un booleen ou une chaine n'est pas accepte."""
+    value = payload.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _valid_command(payload: dict) -> dict | None:
+    """Commande deja signee validee, ou None si un champ est hors contrat."""
+    install = str(payload.get("install", ""))
+    command_id = str(payload.get("id", ""))
+    action = str(payload.get("action", ""))
+    nonce = str(payload.get("nonce", ""))
+    signature = str(payload.get("signature", ""))
+    issued_at = _integer_field(payload, "issuedAt")
+    expires_at = _integer_field(payload, "expiresAt")
+    if not INSTALL_RE.fullmatch(install):
+        return None
+    if not COMMAND_ID_RE.fullmatch(command_id):
+        return None
+    if action not in COMMAND_ACTIONS:
+        return None
+    if not _lifetime_ok(issued_at, expires_at):
+        return None
+    if not NONCE_RE.fullmatch(nonce):
+        return None
+    if not SIGNATURE_RE.fullmatch(signature):
+        return None
+    return {
+        "install": install,
+        "id": command_id,
+        "action": action,
+        "issuedAt": issued_at,
+        "expiresAt": expires_at,
+        "nonce": nonce,
+        "signature": signature,
+    }
+
+
+def _lifetime_ok(issued_at: int | None, expires_at: int | None) -> bool:
+    if issued_at is None or expires_at is None:
+        return False
+    return 0 < expires_at - issued_at <= MAX_COMMAND_LIFETIME
+
+
+def _command_payload(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "action": row["action"],
+        "issuedAt": row["issued_at"],
+        "expiresAt": row["expires_at"],
+        "nonce": row["nonce"],
+        "signature": row["signature"],
+    }
+
+
+def _command_row(row: sqlite3.Row) -> dict:
+    return {
+        "install": row["install_id"],
+        "id": row["id"],
+        "action": row["action"],
+        "status": row["status"],
+        "detail": row["detail"] or "",
+        "created_at": row["created_at"],
+        "delivered_at": row["delivered_at"],
+        "has_log": bool(row["log_path"]),
+    }
+
+
+def _remove_log(path: str | None) -> None:
+    if not path:
+        return
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
+def _valid_result(payload: dict) -> dict | None:
+    install = str(payload.get("install", ""))
+    command_id = str(payload.get("id", ""))
+    status = str(payload.get("status", ""))
+    detail = str(payload.get("detail", ""))
+    if not INSTALL_RE.fullmatch(install):
+        return None
+    if not COMMAND_ID_RE.fullmatch(command_id):
+        return None
+    if status not in COMMAND_STATUSES:
+        return None
+    if len(detail) > MAX_COMMAND_DETAIL:
+        return None
+    return {"install": install, "id": command_id, "status": status, "detail": detail}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -426,7 +636,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == EVENT_PATH:
             self._create_event()
             return
+        if path == AGENT_COMMANDS_PATH:
+            self._enqueue_command()
+            return
         self._reject(404, "not_found")
+
+    def _enqueue_command(self) -> None:
+        if not self._authorized():
+            return
+        payload = self._read_payload(MAX_COMMAND_BODY)
+        if payload is None:
+            return
+        command = _valid_command(payload)
+        if command is None:
+            self._reject(400, "bad_command")
+            return
+        if not self.store.add_command(command):
+            self._reject(409, "duplicate")
+            return
+        self._json(201, {"ok": True, "id": command["id"]})
 
     def _create_event(self) -> None:
         if not self.limiter.allow(self.client_address[0]):
@@ -468,9 +696,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return 0
 
-    def _read_payload(self) -> dict | None:
+    def _read_payload(self, limit: int = MAX_BODY) -> dict | None:
         length = self._read_length()
-        if length <= 0 or length > MAX_BODY:
+        if length <= 0 or length > limit:
             self._reject(400, "bad_size")
             return None
         payload = self._parse_payload(length)
