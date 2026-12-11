@@ -29,6 +29,8 @@ Variables d'environnement :
   de bord (optionnel).
 - ``CHECKMATE_DASHBOARD_USER`` : utilisateur du tableau de bord
   (defaut ``checkmate``).
+- ``CHECKMATE_AGENT_LOGS`` : dossier des journaux d'assistance
+  (defaut ``data/logs``).
 - ``PORT`` : port d'ecoute (defaut ``8099``).
 """
 

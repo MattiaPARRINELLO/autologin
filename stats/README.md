@@ -49,6 +49,33 @@ fichier cite plus haut) :
 - `DELETE /api/messages?id=N` : retire un message (authentification basique).
 - `GET /health` : sonde sans authentification.
 
+## Canal d'assistance
+
+- `POST /api/agent/commands` : enfile une commande deja signee
+  `{"install", "id", "action", "issuedAt", "expiresAt", "nonce", "signature"}`
+  (authentification basique). Installation en hexadecimal de 8 a 64 caracteres,
+  action `logs`, `update` ou `restart`, horodatages en secondes Unix, duree de
+  vie entre 1 seconde et 24 h, nonce et signature en hexadecimal, identifiant
+  unique.
+- `GET /api/agent/commands?install=<id>&version=<v>` : public et limite par IP.
+  Renvoie les commandes non delivrees et non expirees
+  `{"id", "action", "issuedAt", "expiresAt", "nonce", "signature"}`, puis les
+  marque delivrees : une commande n'est servie qu'une fois.
+- `POST /api/agent/result` : public et limite par IP, corps
+  `{"install", "id", "status", "detail"}` avec `status` valant `ok` ou `error`.
+  La commande doit appartenir a l'installation.
+- `POST /api/agent/logs?install=<id>&id=<cmd>` : public et limite par IP, corps
+  brut `application/octet-stream` de 10 Mio au maximum, stocke sous
+  `data/logs/<id>-<install>.bin` (dossier reglable par `CHECKMATE_AGENT_LOGS`).
+- `GET /api/commands` : historique des commandes pour le tableau de bord
+  (authentification basique).
+- `GET /api/commands/log?install=<id>&id=<cmd>` : telechargement du journal
+  (authentification basique).
+
+Le tableau de bord affiche les commandes avec installation, action, statut,
+detail, date et lien de telechargement. Les commandes de plus de 30 jours sont
+purgees avec leur journal.
+
 ## Diffusion
 
 Le tableau de bord contient un bloc « Diffusion a toutes les installations » :
