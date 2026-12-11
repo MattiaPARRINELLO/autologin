@@ -1073,11 +1073,13 @@ dependencies = [
 name = "checkmate-cli"
 version = "1.0.2"
 dependencies = [
+ "base64 0.22.1",
  "checkmate-core",
  "checkmate-platform",
  "checkmate-ui",
  "clap",
  "embed-resource",
+ "rand 0.10.4",
  "serde_json",
  "time",
 ]

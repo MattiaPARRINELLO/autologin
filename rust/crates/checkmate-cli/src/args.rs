@@ -19,7 +19,7 @@ use crate::commands;
     name = "checkmate",
     version = env!("CARGO_PKG_VERSION"),
     about = "Surveillance et signature des émargements CESAR",
-    after_help = "Commandes de service : config, state, update, release-channel, notes, analytics, broadcast, selectors, support-bundle, credentials.",
+    after_help = "Commandes de service : config, state, update, release-channel, notes, analytics, broadcast, selectors, support-bundle, support, credentials.",
     allow_external_subcommands = true,
     disable_help_subcommand = true,
     disable_help_flag = true,
