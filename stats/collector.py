@@ -1088,7 +1088,8 @@ DASHBOARD_HTML = """<!doctype html>
 
   <section>
     <h2>Appareils</h2>
-    <table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Version</th>
+    <table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Installation</th>
+    <th>Version</th>
     <th>Systeme</th><th>Vu</th></tr></thead><tbody id="devices"></tbody></table>
   </section>
 
@@ -1141,13 +1142,13 @@ function devices(rows) {
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 5; td.className = "empty"; td.textContent = "Aucun appareil";
+    td.colSpan = 6; td.className = "empty"; td.textContent = "Aucun appareil";
     tr.append(td); body.append(tr); return;
   }
   for (const row of rows) {
     const tr = document.createElement("tr");
-    const cells = [row.host || "-", row.cesar || "-", row.version, row.os,
-      row.seen_at];
+    const cells = [row.host || "-", row.cesar || "-", row.install_id,
+      row.version, row.os, row.seen_at];
     for (const value of cells) {
       const td = document.createElement("td"); td.textContent = value; tr.append(td);
     }
