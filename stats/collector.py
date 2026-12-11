@@ -74,6 +74,8 @@ RATE_LIMIT = 120
 MAX_RATE_KEYS = 2000
 AGENT_RATE_LIMIT = 600
 COMMAND_REDELIVERY = 600
+COMMAND_MAX_DELIVERIES = 3
+COMMAND_NO_RESULT = "sans resultat"
 COMMAND_PURGE_INTERVAL = 3600
 COMMAND_ACTIONS = {"logs", "update", "restart"}
 COMMAND_STATUSES = {"ok", "error"}
@@ -116,6 +118,7 @@ CREATE TABLE IF NOT EXISTS commands (
     signature TEXT NOT NULL,
     created_at TEXT NOT NULL,
     delivered_at TEXT,
+    deliveries INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending',
     detail TEXT,
     log_path TEXT
@@ -155,10 +158,16 @@ INSERT_COMMAND = (
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 SQL_DELIVER_COMMANDS = (
-    "UPDATE commands SET delivered_at = ? "
+    "UPDATE commands SET delivered_at = ?, deliveries = deliveries + 1 "
     "WHERE install_id = ? AND expires_at > ? "
-    "AND (delivered_at IS NULL OR (status = 'pending' AND delivered_at <= ?)) "
+    "AND (delivered_at IS NULL "
+    "OR (status = 'pending' AND delivered_at <= ? AND deliveries < ?)) "
     "RETURNING id, action, issued_at, expires_at, nonce, signature"
+)
+SQL_ABANDON_COMMANDS = (
+    "UPDATE commands SET status = 'error', detail = ? "
+    "WHERE install_id = ? AND status = 'pending' AND expires_at > ? "
+    "AND delivered_at <= ? AND deliveries >= ?"
 )
 SQL_RELEASE_COMMANDS = (
     "UPDATE commands SET delivered_at = NULL "
@@ -195,6 +204,15 @@ class Store:
             for column in ("host", "cesar"):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT")
+            command_columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(commands)").fetchall()
+            }
+            if "deliveries" not in command_columns:
+                connection.execute(
+                    "ALTER TABLE commands "
+                    "ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -328,7 +346,8 @@ class Store:
 
         Une commande sans resultat est livree a nouveau apres un delai de
         grace, pour qu'une reponse perdue ou une signature refusee ne la
-        consomme pas.
+        consomme pas. Apres quelques tentatives sans resultat, elle est close
+        en erreur au lieu d'etre relivree jusqu'a son expiration.
         """
         current = int(time.time()) if now is None else now
         self._purge_if_due()
@@ -336,9 +355,25 @@ class Store:
         retry_before = _timestamp(current - COMMAND_REDELIVERY)
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
+            connection.execute(
+                SQL_ABANDON_COMMANDS,
+                (
+                    COMMAND_NO_RESULT,
+                    install_id,
+                    current,
+                    retry_before,
+                    COMMAND_MAX_DELIVERIES,
+                ),
+            )
             rows = connection.execute(
                 SQL_DELIVER_COMMANDS,
-                (delivered_at, install_id, current, retry_before),
+                (
+                    delivered_at,
+                    install_id,
+                    current,
+                    retry_before,
+                    COMMAND_MAX_DELIVERIES,
+                ),
             ).fetchall()
         return [_command_payload(row) for row in rows]
 
