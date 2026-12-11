@@ -219,13 +219,15 @@ pub fn restart_boundary(consecutive_errors: u32) -> bool {
 
 /// Attente avant un nouvel essai apres `errors` erreurs consecutives.
 ///
-/// Double le pas de sondage a chaque echec, jusqu'a cinq minutes. Sans cela,
-/// un CESAR en panne etait interroge toutes les dix secondes.
+/// Double le pas de sondage a chaque echec, jusqu'a cinq minutes. Le pas
+/// configure reste un plancher : un intervalle plus long ne doit pas rendre
+/// les echecs plus frequents que la surveillance normale.
 #[must_use]
 pub fn error_backoff(errors: u32, poll_seconds: f64) -> f64 {
+    let base = poll_seconds.max(0.0);
     let exponent = errors.saturating_sub(1).min(5);
     let factor = 2_f64.powi(i32::try_from(exponent).unwrap_or(0));
-    (poll_seconds.max(0.0) * factor).min(ERROR_BACKOFF_MAX_SECONDS)
+    (base * factor).min(ERROR_BACKOFF_MAX_SECONDS.max(base))
 }
 
 /// Tranche d'attente avant de reverifier le planning.
@@ -394,6 +396,9 @@ mod tests {
         assert!((error_backoff(6, 10.0) - ERROR_BACKOFF_MAX_SECONDS).abs() < f64::EPSILON);
         assert!((error_backoff(9, 10.0) - ERROR_BACKOFF_MAX_SECONDS).abs() < f64::EPSILON);
         assert!((error_backoff(2, 0.0)).abs() < f64::EPSILON);
+        // Un pas plus long que le plafond reste un plancher.
+        assert!((error_backoff(1, 600.0) - 600.0).abs() < f64::EPSILON);
+        assert!((error_backoff(6, 600.0) - 600.0).abs() < f64::EPSILON);
     }
 
     #[test]
