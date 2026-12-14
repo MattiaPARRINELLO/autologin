@@ -308,6 +308,45 @@ pub fn prepare(
     Ok((release, archive))
 }
 
+/// Choisit une version precise parmi les releases publiees, sans politique.
+///
+/// Une version anterieure est acceptee : c'est le chemin du retour arriere
+/// explicite demande par l'assistance, la mise a jour automatique ne
+/// retrograde jamais.
+pub fn select_version(releases: &[Release], version: &str) -> Result<Release, UpdateError> {
+    let target = updates::parse_version(version.trim())
+        .ok_or_else(|| UpdateError(format!("version invalide : {version}")))?;
+    releases
+        .iter()
+        .find(|release| release.version == target)
+        .cloned()
+        .ok_or_else(|| UpdateError(format!("version {target} introuvable dans les releases")))
+}
+
+/// Prepare une version explicite, sans passer par la politique de mise a jour.
+pub fn prepare_version(
+    client: &Http,
+    cache_path: &Path,
+    version: &str,
+) -> Result<(Release, PathBuf), UpdateError> {
+    let releases = releases(client, cache_path)?;
+    let release = select_version(&releases, version)?;
+    let directory = crate::paths::default_update_dir().join(release.version_text());
+    let archive = download_update(client, &release, &directory, std::env::consts::OS)?;
+    Ok((release, archive))
+}
+
+/// Prepare puis installe une version explicite, en rendant sa version.
+pub fn update_version(
+    client: &Http,
+    cache_path: &Path,
+    version: &str,
+) -> Result<String, UpdateError> {
+    let (release, archive) = prepare_version(client, cache_path, version)?;
+    install(&archive, None)?;
+    Ok(release.version_text())
+}
+
 /// Prepare puis installe, en rendant la version cible.
 pub fn update_now(
     config: &Config,
@@ -438,6 +477,24 @@ mod tests {
             }
         });
         (format!("http://{address}"), hits)
+    }
+
+    #[test]
+    fn choisit_une_version_anterieure() {
+        let releases = [
+            release("watcher-v1.2.0", false),
+            release("watcher-v1.1.2", false),
+        ];
+        assert_eq!(
+            select_version(&releases, "1.1.2").expect("version").tag,
+            "watcher-v1.1.2"
+        );
+        assert_eq!(
+            select_version(&releases, "v1.1.2").expect("v").tag,
+            "watcher-v1.1.2"
+        );
+        assert!(select_version(&releases, "9.9.9").is_err());
+        assert!(select_version(&releases, "pas une version").is_err());
     }
 
     #[test]

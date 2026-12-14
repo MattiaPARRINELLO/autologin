@@ -244,6 +244,24 @@ fn update_command(args: &[String]) -> i32 {
                 0
             }
         },
+        Some("install") => {
+            let Some(version) = args.get(1).filter(|value| !value.starts_with("--")) else {
+                eprintln!("usage : checkmate update install <version> [--yes]");
+                return 2;
+            };
+            if !flag(args, "--yes") {
+                println!("installation de {version} annulée : relancer avec --yes");
+                return 1;
+            }
+            match update_io::update_version(&client, &paths::default_releases_cache_file(), version)
+            {
+                Ok(installed) => {
+                    println!("installation de {installed} lancée");
+                    0
+                }
+                Err(error) => fail(&error.0),
+            }
+        }
         Some("now") => {
             let Ok(policy) = policy_for(&config, &client) else {
                 return fail("vérification de mise à jour impossible");
@@ -280,7 +298,7 @@ fn update_command(args: &[String]) -> i32 {
             }
         }
         _ => {
-            eprintln!("usage : checkmate update check|now [--yes] [--automatic]");
+            eprintln!("usage : checkmate update check|now|install <version> [--yes] [--automatic]");
             2
         }
     }
