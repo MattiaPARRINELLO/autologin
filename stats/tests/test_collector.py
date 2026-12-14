@@ -18,8 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from collector import (
     COMMAND_MAX_DELIVERIES,
     COMMAND_REDELIVERY,
+    MAX_AGENT_WAIT,
     RateLimiter,
     Store,
+    _bounded_wait,
     make_server,
 )
 
@@ -439,6 +441,12 @@ class HttpTests(unittest.TestCase):
                 return response.status, json.loads(response.read())
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read() or b"{}")
+
+    def test_wait_is_bounded(self) -> None:
+        self.assertEqual(_bounded_wait("999"), MAX_AGENT_WAIT)
+        self.assertEqual(_bounded_wait("-5"), 0.0)
+        self.assertEqual(_bounded_wait("pas un nombre"), 0.0)
+        self.assertEqual(_bounded_wait("12"), 12.0)
 
     def test_enqueue_requires_password(self) -> None:
         status, _ = self.enqueue(signed_command(), authorized=False)
