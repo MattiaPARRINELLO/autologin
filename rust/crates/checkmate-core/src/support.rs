@@ -133,6 +133,23 @@ impl SignedCommand {
             &self.nonce,
         )
     }
+
+    /// Corps JSON envoye au collecteur.
+    ///
+    /// Le collecteur refuse une commande sans `install` : l'installation fait
+    /// partie du message signe mais pas de la reponse qui la livre.
+    #[must_use]
+    pub fn envelope(&self, install: &str) -> serde_json::Value {
+        serde_json::json!({
+            "install": install,
+            "id": self.id,
+            "action": self.action,
+            "issuedAt": self.issued_at,
+            "expiresAt": self.expires_at,
+            "nonce": self.nonce,
+            "signature": self.signature,
+        })
+    }
 }
 
 /// Deserialise un horodatage Unix, entier JSON ou chaine numerique.
@@ -485,6 +502,22 @@ mod tests {
         let tail = log_tail(&text);
         assert!(tail.len() <= MAX_LOG_BYTES);
         assert!(tail.contains("ligne masquee"));
+    }
+
+    #[test]
+    fn enveloppe_porte_l_installation() {
+        let mut signed_command = command(
+            "cmd-1",
+            "logs",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-01T10:00:00Z"),
+        );
+        signed(&mut signed_command, &generate_signing_key().0);
+        let payload = signed_command.envelope("install-1");
+        assert_eq!(payload["install"], "install-1");
+        assert_eq!(payload["id"], "cmd-1");
+        assert_eq!(payload["issuedAt"], signed_command.issued_at);
+        assert_eq!(payload["signature"], signed_command.signature);
     }
 
     #[test]

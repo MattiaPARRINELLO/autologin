@@ -526,7 +526,7 @@ fn support_send(args: &[String]) -> i32 {
         Ok(value) => value,
         Err(code) => return code,
     };
-    let body = match serde_json::to_string(&command) {
+    let body = match serde_json::to_string(&command.envelope(&install)) {
         Ok(body) => body,
         Err(error) => return fail(&format!("commande illisible : {error}")),
     };

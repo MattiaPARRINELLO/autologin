@@ -268,6 +268,11 @@ fn respond(
     stream.flush()
 }
 
+fn respond_error(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
+    let body = json!({ "error": message }).to_string();
+    respond(stream, status, "application/json", body.as_bytes(), None)
+}
+
 fn proxy(stream: &mut TcpStream, context: &Context, path: &str) -> std::io::Result<()> {
     let url = format!("{}{path}", context.base);
     match upstream_get(&url, &context.options.authorization) {
@@ -324,7 +329,7 @@ fn download_log(
 fn send_command(stream: &mut TcpStream, context: &Context, body: &[u8]) -> std::io::Result<()> {
     let payload: serde_json::Value = match serde_json::from_slice(body) {
         Ok(payload) => payload,
-        Err(_) => return respond(stream, 400, "text/plain", b"corps illisible", None),
+        Err(_) => return respond_error(stream, 400, "corps illisible"),
     };
     let install = payload
         .get("install")
@@ -335,21 +340,21 @@ fn send_command(stream: &mut TcpStream, context: &Context, body: &[u8]) -> std::
         .and_then(|value| value.as_str())
         .unwrap_or("");
     if install.is_empty() || support::CommandAction::parse(action).is_none() {
-        return respond(stream, 400, "text/plain", b"commande invalide", None);
+        return respond_error(stream, 400, "commande invalide");
     }
     let command = match signed_command(&context.sign_seed, install, action) {
         Ok(command) => command,
-        Err(error) => return respond(stream, 502, "text/plain", error.as_bytes(), None),
+        Err(error) => return respond_error(stream, 502, &error),
     };
     let url = format!(
         "{}/commands",
         context.options.endpoint.trim_end_matches('/')
     );
-    let body = match serde_json::to_vec(&command) {
+    let body = match serde_json::to_vec(&command.envelope(install)) {
         Ok(body) => body,
         Err(error) => {
             let message = format!("commande illisible : {error}");
-            return respond(stream, 502, "text/plain", message.as_bytes(), None);
+            return respond_error(stream, 502, &message);
         }
     };
     match upstream_post_json(&url, &body, &context.options.authorization) {
@@ -359,9 +364,9 @@ fn send_command(stream: &mut TcpStream, context: &Context, body: &[u8]) -> std::
         }
         Ok(status) => {
             let message = format!("collecteur : statut {status}");
-            respond(stream, 502, "application/json", message.as_bytes(), None)
+            respond_error(stream, 502, &message)
         }
-        Err(error) => respond(stream, 502, "application/json", error.as_bytes(), None),
+        Err(error) => respond_error(stream, 502, &error),
     }
 }
 
@@ -421,6 +426,7 @@ const PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CheckMate - assistance</title>
+<link rel="icon" href="data:,">
 <style>
 :root { --bg:#0f0d17; --card:#171326; --line:#2a2340; --ink:#ece9f6;
   --muted:#a79fc0; --accent:#a78bfa; --ok:#34d399; --bad:#f87171; }
