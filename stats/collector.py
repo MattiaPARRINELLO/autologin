@@ -76,6 +76,9 @@ MAX_RATE_KEYS = 2000
 AGENT_RATE_LIMIT = 600
 COMMAND_REDELIVERY = 600
 COMMAND_MAX_DELIVERIES = 3
+# Duree maximale pendant laquelle une interrogation reste ouverte.
+MAX_AGENT_WAIT = 50
+AGENT_WAIT_STEP = 0.5
 COMMAND_NO_RESULT = "sans resultat"
 COMMAND_PURGE_INTERVAL = 3600
 COMMAND_ACTIONS = {"logs", "update", "restart"}
@@ -578,6 +581,17 @@ def _integer_field(payload: dict, key: str) -> int | None:
     return value
 
 
+def _bounded_wait(raw: str) -> float:
+    """Duree de long-poll demandee, ramenee dans les bornes du serveur."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if value <= 0:
+        return 0.0
+    return min(value, MAX_AGENT_WAIT)
+
+
 def _valid_command(payload: dict) -> dict | None:
     """Commande deja signee validee, ou None si un champ est hors contrat."""
     install = str(payload.get("install", ""))
@@ -778,7 +792,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.agent_limiter.allow(f"install:{install}"):
             self._reject(429, "rate_limited")
             return
-        commands = self.store.deliver_commands(install)
+        commands = self._wait_for_commands(install, query)
         try:
             self._json(200, {"commands": commands})
         except OSError:
@@ -786,6 +800,23 @@ class Handler(BaseHTTPRequestHandler):
             self.store.release_commands(
                 install, [command["id"] for command in commands]
             )
+
+    def _wait_for_commands(self, install: str, query: dict) -> list[dict]:
+        """Long-poll borne : rend des qu'une commande est disponible.
+
+        Une interrogation ouverte est bien moins couteuse qu'un sondage toutes
+        les 60 s et ramene la latence d'une commande a une seconde environ.
+        Le delai est plafonne pour ne jamais immobiliser un fil trop longtemps.
+        """
+        wait = _bounded_wait(query.get("wait", ["0"])[0])
+        if wait <= 0:
+            return self.store.deliver_commands(install)
+        deadline = time.monotonic() + wait
+        while True:
+            commands = self.store.deliver_commands(install)
+            if commands or time.monotonic() >= deadline:
+                return commands
+            time.sleep(AGENT_WAIT_STEP)
 
     def _route_get(self, path: str) -> None:
         if path == "/api/stats":
