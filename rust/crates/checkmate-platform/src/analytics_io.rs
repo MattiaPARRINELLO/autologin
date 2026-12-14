@@ -101,7 +101,7 @@ pub fn post(endpoint: &str, payload: &Payload) -> bool {
 ///
 /// Le moteur peut s'arreter juste apres (fin de signature, `--once`) : un
 /// envoi en tache de fond serait tue avant de partir.
-fn send(config: &Config, event: &str) -> bool {
+fn send(config: &Config, event: &str, state: &StateStore) -> bool {
     if !analytics::enabled(
         config.analytics.enabled,
         std::env::var(analytics::DISABLE_ENV).ok().as_deref(),
@@ -118,7 +118,17 @@ fn send(config: &Config, event: &str) -> bool {
         payload.host = analytics::clean_identity(&hostname());
         payload.cesar = analytics::clean_identity(&config.cesar.username);
     }
+    payload.health = Some(current_health(state).to_owned());
     post(&config.analytics.endpoint, &payload)
+}
+
+/// Etat de sante courant, deduit de l'etat local.
+fn current_health(state: &StateStore) -> &'static str {
+    analytics::health(
+        state.meta("last_error_kind"),
+        state.meta("last_error_at"),
+        state.meta("last_ok_at"),
+    )
 }
 
 /// Nom de l'ordinateur, tel que l'OS l'expose.
@@ -152,13 +162,14 @@ pub fn record_startup(config: &Config, state: &mut StateStore) {
     let event = if first { "install" } else { "checkin" };
     // Ne marquer qu'apres un envoi accepte : une machine hors ligne au
     // demarrage reessaiera au prochain lancement au lieu de rester invisible.
-    if !send(config, event) {
+    if !send(config, event, state) {
         return;
     }
     if first {
         let _ = state.set_meta(analytics::INSTALL_SENT_KEY, "1");
     }
     let _ = state.set_meta(analytics::VERSION_SEEN_KEY, checkmate_core::VERSION);
+    let _ = state.set_meta(analytics::HEALTH_KEY, current_health(state));
     let _ = state.save();
 }
 
@@ -171,7 +182,29 @@ pub fn record_signature(config: &Config, state: &mut StateStore) {
         return;
     }
     let _ = state.increment("analytics.signatures", 1);
-    send(config, "signature");
+    send(config, "signature", state);
+}
+
+/// Signale un changement de sante de la surveillance.
+///
+/// Un mot de passe expire ou des identifiants refuses ne se resolvent pas
+/// seuls : sans cet evenement le collecteur ne voit jamais l'incident.
+pub fn record_health(config: &Config, state: &mut StateStore) {
+    if !analytics::enabled(
+        config.analytics.enabled,
+        std::env::var(analytics::DISABLE_ENV).ok().as_deref(),
+    ) {
+        return;
+    }
+    let health = current_health(state);
+    if state.meta(analytics::HEALTH_KEY) == Some(health) {
+        return;
+    }
+    if !send(config, "health", state) {
+        return;
+    }
+    let _ = state.set_meta(analytics::HEALTH_KEY, health);
+    let _ = state.save();
 }
 
 /// Construit un payload pur, expose pour les tests.

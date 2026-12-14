@@ -934,6 +934,7 @@ fn wait_for_new_window(
 fn fail(state: &mut StateStore, logger: &Logger, config: &Config, message: &str) {
     let _ = state.increment("stats.errors", 1);
     record_error(state, message);
+    analytics_io::record_health(config, state);
     logger.error("watcher", message);
     let instant = now();
     let expired = message.contains(checkmate_core::login::EXPIRED_PASSWORD);
@@ -1025,6 +1026,7 @@ fn record_success(state: &mut StateStore, logger: &Logger, config: &Config) {
             NoticeUrgency::Normal,
         );
     }
+    analytics_io::record_health(config, state);
 }
 
 fn notify(
