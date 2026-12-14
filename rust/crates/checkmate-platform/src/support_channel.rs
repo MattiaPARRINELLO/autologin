@@ -31,6 +31,13 @@ pub const LOG_UPLOAD_TIMEOUT_SECONDS: u64 = 300;
 const SEEN_KEY: &str = "support.seen_ids";
 /// Nombre d'identifiants conserves pour ne pas rejouer une commande.
 const SEEN_LIMIT: usize = 50;
+/// Cle d'etat des resultats pas encore acceptes par le collecteur.
+const PENDING_KEY: &str = "support.pending_results";
+/// Nombre maximal de resultats en attente.
+///
+/// Le collecteur ne garde que trois tentatives par commande : une file plus
+/// longue ne servirait a rien et ne doit pas grossir sans limite.
+const PENDING_LIMIT: usize = 50;
 
 /// Verrou qui empeche deux interrogations simultanees.
 static POLL_LOCK: Mutex<()> = Mutex::new(());
@@ -41,6 +48,14 @@ struct CommandResult<'a> {
     id: &'a str,
     status: &'a str,
     detail: &'a str,
+}
+
+/// Resultat d'une commande qui n'a pas encore atteint le collecteur.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct PendingResult {
+    id: String,
+    status: String,
+    detail: String,
 }
 
 /// Contexte partage par une interrogation du canal.
@@ -85,6 +100,100 @@ fn mark_seen(state: &mut StateStore, id: &str) {
     }
 }
 
+/// Resultats pas encore acceptes par le collecteur.
+fn pending_results(state: &StateStore) -> Vec<PendingResult> {
+    state
+        .meta(PENDING_KEY)
+        .and_then(|value| serde_json::from_str(value).ok())
+        .unwrap_or_default()
+}
+
+fn store_pending_results(state: &mut StateStore, results: &[PendingResult]) {
+    if results.is_empty() {
+        let _ = state.remove_meta(PENDING_KEY);
+        return;
+    }
+    if let Ok(encoded) = serde_json::to_string(results) {
+        let _ = state.set_meta(PENDING_KEY, encoded);
+    }
+}
+
+/// Ajoute un resultat a la file, sans doublon et sans depasser la borne.
+fn queue_result(state: &mut StateStore, id: &str, status: &'static str, detail: &str) {
+    let mut results = pending_results(state);
+    results.retain(|result| result.id != id);
+    results.push(PendingResult {
+        id: id.to_owned(),
+        status: status.to_owned(),
+        detail: detail.to_owned(),
+    });
+    let excess = results.len().saturating_sub(PENDING_LIMIT);
+    if excess > 0 {
+        results.drain(..excess);
+    }
+    store_pending_results(state, &results);
+}
+
+/// Vrai si le statut prouve que le collecteur a recu le resultat.
+///
+/// Un 4xx est definitif (commande inconnue ou deja purgee) : reessayer ne
+/// changerait rien. Seules les pannes reseau et les 5xx meritent un rejeu.
+fn accepted(status: u16) -> bool {
+    (200..500).contains(&status)
+}
+
+/// Rejoue les resultats en attente jusqu'au premier echec transitoire.
+fn flush_pending(
+    state: &mut StateStore,
+    post: &mut dyn FnMut(&PendingResult) -> Result<u16, String>,
+) {
+    let pending = pending_results(state);
+    if pending.is_empty() {
+        return;
+    }
+    let mut remaining = Vec::new();
+    let mut blocked = false;
+    for result in pending {
+        if blocked {
+            remaining.push(result);
+            continue;
+        }
+        match post(&result) {
+            Ok(status) if accepted(status) => {}
+            Ok(_) | Err(_) => {
+                blocked = true;
+                remaining.push(result);
+            }
+        }
+    }
+    store_pending_results(state, &remaining);
+    let _ = state.save();
+}
+
+/// Envoie les resultats en attente au collecteur.
+fn flush_results(
+    client: &Http,
+    config: &Config,
+    install: &str,
+    state: &mut StateStore,
+    logger: &Logger,
+) {
+    let mut post = |result: &PendingResult| -> Result<u16, String> {
+        let body = serde_json::to_string(&CommandResult {
+            install,
+            id: &result.id,
+            status: &result.status,
+            detail: &result.detail,
+        })
+        .map_err(|error| error.to_string())?;
+        client.post_json(&endpoint(config, "/result"), &body, &headers())
+    };
+    flush_pending(state, &mut post);
+    if pending_results(state).is_empty() {
+        logger.debug("support", "resultats d'assistance transmis");
+    }
+}
+
 /// Interroge le canal et execute les commandes verifiees.
 ///
 /// Ne leve jamais d'erreur : une panne reseau, une cle absente ou une commande
@@ -103,6 +212,9 @@ pub fn poll(
         return;
     };
     let install = analytics_io::install_id(&analytics_io::install_id_path());
+    // Rejouer d'abord les resultats perdus : une commande deja executee ne doit
+    // jamais rester « sans resultat » cote tableau de bord.
+    flush_results(client, config, &install, state, logger);
     let url = endpoint(
         config,
         &format!(
@@ -187,15 +299,18 @@ fn handle_command(
             ("error", error.to_string())
         }
     };
+    // L'identifiant est marque avant l'envoi pour ne jamais rejouer une action,
+    // mais le resultat est mis en file : un POST perdu sera rejoue au prochain
+    // passage, meme apres un redemarrage du moteur.
     mark_seen(state, &command.id);
+    queue_result(state, &command.id, status, &detail);
     let _ = state.save();
-    post_result(
+    flush_results(
         context.client,
         context.config,
         install,
-        &command.id,
-        status,
-        &detail,
+        state,
+        context.logger,
     );
 }
 
@@ -368,26 +483,6 @@ fn spawn_update(config_path: &Path) -> Result<(), String> {
         .map_err(|error| format!("lancement de la mise a jour impossible : {error}"))
 }
 
-fn post_result(
-    client: &Http,
-    config: &Config,
-    install: &str,
-    id: &str,
-    status: &str,
-    detail: &str,
-) {
-    let payload = CommandResult {
-        install,
-        id,
-        status,
-        detail,
-    };
-    let Ok(body) = serde_json::to_string(&payload) else {
-        return;
-    };
-    let _ = client.post_json(&endpoint(config, "/result"), &body, &headers());
-}
-
 /// Chemin des cles privees generees par `checkmate support keygen`.
 #[must_use]
 pub fn keys_dir() -> std::path::PathBuf {
@@ -427,6 +522,63 @@ mod tests {
     fn une_reponse_sans_liste_ne_rend_rien() {
         assert_eq!(parse_commands("pas du json").0.len(), 0);
         assert_eq!(parse_commands(r#"{"autre":[]}"#).0.len(), 0);
+    }
+
+    fn store(name: &str) -> (StateStore, std::path::PathBuf) {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-support-pending-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("dossier");
+        (
+            StateStore::open(directory.join("state.json"), 3600),
+            directory,
+        )
+    }
+
+    #[test]
+    fn un_resultat_survit_a_un_echec_reseau() {
+        let (mut state, directory) = store("retry");
+        queue_result(&mut state, "c1", "ok", "fait");
+        let mut attempts = 0;
+        flush_pending(&mut state, &mut |_| {
+            attempts += 1;
+            Err("reseau coupe".to_owned())
+        });
+        assert_eq!(attempts, 1);
+        assert_eq!(pending_results(&state).len(), 1);
+        // Un rejeu ulterieur accepte vide la file.
+        flush_pending(&mut state, &mut |_| Ok(200));
+        assert!(pending_results(&state).is_empty());
+        let reloaded = StateStore::open(directory.join("state.json"), 3600);
+        assert!(pending_results(&reloaded).is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn un_4xx_ne_bloque_pas_les_resultats_suivants() {
+        let (mut state, directory) = store("status");
+        queue_result(&mut state, "c1", "ok", "fait");
+        queue_result(&mut state, "c2", "error", "rate");
+        let mut statuses = Vec::new();
+        flush_pending(&mut state, &mut |result| {
+            statuses.push(result.id.clone());
+            Ok(if result.id == "c1" { 404 } else { 200 })
+        });
+        assert_eq!(statuses, vec!["c1".to_owned(), "c2".to_owned()]);
+        assert!(pending_results(&state).is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn une_file_bornee_ne_grossit_pas() {
+        let (mut state, directory) = store("limit");
+        for index in 0..(PENDING_LIMIT + 5) {
+            queue_result(&mut state, &format!("c{index}"), "ok", "fait");
+        }
+        assert_eq!(pending_results(&state).len(), PENDING_LIMIT);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
