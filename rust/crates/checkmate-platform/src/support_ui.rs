@@ -426,6 +426,7 @@ const PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CheckMate - assistance</title>
+<link rel="icon" href="data:,">
 <style>
 :root { --bg:#0f0d17; --card:#171326; --line:#2a2340; --ink:#ece9f6;
   --muted:#a79fc0; --accent:#a78bfa; --ok:#34d399; --bad:#f87171; }
