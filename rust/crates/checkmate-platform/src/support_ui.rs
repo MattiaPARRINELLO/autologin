@@ -22,7 +22,14 @@ use crate::paths;
 /// Delai des appels au collecteur.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(20);
 /// Duree de vie des commandes envoyees depuis l'interface.
+///
+/// Une collecte de journaux reste utile plusieurs heures : une machine en
+/// pause ou eteinte doit pouvoir la retirer a son redemarrage. Les actions qui
+/// redemarrent ou mettent a jour gardent une heure, pour ne jamais s'executer
+/// a l'improviste le lendemain.
 const COMMAND_TTL_SECONDS: i64 = 3600;
+/// Duree de vie d'une collecte de journaux, au plafond du protocole.
+const LOG_COMMAND_TTL_SECONDS: i64 = 24 * 3600;
 /// Taille maximale lue depuis le collecteur (journaux chiffres compris).
 const MAX_UPSTREAM_BYTES: u64 = 12 * 1024 * 1024;
 
@@ -372,11 +379,16 @@ fn send_command(stream: &mut TcpStream, context: &Context, body: &[u8]) -> std::
 
 fn signed_command(seed: &str, install: &str, action: &str) -> Result<SignedCommand, String> {
     let issued_at = OffsetDateTime::now_utc().unix_timestamp();
+    let ttl = if action == "logs" {
+        LOG_COMMAND_TTL_SECONDS
+    } else {
+        COMMAND_TTL_SECONDS
+    };
     let mut command = SignedCommand {
         id: random_hex(16),
         action: action.to_owned(),
         issued_at,
-        expires_at: issued_at + COMMAND_TTL_SECONDS,
+        expires_at: issued_at + ttl,
         nonce: random_hex(16),
         signature: String::new(),
     };

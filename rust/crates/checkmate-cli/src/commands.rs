@@ -432,7 +432,7 @@ fn support_assist_command(args: &[String]) -> i32 {
             eprintln!("usage : checkmate support keygen|send|decrypt|ui");
             eprintln!("  keygen [--force]");
             eprintln!(
-                "  send --install <id> --action logs|update|restart [--ttl 1h] [--user <u>] [--password-file <f>] [--endpoint <url>]"
+                "  send --install <id> --action logs|update|restart [--ttl 1h|24h] [--user <u>] [--password-file <f>] [--endpoint <url>]"
             );
             eprintln!("  decrypt <fichier> [--key <fichier>] [--output <fichier>]");
             eprintln!("  ui [--user <u>] [--password-file <f>] [--endpoint <url>]");
@@ -489,7 +489,10 @@ fn support_send(args: &[String]) -> i32 {
         eprintln!("action inconnue : {action}");
         return 2;
     }
-    let ttl = match parse_ttl(argument(args, "--ttl").as_deref().unwrap_or("1h")) {
+    // Une collecte de journaux peut attendre une machine hors ligne ; les
+    // actions qui redemarrent ou mettent a jour restent valables une heure.
+    let default_ttl = if action == "logs" { "24h" } else { "1h" };
+    let ttl = match parse_ttl(argument(args, "--ttl").as_deref().unwrap_or(default_ttl)) {
         Ok(ttl) => ttl,
         Err(error) => return fail(&error),
     };
