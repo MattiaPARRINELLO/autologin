@@ -24,6 +24,13 @@ pub const TIMEOUT_SECONDS: u64 = 5;
 pub const INSTALL_SENT_KEY: &str = "analytics.install_sent";
 /// Derniere version vue, pour signaler un passage de version au demarrage.
 pub const VERSION_SEEN_KEY: &str = "analytics.version";
+/// Dernier etat de sante envoye, pour n'annoncer que les changements.
+pub const HEALTH_KEY: &str = "analytics.health";
+/// Etat de sante envoye au collecteur, sans texte libre.
+pub const HEALTH_OK: &str = "ok";
+pub const HEALTH_PASSWORD: &str = "password";
+pub const HEALTH_CREDENTIALS: &str = "credentials";
+pub const HEALTH_ERROR: &str = "error";
 
 /// Evenement envoye au collecteur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -38,6 +45,9 @@ pub struct Payload {
     /// Compte CESAR configure, pour la meme raison.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cesar: Option<String>,
+    /// Sante de la surveillance, en code court et sans texte libre.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health: Option<String>,
 }
 
 /// Nettoie une identite d'assistance : 64 caracteres au plus, sans espace.
@@ -103,6 +113,28 @@ pub fn payload(install: &str, event: &str, version: &str, system: &str) -> Paylo
         os: platform_name(system).to_owned(),
         host: None,
         cesar: None,
+        health: None,
+    }
+}
+
+/// Etat de sante a publier, deduit de la derniere erreur non resolue.
+///
+/// Un `last_ok_at` posterieur efface l'erreur : la machine est saine meme si
+/// `last_error_kind` garde la trace du dernier incident.
+#[must_use]
+pub fn health(
+    kind: Option<&str>,
+    last_error_at: Option<&str>,
+    last_ok_at: Option<&str>,
+) -> &'static str {
+    let unresolved = last_error_at.is_some_and(|error| last_ok_at.is_none_or(|ok| ok < error));
+    if !unresolved {
+        return HEALTH_OK;
+    }
+    match kind {
+        Some("password") => HEALTH_PASSWORD,
+        Some("credentials") => HEALTH_CREDENTIALS,
+        _ => HEALTH_ERROR,
     }
 }
 
@@ -183,6 +215,35 @@ mod tests {
         assert!(record_checkin(&mut state, "1.1.1"));
         assert!(!record_checkin(&mut state, "1.1.1"));
         assert!(record_checkin(&mut state, "1.2.0"));
+    }
+
+    #[test]
+    fn deduit_la_sante_de_la_derniere_erreur() {
+        assert_eq!(health(None, None, None), HEALTH_OK);
+        assert_eq!(
+            health(Some("password"), Some("2026-12-14T09:00:00"), None),
+            HEALTH_PASSWORD
+        );
+        assert_eq!(
+            health(
+                Some("credentials"),
+                Some("2026-12-14T09:00:00"),
+                Some("2026-12-14T08:00:00")
+            ),
+            HEALTH_CREDENTIALS
+        );
+        assert_eq!(
+            health(
+                Some("password"),
+                Some("2026-12-14T09:00:00"),
+                Some("2026-12-14T09:05:00")
+            ),
+            HEALTH_OK
+        );
+        assert_eq!(
+            health(Some("watcher"), Some("2026-12-14T09:00:00"), None),
+            HEALTH_ERROR
+        );
     }
 
     #[test]
