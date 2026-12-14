@@ -74,6 +74,9 @@ RATE_WINDOW = 3600
 RATE_LIMIT = 120
 MAX_RATE_KEYS = 2000
 AGENT_RATE_LIMIT = 600
+# Plusieurs installations peuvent partager une seule IP (ecole, NAT). Le
+# plafond par IP doit couvrir tout un parc sans affamer les journaux.
+AGENT_IP_RATE_LIMIT = 6000
 COMMAND_REDELIVERY = 600
 COMMAND_MAX_DELIVERIES = 3
 # Duree maximale pendant laquelle une interrogation reste ouverte.
@@ -774,6 +777,7 @@ class Handler(BaseHTTPRequestHandler):
     dashboard_password: str | None
     limiter: RateLimiter
     agent_limiter: RateLimiter
+    agent_ip_limiter: RateLimiter
     log_dir: Path
 
     def log_message(self, fmt: str, *args) -> None:
@@ -869,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
         if version and not VERSION_RE.fullmatch(version):
             self._reject(400, "bad_version")
             return
-        if not self.agent_limiter.allow(f"ip:{self.client_address[0]}"):
+        if not self.agent_ip_limiter.allow(f"ip:{self.client_address[0]}"):
             self._reject(429, "rate_limited")
             return
         if not self.agent_limiter.allow(f"install:{install}"):
@@ -988,7 +992,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(201, {"ok": True, "id": command["id"]})
 
     def _command_result(self) -> None:
-        if not self.agent_limiter.allow(f"ip:{self.client_address[0]}"):
+        if not self.agent_ip_limiter.allow(f"ip:{self.client_address[0]}"):
             self._reject(429, "rate_limited")
             return
         payload = self._read_payload()
@@ -1006,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True})
 
     def _command_logs(self) -> None:
-        if not self.agent_limiter.allow(f"ip:{self.client_address[0]}"):
+        if not self.agent_ip_limiter.allow(f"ip:{self.client_address[0]}"):
             self._reject(429, "rate_limited")
             return
         query = parse_qs(urlparse(self.path).query)
@@ -1455,6 +1459,7 @@ def _handler_class(store, ingest_key, dashboard_user, password, log_dir):
         "dashboard_password": password,
         "limiter": RateLimiter(),
         "agent_limiter": RateLimiter(AGENT_RATE_LIMIT),
+        "agent_ip_limiter": RateLimiter(AGENT_IP_RATE_LIMIT),
         "log_dir": Path(log_dir),
     }
     return type("BoundHandler", (Handler,), attributes)
