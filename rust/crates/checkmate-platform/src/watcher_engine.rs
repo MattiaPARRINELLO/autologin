@@ -98,6 +98,7 @@ impl BackgroundTasks {
         self.maybe_support(config, state, logger);
         self.maybe_update(config, state, logger);
         self.observe_stop(state, logger);
+        expire_support_debug(state, logger);
     }
 
     /// Applique un arret demande pendant une pause ou une attente.
@@ -248,6 +249,22 @@ impl BackgroundTasks {
 /// Intervalle de verification des mises a jour.
 const UPDATE_INTERVAL: Duration = Duration::from_hours(24);
 
+/// Coupe le debogage temporaire demande par l'assistance a son echeance.
+fn expire_support_debug(state: &mut StateStore, logger: &Logger) {
+    let Some(until) = state
+        .meta("support.debug_until")
+        .and_then(|value| value.parse::<f64>().ok())
+    else {
+        return;
+    };
+    if now() < until {
+        return;
+    }
+    logger.reset_level();
+    let _ = state.remove_meta("support.debug_until");
+    logger.info("support", "journal de debogage temporaire termine");
+}
+
 /// Les betas sont des versions de test : jamais installees automatiquement.
 /// Le canal ne bloque plus la mise a jour : un utilisateur du canal beta
 /// recoit les versions stables, seule une cible beta est ecartee.
@@ -314,6 +331,13 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     }
     let auto = options.auto_override.unwrap_or(config.watcher.auto_sign);
     let mut state = StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
+    if state
+        .meta("support.debug_until")
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_some_and(|until| now() < until)
+    {
+        logger.set_level(crate::logging::Level::Debug);
+    }
     if !options.dry_run {
         analytics_io::record_startup(&config, &mut state);
     }
