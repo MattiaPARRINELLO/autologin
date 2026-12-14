@@ -528,11 +528,28 @@ fn run_probe(context: &Context<'_>) -> (&'static str, String) {
         Ok(session) => session,
         Err(error) => return ("error", format!("connexion CESAR impossible : {error}")),
     };
-    match session.check(today) {
-        Ok(Some(signal)) => ("ok", format!("emargement ouvert : {}", signal.label)),
-        Ok(None) => ("ok", "aucun emargement ouvert".to_owned()),
-        Err(error) => ("error", format!("verification CESAR impossible : {error}")),
-    }
+    let page = match session.dashboard() {
+        Ok(page) => page,
+        Err(error) => return ("error", format!("page CESAR illisible : {error}")),
+    };
+    let signal = match checkmate_core::detection::calendar_signal(&page.body, today) {
+        Ok(signal) => signal,
+        Err(error) => return ("error", format!("calendrier CESAR illisible : {error}")),
+    };
+    // Le bouton est injecte par le script de CESAR : sa marque dans le HTML
+    // prouve que la page a la structure attendue, sans lire son contenu.
+    let marker = page.body.contains("data-live-action-param")
+        || page.body.contains("data-written-signature-target");
+    let state = signal.map_or_else(
+        || "aucun emargement ouvert".to_owned(),
+        |signal| format!("emargement ouvert : {}", signal.label),
+    );
+    let button = if marker {
+        "marqueur de bouton present"
+    } else {
+        "marqueur de bouton absent"
+    };
+    ("ok", format!("{state}, {button}"))
 }
 
 /// Recharge les selecteurs distants dans le cache local.
