@@ -348,8 +348,10 @@ fn spawn_update(config_path: &Path) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("executable introuvable : {error}"))?;
     let mut command = std::process::Command::new(executable);
+    // Une demande d'assistance est explicite : elle ne passe pas par le mode
+    // automatique, qui refuse le canal beta et reporte pendant un creneau.
     command
-        .args(["update", "now", "--yes", "--automatic", "--path"])
+        .args(["update", "now", "--yes", "--path"])
         .arg(config_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
