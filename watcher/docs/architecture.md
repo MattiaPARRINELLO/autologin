@@ -300,7 +300,8 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   `stop_requested`, puis un veilleur attend la fin du moteur et le relance, y
   compris sous Windows.
 - `diagnostic` assemble un JSON court depuis l'instantané du tableau de bord.
-  `probe` ouvre une session CESAR et lit le calendrier. `selectors` recharge le
+  `probe` ouvre une session CESAR, lit le calendrier et signale si la marque du
+  bouton d'émargement est présente. `selectors` recharge le
   cache distant, `session` efface le fichier de cookies, `autostart` active ou
   désactive l'unité, `debug` change le niveau du journal à chaud, `browser`
   vérifie ou installe le Chromium épinglé.
