@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 use checkmate_core::config::Config;
 use checkmate_core::support::{
@@ -20,8 +22,17 @@ use crate::logging::Logger;
 use crate::state_io::StateStore;
 use crate::{analytics_io, paths, support_io};
 
-/// Intervalle d'interrogation du canal.
+/// Intervalle d'interrogation du canal, quand le long-poll est indisponible.
 pub const POLL_INTERVAL_SECONDS: u64 = 60;
+/// Duree pendant laquelle le collecteur garde une interrogation ouverte.
+///
+/// Le collecteur plafonne a 50 s ; 45 s laisse la marge du delai client et
+/// ramene la latence d'une commande a une seconde environ.
+pub const LONG_POLL_SECONDS: u64 = 45;
+/// Attente avant de retenter apres une panne reseau.
+const RETRY_SECONDS: u64 = 15;
+/// Attente apres un rate limit du collecteur.
+const RATE_LIMIT_SECONDS: u64 = 60;
 /// Duree maximale du depot des journaux.
 ///
 /// 10 Mio a 1 Mbit/s prennent deja 80 s : le client des commandes, limite a
@@ -194,6 +205,20 @@ fn flush_results(
     }
 }
 
+/// Rejoue les resultats en attente, pour la boucle de surveillance.
+pub fn flush_pending_results(
+    client: &Http,
+    config: &Config,
+    state: &mut StateStore,
+    logger: &Logger,
+) {
+    if !config.support.enabled {
+        return;
+    }
+    let install = analytics_io::install_id(&analytics_io::install_id_path());
+    flush_results(client, config, &install, state, logger);
+}
+
 /// Interroge le canal et execute les commandes verifiees.
 ///
 /// Ne leve jamais d'erreur : une panne reseau, une cle absente ou une commande
@@ -251,6 +276,89 @@ pub fn poll(
     };
     for command in commands {
         handle_command(&context, state, &install, &command);
+    }
+}
+
+/// Execute des commandes deja recuperees par le fil de fond.
+///
+/// Le resultat reste mis en file : le fil de fond ne touche jamais a l'etat,
+/// seul le fil principal ecrit `state.json`.
+pub fn handle_commands(
+    client: &Http,
+    config: &Config,
+    state: &mut StateStore,
+    config_path: &Path,
+    logger: &Logger,
+    commands: &[SignedCommand],
+) {
+    if commands.is_empty() || !config.support.enabled {
+        return;
+    }
+    let _guard = POLL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let install = analytics_io::install_id(&analytics_io::install_id_path());
+    let context = Context {
+        client,
+        config,
+        config_path,
+        logger,
+    };
+    for command in commands {
+        handle_command(&context, state, &install, command);
+    }
+}
+
+/// Interroge le canal en long-poll et pousse les commandes vers le fil principal.
+///
+/// Le fil de fond ne fait que lire le reseau : il ne touche ni a l'etat ni a la
+/// configuration, ce qui evite tout verrou partage avec la boucle de
+/// surveillance. Une reponse perdue est rattrapee par le collecteur, qui
+/// relivre la commande apres dix minutes.
+pub fn spawn_fetcher(
+    config: Config,
+    stop: Arc<AtomicBool>,
+    sender: Sender<SignedCommand>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        if !config.support.enabled {
+            return;
+        }
+        let install = analytics_io::install_id(&analytics_io::install_id_path());
+        let client = Http::new(std::time::Duration::from_secs(LONG_POLL_SECONDS + 10));
+        while !stop.load(Ordering::Relaxed) {
+            let url = endpoint(
+                &config,
+                &format!(
+                    "/commands?install={install}&version={}&wait={LONG_POLL_SECONDS}",
+                    checkmate_core::VERSION
+                ),
+            );
+            match client.get(&url, "application/json", &user_agent()) {
+                Ok(response) if response.is_success() => {
+                    let (commands, _) = parse_commands(&response.body);
+                    for command in commands {
+                        if sender.send(command).is_err() {
+                            return;
+                        }
+                    }
+                }
+                Ok(response) if response.rate_limited() => {
+                    wait_seconds(RATE_LIMIT_SECONDS, &stop);
+                }
+                Ok(_) | Err(_) => wait_seconds(RETRY_SECONDS, &stop),
+            }
+        }
+    })
+}
+
+/// Dort en verifiant l'arret, pour ne pas retarder la fermeture du processus.
+fn wait_seconds(seconds: u64, stop: &AtomicBool) {
+    for _ in 0..seconds {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
 
@@ -550,9 +658,9 @@ mod tests {
         assert_eq!(pending_results(&state).len(), 1);
         // Un rejeu ulterieur accepte vide la file.
         flush_pending(&mut state, &mut |_| Ok(200));
-        assert!(pending_results(&state).is_empty());
+        assert_eq!(pending_results(&state), Vec::<PendingResult>::new());
         let reloaded = StateStore::open(directory.join("state.json"), 3600);
-        assert!(pending_results(&reloaded).is_empty());
+        assert_eq!(pending_results(&reloaded), Vec::<PendingResult>::new());
         let _ = std::fs::remove_dir_all(&directory);
     }
 
@@ -567,7 +675,7 @@ mod tests {
             Ok(if result.id == "c1" { 404 } else { 200 })
         });
         assert_eq!(statuses, vec!["c1".to_owned(), "c2".to_owned()]);
-        assert!(pending_results(&state).is_empty());
+        assert_eq!(pending_results(&state), Vec::<PendingResult>::new());
         let _ = std::fs::remove_dir_all(&directory);
     }
 
