@@ -81,8 +81,20 @@ MAX_AGENT_WAIT = 50
 AGENT_WAIT_STEP = 0.5
 COMMAND_NO_RESULT = "sans resultat"
 COMMAND_PURGE_INTERVAL = 3600
-COMMAND_ACTIONS = {"logs", "update", "restart"}
+COMMAND_ACTIONS = {
+    "logs",
+    "update",
+    "restart",
+    "diagnostic",
+    "probe",
+    "selectors",
+    "session",
+    "autostart",
+    "debug",
+    "browser",
+}
 COMMAND_STATUSES = {"ok", "error"}
+MAX_COMMAND_PARAMS = 2048
 COMMAND_ID_RE = re.compile(r"^[0-9a-f]{8,64}$")
 NONCE_RE = re.compile(r"^[0-9a-f]{16,128}$")
 SIGNATURE_RE = re.compile(r"^[0-9a-f]{128,16384}$")
@@ -120,6 +132,7 @@ CREATE TABLE IF NOT EXISTS commands (
     issued_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     nonce TEXT NOT NULL,
+    params TEXT,
     signature TEXT NOT NULL,
     created_at TEXT NOT NULL,
     delivered_at TEXT,
@@ -159,15 +172,15 @@ INSERT_MESSAGE = "INSERT INTO messages (title, message, created_at) VALUES (?, ?
 DELETE_MESSAGE = "DELETE FROM messages WHERE id = ?"
 INSERT_COMMAND = (
     "INSERT OR IGNORE INTO commands "
-    "(id, install_id, action, issued_at, expires_at, nonce, signature, created_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    "(id, install_id, action, issued_at, expires_at, nonce, params, signature, created_at) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 SQL_DELIVER_COMMANDS = (
     "UPDATE commands SET delivered_at = ?, deliveries = deliveries + 1 "
     "WHERE install_id = ? AND expires_at > ? "
     "AND (delivered_at IS NULL "
     "OR (status = 'pending' AND delivered_at <= ? AND deliveries < ?)) "
-    "RETURNING id, action, issued_at, expires_at, nonce, signature"
+    "RETURNING id, action, issued_at, expires_at, nonce, params, signature"
 )
 SQL_ABANDON_COMMANDS = (
     "UPDATE commands SET status = 'error', detail = ? "
@@ -184,7 +197,7 @@ SQL_COMMAND_RESULT = (
 SQL_COMMAND_OWNER = "SELECT 1 FROM commands WHERE id = ? AND install_id = ?"
 SQL_COMMAND_LOG = "UPDATE commands SET log_path = ? WHERE id = ? AND install_id = ?"
 SQL_COMMANDS = (
-    "SELECT id, install_id, action, status, detail, created_at, delivered_at, "
+    "SELECT id, install_id, action, params, status, detail, created_at, delivered_at, "
     "log_path FROM commands ORDER BY created_at DESC, rowid DESC LIMIT ?"
 )
 SQL_PURGE_COMMANDS = "SELECT id, log_path FROM commands WHERE created_at < ?"
@@ -218,6 +231,8 @@ class Store:
                     "ALTER TABLE commands "
                     "ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0"
                 )
+            if "params" not in command_columns:
+                connection.execute("ALTER TABLE commands ADD COLUMN params TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -344,6 +359,7 @@ class Store:
     def add_command(self, command: dict) -> bool:
         """Enfile une commande deja signee, ``False`` si son identifiant existe."""
         created_at = datetime.now(UTC).isoformat(timespec="seconds")
+        params = command.get("params")
         values = (
             command["id"],
             command["install"],
@@ -351,6 +367,9 @@ class Store:
             command["issuedAt"],
             command["expiresAt"],
             command["nonce"],
+            json.dumps(params, separators=(",", ":"), sort_keys=True)
+            if params is not None
+            else None,
             command["signature"],
             created_at,
         )
@@ -613,7 +632,10 @@ def _valid_command(payload: dict) -> dict | None:
         return None
     if not SIGNATURE_RE.fullmatch(signature):
         return None
-    return {
+    params = _valid_params(payload.get("params"))
+    if params is False:
+        return None
+    command = {
         "install": install,
         "id": command_id,
         "action": action,
@@ -622,6 +644,24 @@ def _valid_command(payload: dict) -> dict | None:
         "nonce": nonce,
         "signature": signature,
     }
+    if params is not None:
+        command["params"] = params
+    return command
+
+
+def _valid_params(value) -> dict | None | bool:
+    """Parametres signes : objet JSON borne, ou ``False`` si invalide."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        return False
+    try:
+        encoded = json.dumps(value, separators=(",", ":"), sort_keys=True)
+    except (TypeError, ValueError):
+        return False
+    if len(encoded.encode("utf-8")) > MAX_COMMAND_PARAMS:
+        return False
+    return value
 
 
 def _lifetime_ok(issued_at: int | None, expires_at: int | None) -> bool:
@@ -635,7 +675,7 @@ def _timestamp(epoch: int) -> str:
 
 
 def _command_payload(row: sqlite3.Row) -> dict:
-    return {
+    payload = {
         "id": row["id"],
         "action": row["action"],
         "issuedAt": row["issued_at"],
@@ -643,13 +683,26 @@ def _command_payload(row: sqlite3.Row) -> dict:
         "nonce": row["nonce"],
         "signature": row["signature"],
     }
+    raw = row["params"]
+    if raw:
+        try:
+            payload["params"] = json.loads(raw)
+        except json.JSONDecodeError:
+            return payload
+    return payload
 
 
 def _command_row(row: sqlite3.Row) -> dict:
+    raw = row["params"]
+    try:
+        params = json.loads(raw) if raw else None
+    except json.JSONDecodeError:
+        params = None
     return {
         "install": row["install_id"],
         "id": row["id"],
         "action": row["action"],
+        "params": params,
         "status": row["status"],
         "detail": row["detail"] or "",
         "created_at": row["created_at"],

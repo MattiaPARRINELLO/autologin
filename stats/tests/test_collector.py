@@ -136,6 +136,11 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.add_command(signed_command()))
         self.assertFalse(self.store.add_command(signed_command()))
 
+    def test_command_params_are_delivered(self) -> None:
+        self.store.add_command(signed_command(action="debug", params={"minutes": 15}))
+        delivered = self.store.deliver_commands("a" * 32, COMMAND_TIME + 10)
+        self.assertEqual(delivered[0]["params"], {"minutes": 15})
+
     def test_delivery_happens_once(self) -> None:
         self.store.add_command(signed_command())
         later = COMMAND_TIME + 10
@@ -460,6 +465,12 @@ class HttpTests(unittest.TestCase):
         status, _ = self.enqueue(signed_command())
         self.assertEqual(status, 409)
 
+    def test_command_params_are_kept(self) -> None:
+        payload = signed_command(action="debug", params={"minutes": 15})
+        status, _ = self.enqueue(payload)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.store.commands()[0]["params"], {"minutes": 15})
+
     def test_bad_command_is_rejected(self) -> None:
         payloads = (
             signed_command(install="pas-un-hex"),
@@ -469,6 +480,8 @@ class HttpTests(unittest.TestCase):
             signed_command(expiresAt=COMMAND_TIME + 24 * 3600 + 1),
             signed_command(nonce="pas-un-hex"),
             signed_command(signature="d" * 64),
+            signed_command(params="pas un objet"),
+            signed_command(params={"x": "y" * 4096}),
         )
         for payload in payloads:
             status, _ = self.enqueue(payload)
