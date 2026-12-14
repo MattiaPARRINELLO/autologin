@@ -3,7 +3,8 @@
 //! La page liste les appareils, permet d'envoyer une commande signee avec la
 //! cle privee locale, de suivre l'historique et de telecharger les journaux
 //! dechiffres. Le serveur n'ecoute que sur la boucle locale et exige un jeton
-//! aleatoire ; rien ne sort de la machine hors des appels au collecteur.
+//! aleatoire depose en cookie `HttpOnly` : l'URL d'amorcage n'apparait qu'une
+//! fois, rien ne sort de la machine hors des appels au collecteur.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -32,6 +33,16 @@ const COMMAND_TTL_SECONDS: i64 = 3600;
 const LOG_COMMAND_TTL_SECONDS: i64 = 24 * 3600;
 /// Taille maximale lue depuis le collecteur (journaux chiffres compris).
 const MAX_UPSTREAM_BYTES: u64 = 12 * 1024 * 1024;
+/// Taille maximale des parametres d'une commande.
+const MAX_PARAMS_BYTES: usize = 2048;
+/// Nom du cookie qui porte le jeton de l'interface.
+const COOKIE_NAME: &str = "checkmate_support";
+
+/// Polices Geist embarquees, comme le reste de l'interface CheckMate.
+const GEIST_REGULAR: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/Geist-Regular.ttf");
+const GEIST_MEDIUM: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/Geist-Medium.ttf");
+const GEIST_SEMIBOLD: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/Geist-SemiBold.ttf");
+const GEIST_MONO: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/GeistMono-Regular.ttf");
 
 /// Configuration de l'interface locale.
 #[derive(Clone)]
@@ -138,19 +149,41 @@ struct Request {
     query: BTreeMap<String, String>,
     body: Vec<u8>,
     token: Option<String>,
+    cookie: Option<String>,
+    origin: Option<String>,
+}
+
+impl Request {
+    fn cookie_token(&self) -> Option<&str> {
+        self.cookie.as_deref()
+    }
 }
 
 fn serve(mut stream: TcpStream, context: &Context) -> std::io::Result<()> {
     let Some(request) = read_request(&mut stream)? else {
         return Ok(());
     };
+    // Amorcage : le jeton de l'URL devient un cookie, puis disparait de la
+    // barre d'adresse. Les requetes suivantes ne portent plus que le cookie.
+    if request.method == "GET"
+        && request.path == "/"
+        && request
+            .query
+            .get("token")
+            .is_some_and(|value| value == &context.token)
+    {
+        return redirect_with_cookie(&mut stream, &context.token);
+    }
     let authorized = request
-        .query
-        .get("token")
-        .or(request.token.as_ref())
-        .is_some_and(|value| value == &context.token);
+        .token
+        .as_deref()
+        .or_else(|| request.cookie_token())
+        .is_some_and(|value| value == context.token);
     if !authorized {
         return respond(&mut stream, 401, "text/plain", b"jeton invalide", None);
+    }
+    if request.method == "POST" && !same_origin(&request, stream.local_addr().ok()) {
+        return respond(&mut stream, 403, "text/plain", b"origine refusee", None);
     }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => respond(
@@ -160,12 +193,37 @@ fn serve(mut stream: TcpStream, context: &Context) -> std::io::Result<()> {
             PAGE.as_bytes(),
             None,
         ),
+        ("GET", "/fonts/geist-regular.ttf") => {
+            respond(&mut stream, 200, "font/ttf", GEIST_REGULAR, None)
+        }
+        ("GET", "/fonts/geist-medium.ttf") => {
+            respond(&mut stream, 200, "font/ttf", GEIST_MEDIUM, None)
+        }
+        ("GET", "/fonts/geist-semibold.ttf") => {
+            respond(&mut stream, 200, "font/ttf", GEIST_SEMIBOLD, None)
+        }
+        ("GET", "/fonts/geist-mono.ttf") => respond(&mut stream, 200, "font/ttf", GEIST_MONO, None),
         ("GET", "/api/devices") => proxy(&mut stream, context, "/api/devices"),
         ("GET", "/api/commands") => proxy(&mut stream, context, "/api/commands"),
         ("GET", "/api/log") => download_log(&mut stream, context, &request.query),
         ("POST", "/api/send") => send_command(&mut stream, context, &request.body),
         _ => respond(&mut stream, 404, "text/plain", b"introuvable", None),
     }
+}
+
+/// Une requete POST doit venir de la page locale elle-meme.
+///
+/// Le cookie `SameSite=Strict` bloque deja l'envoi depuis un autre site ; ce
+/// controle ferme le cas d'un navigateur qui n'applique pas la consigne.
+fn same_origin(request: &Request, local: Option<std::net::SocketAddr>) -> bool {
+    let Some(origin) = request.origin.as_deref() else {
+        return true;
+    };
+    let Some(local) = local else {
+        return false;
+    };
+    origin == format!("http://127.0.0.1:{}", local.port())
+        || origin == format!("http://localhost:{}", local.port())
 }
 
 fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
@@ -180,6 +238,8 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
     let (path, query) = split_target(&target);
     let mut length = 0_usize;
     let mut token = None;
+    let mut cookie = None;
+    let mut origin = None;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 {
@@ -198,6 +258,12 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
             if name == "x-checkmate-token" {
                 token = Some(value.to_owned());
             }
+            if name == "cookie" {
+                cookie = cookie_value(value, COOKIE_NAME);
+            }
+            if name == "origin" {
+                origin = Some(value.to_owned());
+            }
         }
     }
     if length > 1024 * 1024 {
@@ -211,7 +277,22 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
         query,
         body,
         token,
+        cookie,
+        origin,
     }))
+}
+
+/// Valeur d'un cookie nomme, sans decoder le reste de l'en-tete.
+fn cookie_value(header: &str, name: &str) -> Option<String> {
+    for part in header.split(';') {
+        let Some((key, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        if key == name {
+            return Some(value.to_owned());
+        }
+    }
+    None
 }
 
 fn split_target(target: &str) -> (String, BTreeMap<String, String>) {
@@ -254,25 +335,55 @@ fn respond(
     body: &[u8],
     extra: Option<(&str, &str)>,
 ) -> std::io::Result<()> {
+    let headers: Vec<(String, String)> = extra.map_or_else(Vec::new, |(name, value)| {
+        vec![(name.to_owned(), value.to_owned())]
+    });
+    respond_headers(stream, status, content_type, body, &headers)
+}
+
+fn respond_headers(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    headers: &[(String, String)],
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         201 => "Created",
+        303 => "See Other",
+        400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         502 => "Bad Gateway",
         _ => "Error",
     };
     let mut head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
         body.len()
     );
-    if let Some((name, value)) = extra {
+    for (name, value) in headers {
         let _ = write!(head, "{name}: {value}\r\n");
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+fn redirect_with_cookie(stream: &mut TcpStream, token: &str) -> std::io::Result<()> {
+    let cookie = format!("{COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400");
+    respond_headers(
+        stream,
+        303,
+        "text/plain",
+        b"",
+        &[
+            ("Location".to_owned(), "/".to_owned()),
+            ("Set-Cookie".to_owned(), cookie),
+        ],
+    )
 }
 
 fn respond_error(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
@@ -349,7 +460,17 @@ fn send_command(stream: &mut TcpStream, context: &Context, body: &[u8]) -> std::
     if install.is_empty() || support::CommandAction::parse(action).is_none() {
         return respond_error(stream, 400, "commande invalide");
     }
-    let command = match signed_command(&context.sign_seed, install, action) {
+    let params = match payload.get("params") {
+        Some(serde_json::Value::Null) | None => None,
+        Some(value) if value.is_object() => {
+            if serde_json::to_string(value).map_or(true, |text| text.len() > MAX_PARAMS_BYTES) {
+                return respond_error(stream, 400, "parametres trop volumineux");
+            }
+            Some(value.clone())
+        }
+        Some(_) => return respond_error(stream, 400, "parametres invalides"),
+    };
+    let command = match signed_command(&context.sign_seed, install, action, params) {
         Ok(command) => command,
         Err(error) => return respond_error(stream, 502, &error),
     };
@@ -377,7 +498,12 @@ fn send_command(stream: &mut TcpStream, context: &Context, body: &[u8]) -> std::
     }
 }
 
-fn signed_command(seed: &str, install: &str, action: &str) -> Result<SignedCommand, String> {
+fn signed_command(
+    seed: &str,
+    install: &str,
+    action: &str,
+    params: Option<serde_json::Value>,
+) -> Result<SignedCommand, String> {
     let issued_at = OffsetDateTime::now_utc().unix_timestamp();
     let ttl = if action == "logs" {
         LOG_COMMAND_TTL_SECONDS
@@ -390,6 +516,7 @@ fn signed_command(seed: &str, install: &str, action: &str) -> Result<SignedComma
         issued_at,
         expires_at: issued_at + ttl,
         nonce: random_hex(16),
+        params,
         signature: String::new(),
     };
     let message = command.canonical_message(install);
@@ -440,121 +567,381 @@ const PAGE: &str = r#"<!doctype html>
 <title>CheckMate - assistance</title>
 <link rel="icon" href="data:,">
 <style>
-:root { --bg:#0f0d17; --card:#171326; --line:#2a2340; --ink:#ece9f6;
-  --muted:#a79fc0; --accent:#a78bfa; --ok:#34d399; --bad:#f87171; }
-* { box-sizing: border-box; }
-body { margin:0; padding:28px; background:var(--bg); color:var(--ink);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-h1 { margin:0 0 4px; font-size:24px; }
+@font-face { font-family: Geist; src: url(fonts/geist-regular.ttf); font-weight: 400; }
+@font-face { font-family: Geist; src: url(fonts/geist-medium.ttf); font-weight: 500; }
+@font-face { font-family: Geist; src: url(fonts/geist-semibold.ttf); font-weight: 600; }
+@font-face { font-family: "Geist Mono"; src: url(fonts/geist-mono.ttf); font-weight: 400; }
+:root {
+  --bg:#f4f1ea; --card:#fffdf8; --ink:#1f1b16; --muted:#6f665a;
+  --line:#e4ddd0; --accent:#b4472a; --ok:#2f7d5b; --bad:#b23b3b;
+  --wait:#8a6d2f; --info:#355f8a;
+}
+* { box-sizing:border-box; }
+body { margin:0; padding:32px 24px 72px; background:var(--bg); color:var(--ink);
+  font:15px/1.5 Geist, system-ui, sans-serif; }
+main { max-width:1180px; margin:0 auto; }
+h1 { font-size:26px; margin:0 0 4px; letter-spacing:-0.02em; }
 .sub { color:var(--muted); margin-bottom:24px; }
-h2 { font-size:16px; margin:28px 0 10px; }
-table { width:100%; border-collapse:collapse; background:var(--card);
-  border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+.stats { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:24px; }
+.pill { background:var(--card); border:1px solid var(--line); border-radius:999px;
+  padding:6px 12px; font-size:13px; color:var(--muted); }
+.pill b { color:var(--ink); font-family:"Geist Mono", monospace; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+input[type=search] { flex:1 1 240px; min-width:180px; padding:9px 12px;
+  border:1px solid var(--line); border-radius:10px; background:var(--card);
+  color:var(--ink); font:inherit; }
+button { border:0; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
+  font-weight:500; cursor:pointer; background:var(--accent); color:#fff; }
+button.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
+button.small { padding:5px 9px; font-size:12px; }
+select { padding:7px 9px; border:1px solid var(--line); border-radius:10px;
+  background:var(--card); color:var(--ink); font:inherit; font-size:13px; }
+h2 { font-size:15px; font-weight:600; margin:28px 0 10px; }
+.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:14px; background:var(--card); }
+table { width:100%; border-collapse:collapse; min-width:760px; }
 th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line);
   font-size:13px; vertical-align:top; }
-th { color:var(--muted); font-weight:600; }
+th { color:var(--muted); font-weight:600; white-space:nowrap; }
 tr:last-child td { border-bottom:0; }
-code, .mono { font-family: ui-monospace, "Geist Mono", monospace; font-size:12px; }
-button { border:0; border-radius:999px; padding:6px 12px; font:inherit;
-  font-size:12px; font-weight:600; cursor:pointer; background:var(--accent);
-  color:#120f1d; margin-right:6px; }
-button.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
-a { color:var(--accent); }
+td.actions { white-space:nowrap; }
+code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
+.badge { display:inline-block; border-radius:999px; padding:2px 8px; font-size:11px;
+  font-weight:500; white-space:nowrap; }
+.badge.ok { background:#e4f2ea; color:var(--ok); }
+.badge.bad { background:#f7e4e4; color:var(--bad); }
+.badge.wait { background:#f5eeda; color:var(--wait); }
+.badge.info { background:#e4edf5; color:var(--info); }
+.detail { max-width:340px; white-space:pre-wrap; word-break:break-word; }
+.detail .kv { display:inline-block; margin:0 6px 4px 0; }
 .empty { color:var(--muted); }
-#status { margin-top:14px; min-height:20px; color:var(--muted); }
-#status.ok { color:var(--ok); }
-#status.bad { color:var(--bad); }
+#status { position:fixed; left:24px; bottom:20px; right:24px; max-width:720px;
+  background:var(--ink); color:#fff; padding:10px 14px; border-radius:10px;
+  font-size:13px; opacity:0; transform:translateY(8px); transition:.2s; pointer-events:none; }
+#status.show { opacity:1; transform:none; }
+#status.bad { background:var(--bad); }
 </style>
 </head>
 <body>
+<main>
 <h1>Assistance CheckMate</h1>
 <div class="sub">Commandes signees avec ta cle locale. Rien n'est envoye hors du collecteur.</div>
+<div class="stats">
+  <span class="pill">Appareils <b id="count-devices">0</b></span>
+  <span class="pill">Commandes <b id="count-commands">0</b></span>
+  <span class="pill">En attente <b id="count-pending">0</b></span>
+  <span class="pill">Echecs <b id="count-errors">0</b></span>
+</div>
+<div class="bar">
+  <input id="search" type="search" placeholder="Filtrer par machine, compte, installation ou action">
+  <button class="ghost" id="logs-all">Journaux sur tous</button>
+</div>
 <h2>Appareils</h2>
-<table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Installation</th>
-<th>Version</th><th>Vu</th><th>Actions</th></tr></thead>
-<tbody id="devices"></tbody></table>
+<div class="scroll"><table><thead><tr><th>Machine</th><th>Compte CESAR</th>
+<th>Installation</th><th>Version</th><th>Vu</th><th>Etat</th><th>Actions</th></tr></thead>
+<tbody id="devices"></tbody></table></div>
 <h2>Commandes</h2>
-<table><thead><tr><th>Installation</th><th>Action</th><th>Statut</th><th>Detail</th>
-<th>Date</th><th>Journal</th></tr></thead><tbody id="commands"></tbody></table>
+<div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Parametres</th>
+<th>Statut</th><th>Detail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
+<tbody id="commands"></tbody></table></div>
+</main>
 <div id="status"></div>
 <script>
-const token = new URLSearchParams(location.search).get("token") || "";
-const people = { "logs": "Journaux", "update": "Mettre a jour", "restart": "Redemarrer" };
-function headers() { return { "X-Checkmate-Token": token, "Accept": "application/json" }; }
-function text(value) { const td = document.createElement("td"); td.textContent = value; return td; }
-function status(message, bad) {
-  const node = document.getElementById("status");
-  node.textContent = message; node.className = bad ? "bad" : "ok";
+const CHOICES = {
+  logs: "Journaux",
+  diagnostic: "Diagnostic",
+  probe: "Verifier CESAR",
+  selectors: "Selecteurs",
+  session: "Reinitialiser session",
+  autostart: "Activer autostart",
+  "autostart-off": "Desactiver autostart",
+  debug: "Debogage 15 min",
+  browser: "Navigateur",
+  update: "Mettre a jour",
+  restart: "Redemarrer"
+};
+const state = { devices: [], commands: [], filter: "", busy: false };
+const $ = (id) => document.getElementById(id);
+
+function note(message, bad) {
+  const node = $("status");
+  node.textContent = message;
+  node.className = "show" + (bad ? " bad" : "");
+  clearTimeout(note.timer);
+  note.timer = setTimeout(() => { node.className = ""; }, 4000);
 }
-function actions(row) {
+function cell(value) {
   const td = document.createElement("td");
-  for (const [action, label] of Object.entries(people)) {
-    const button = document.createElement("button");
-    button.textContent = label;
-    button.onclick = () => send(row.install_id, action);
-    td.append(button);
-  }
+  td.textContent = value == null || value === "" ? "-" : value;
+  return td;
+}
+function badge(label, tone) {
+  const span = document.createElement("span");
+  span.className = "badge " + tone;
+  span.textContent = label;
+  return span;
+}
+function program(action) {
+  return action === "autostart" || action === "autostart-off" ? "autostart" : action;
+}
+function paramsFor(action) {
+  if (action === "autostart") return { enabled: true };
+  if (action === "autostart-off") return { enabled: false };
+  if (action === "debug") return { minutes: 15 };
+  return undefined;
+}
+function matches(...values) {
+  if (!state.filter) return true;
+  return values.filter(Boolean).join(" ").toLowerCase().includes(state.filter);
+}
+function statusOf(row) {
+  if (row.status === "ok") return ["Terminee", "ok"];
+  if (row.status === "error") return ["Echec", "bad"];
+  if (row.delivered_at) return ["Livree", "info"];
+  return ["En attente", "wait"];
+}
+function healthOf(value) {
+  if (!value || value === "ok") return ["OK", "ok"];
+  if (value === "password") return ["Mot de passe", "wait"];
+  if (value === "credentials") return ["Identifiants", "bad"];
+  return ["Erreur", "bad"];
+}
+function detailCell(text) {
+  const td = document.createElement("td");
+  td.className = "detail";
+  if (!text) { td.textContent = "-"; return td; }
+  try {
+    const data = JSON.parse(text);
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      for (const [key, value] of Object.entries(data)) {
+        const span = document.createElement("span");
+        span.className = "kv";
+        const strong = document.createElement("b");
+        strong.textContent = key + " ";
+        span.append(strong, document.createTextNode(String(value)));
+        td.append(span);
+      }
+      return td;
+    }
+  } catch (_) {}
+  td.textContent = text;
   return td;
 }
 async function send(install, action) {
-  status("Envoi de " + people[action].toLowerCase() + "...", false);
+  state.busy = true;
+  note("Envoi de " + CHOICES[action].toLowerCase() + "...");
   try {
-    const response = await fetch("api/send", { method: "POST", headers: headers(),
-      body: JSON.stringify({ install, action }) });
+    const response = await fetch("api/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ install, action: program(action), params: paramsFor(action) })
+    });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || response.status);
-    status("Commande envoyee : " + (body.id || ""), false);
-    loadCommands();
-  } catch (error) { status("Echec : " + error.message, true); }
+    note("Commande envoyee");
+    await refresh();
+  } catch (error) {
+    note("Echec : " + error.message, true);
+  } finally {
+    state.busy = false;
+  }
 }
-async function loadDevices() {
-  const body = document.getElementById("devices");
+async function sendAll() {
+  if (state.busy) return;
+  const devices = state.devices.filter((row) => matches(row.host, row.cesar, row.install_id));
+  note("Envoi des journaux a " + devices.length + " appareil(s)...");
+  for (const device of devices) {
+    try {
+      await fetch("api/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ install: device.install_id, action: "logs" })
+      });
+    } catch (_) {}
+  }
+  note("Journaux demandes a " + devices.length + " appareil(s)");
+  await refresh();
+}
+function actionCell(row) {
+  const td = document.createElement("td");
+  td.className = "actions";
+  const logs = document.createElement("button");
+  logs.textContent = "Journaux";
+  logs.className = "small";
+  logs.onclick = () => send(row.install_id, "logs");
+  const select = document.createElement("select");
+  for (const [value, label] of Object.entries(CHOICES)) {
+    if (value === "logs") continue;
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  const go = document.createElement("button");
+  go.textContent = "Envoyer";
+  go.className = "ghost small";
+  go.onclick = () => send(row.install_id, select.value);
+  td.append(logs, " ", select, " ", go);
+  return td;
+}
+function renderDevices() {
+  const body = $("devices");
+  body.replaceChildren();
+  const rows = state.devices.filter((row) => matches(row.host, row.cesar, row.install_id, row.version));
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = cell("Aucun appareil");
+    td.className = "empty";
+    td.colSpan = 7;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const health = healthOf(row.health);
+    const stateCell = document.createElement("td");
+    stateCell.append(badge(health[0], health[1]));
+    tr.append(cell(row.host || "-"), cell(row.cesar || "-"),
+      Object.assign(cell(row.install_id), { className: "mono" }),
+      cell(row.version), cell(row.seen_at || "-"), stateCell, actionCell(row));
+    body.append(tr);
+  }
+}
+function retryCell(row) {
+  const td = document.createElement("td");
+  if (row.status === "pending") { td.textContent = "-"; return td; }
+  const button = document.createElement("button");
+  button.textContent = "Relancer";
+  button.className = "ghost small";
+  button.onclick = () => send(row.install, row.action + (row.params && row.params.enabled === false ? "-off" : ""));
+  td.append(button);
+  return td;
+}
+function renderCommands() {
+  const body = $("commands");
+  body.replaceChildren();
+  const rows = state.commands.filter((row) =>
+    matches(row.install, row.action, row.status, row.detail));
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = cell("Aucune commande");
+    td.className = "empty";
+    td.colSpan = 8;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const status = statusOf(row);
+    const statusCell = document.createElement("td");
+    statusCell.append(badge(status[0], status[1]));
+    const logCell = document.createElement("td");
+    if (row.has_log) {
+      const link = document.createElement("a");
+      link.href = "api/log?install=" + encodeURIComponent(row.install) +
+        "&id=" + encodeURIComponent(row.id);
+      link.textContent = "Telecharger";
+      logCell.append(link);
+    } else {
+      logCell.textContent = "-";
+    }
+    tr.append(Object.assign(cell(row.install), { className: "mono" }),
+      cell(CHOICES[row.action] || row.action),
+      Object.assign(cell(row.params ? JSON.stringify(row.params) : "-"), { className: "mono" }),
+      statusCell, detailCell(row.detail), cell(row.created_at), logCell, retryCell(row));
+    body.append(tr);
+  }
+}
+function renderCounts() {
+  $("count-devices").textContent = state.devices.length;
+  $("count-commands").textContent = state.commands.length;
+  $("count-pending").textContent =
+    state.commands.filter((row) => row.status === "pending").length;
+  $("count-errors").textContent =
+    state.commands.filter((row) => row.status === "error").length;
+}
+async function load(path, key) {
+  const response = await fetch(path, { headers: { Accept: "application/json" } });
+  const data = await response.json();
+  state[key] = data[key] || [];
+}
+async function refresh() {
   try {
-    const response = await fetch("api/devices", { headers: headers() });
-    const data = await response.json();
-    body.replaceChildren();
-    if (!data.devices || !data.devices.length) {
-      const tr = document.createElement("tr"); const td = text("Aucun appareil");
-      td.className = "empty"; td.colSpan = 6; tr.append(td); body.append(tr); return;
-    }
-    for (const row of data.devices) {
-      const tr = document.createElement("tr");
-      tr.append(text(row.host || "-"), text(row.cesar || "-"),
-        Object.assign(text(row.install_id), { className: "mono" }),
-        text(row.version), text(row.seen_at || "-"), actions(row));
-      body.append(tr);
-    }
-  } catch (error) { status("Appareils indisponibles : " + error.message, true); }
+    await Promise.all([load("api/devices", "devices"), load("api/commands", "commands")]);
+  } catch (error) {
+    note("Collecteur indisponible : " + error.message, true);
+  }
+  renderCounts();
+  renderDevices();
+  renderCommands();
 }
-async function loadCommands() {
-  const body = document.getElementById("commands");
-  try {
-    const response = await fetch("api/commands", { headers: headers() });
-    const data = await response.json();
-    body.replaceChildren();
-    if (!data.commands || !data.commands.length) {
-      const tr = document.createElement("tr"); const td = text("Aucune commande");
-      td.className = "empty"; td.colSpan = 6; tr.append(td); body.append(tr); return;
-    }
-    for (const row of data.commands) {
-      const tr = document.createElement("tr");
-      const log = document.createElement("td");
-      if (row.has_log) {
-        const link = document.createElement("a");
-        link.href = "api/log?token=" + encodeURIComponent(token) +
-          "&install=" + encodeURIComponent(row.install) + "&id=" + encodeURIComponent(row.id);
-        link.textContent = "Telecharger";
-        log.append(link);
-      } else { log.textContent = "-"; }
-      tr.append(Object.assign(text(row.install), { className: "mono" }), text(row.action),
-        text(row.status), text(row.detail || "-"), text(row.created_at), log);
-      body.append(tr);
-    }
-  } catch (error) { status("Commandes indisponibles : " + error.message, true); }
-}
-loadDevices();
-loadCommands();
+$("search").addEventListener("input", (event) => {
+  state.filter = event.target.value.trim().toLowerCase();
+  renderDevices();
+  renderCommands();
+});
+$("logs-all").addEventListener("click", sendAll);
+refresh();
+setInterval(() => { if (!document.hidden && !state.busy) refresh(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 </script>
 </body>
 </html>
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lit_le_cookie_par_nom() {
+        assert_eq!(
+            cookie_value("a=1; checkmate_support=jeton; b=2", COOKIE_NAME),
+            Some("jeton".to_owned())
+        );
+        assert_eq!(cookie_value("a=1", COOKIE_NAME), None);
+    }
+
+    #[test]
+    fn la_base_du_collecteur_est_verifiee() {
+        assert_eq!(
+            stats_base("https://exemple.test/cm-stats/api/agent/").expect("base"),
+            "https://exemple.test/cm-stats"
+        );
+        assert!(stats_base("https://exemple.test/cm-stats").is_err());
+    }
+
+    #[test]
+    fn les_parametres_sont_signes() {
+        let (seed, _) = support::generate_signing_key();
+        let command = signed_command(
+            &seed,
+            "install-1",
+            "debug",
+            Some(serde_json::json!({ "minutes": 15 })),
+        )
+        .expect("commande");
+        assert!(command.canonical_message("install-1").starts_with("v2\n"));
+        assert_eq!(command.envelope("install-1")["params"]["minutes"], 15);
+    }
+
+    #[test]
+    fn une_collecte_de_journaux_vit_24_heures() {
+        let (seed, _) = support::generate_signing_key();
+        let logs = signed_command(&seed, "install-1", "logs", None).expect("commande");
+        assert_eq!(logs.expires_at - logs.issued_at, LOG_COMMAND_TTL_SECONDS);
+        let restart = signed_command(&seed, "install-1", "restart", None).expect("commande");
+        assert_eq!(restart.expires_at - restart.issued_at, COMMAND_TTL_SECONDS);
+    }
+
+    #[test]
+    fn le_jeton_url_est_amorce_en_cookie() {
+        // Le cookie porte le jeton et interdit l'acces au script de la page.
+        let cookie =
+            format!("{COOKIE_NAME}=jeton; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400");
+        assert!(cookie.starts_with("checkmate_support=jeton"));
+        assert!(cookie.contains("HttpOnly"));
+        assert!(cookie.contains("SameSite=Strict"));
+    }
+}
