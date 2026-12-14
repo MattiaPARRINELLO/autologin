@@ -52,6 +52,8 @@ const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
 const SUPPORT_INTERVAL: Duration = Duration::from_secs(support_channel::POLL_INTERVAL_SECONDS);
 /// Une seule notification d'erreur de surveillance par quart d'heure.
 const ERROR_NOTICE_COOLDOWN_SECONDS: f64 = 900.0;
+/// Une notification de mot de passe expire ne revient pas avant six heures.
+const PASSWORD_NOTICE_COOLDOWN_SECONDS: f64 = 21_600.0;
 
 /// Taches de fond : messages diffuses, assistance et mise a jour automatique.
 struct BackgroundTasks {
@@ -493,20 +495,23 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                     if options.once {
                         return 1;
                     }
-                    if engine::restart_boundary(consecutive_errors) {
+                    let expired = error.0.contains(checkmate_core::login::EXPIRED_PASSWORD);
+                    if engine::restart_boundary(consecutive_errors) && !expired {
                         logger.warn("watcher", "redémarrage de la session après 3 erreurs");
                     }
-                    let attente = if error.0.contains(checkmate_core::login::REFUSED_LOGIN) {
-                        engine::CREDENTIALS_BACKOFF_SECONDS
-                    } else {
-                        engine::error_backoff(consecutive_errors, poll_seconds(&config))
-                    };
+                    let attente =
+                        if error.0.contains(checkmate_core::login::REFUSED_LOGIN) || expired {
+                            engine::CREDENTIALS_BACKOFF_SECONDS
+                        } else {
+                            engine::error_backoff(consecutive_errors, poll_seconds(&config))
+                        };
                     background.sleep_polling(attente, &stop, &config, &mut state, logger);
                     continue;
                 }
             }
         }
         let outcome = session.as_mut().map(|active| active.check(local_date()));
+        let mut password_expired = false;
         match outcome {
             Some(Ok(signal)) => {
                 consecutive_errors = 0;
@@ -580,14 +585,19 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             }
             Some(Err(error)) => {
                 consecutive_errors += 1;
+                password_expired = error.0.contains(checkmate_core::login::EXPIRED_PASSWORD);
                 fail(&mut state, logger, &config, &error.0);
                 // Une page inattendue garde la session : son horodatage de
                 // reconnexion forcee doit survivre aux essais suivants, sinon
-                // chaque nouvel essai relance un login complet.
-                if !error.0.contains(checkmate_core::detection::CALENDAR_ABSENT) {
+                // chaque nouvel essai relance un login complet. Un mot de passe
+                // expire ne se repare pas en se reconnectant : la session reste
+                // ouverte et aucune reconnexion n'est tentee.
+                if !error.0.contains(checkmate_core::detection::CALENDAR_ABSENT)
+                    && !password_expired
+                {
                     session = None;
                 }
-                if engine::restart_boundary(consecutive_errors) {
+                if engine::restart_boundary(consecutive_errors) && !password_expired {
                     logger.warn("watcher", "redémarrage de la session après 3 erreurs");
                 }
             }
@@ -598,6 +608,8 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         }
         let attente = if consecutive_errors == 0 {
             poll_seconds(&config)
+        } else if password_expired {
+            engine::CREDENTIALS_BACKOFF_SECONDS
         } else {
             engine::error_backoff(consecutive_errors, poll_seconds(&config))
         };
@@ -924,14 +936,30 @@ fn fail(state: &mut StateStore, logger: &Logger, config: &Config, message: &str)
     record_error(state, message);
     logger.error("watcher", message);
     let instant = now();
-    if !error_notice_due(state, instant) {
+    let expired = message.contains(checkmate_core::login::EXPIRED_PASSWORD);
+    let due = if expired {
+        password_notice_due(state, instant)
+    } else {
+        error_notice_due(state, instant)
+    };
+    if !due {
         return;
     }
-    let outcome = notify(config, "Surveillance CESAR", message, NoticeUrgency::Normal);
+    let (title, urgency) = if expired {
+        ("Mot de passe CESAR expiré", NoticeUrgency::Critical)
+    } else {
+        ("Surveillance CESAR", NoticeUrgency::Normal)
+    };
+    let outcome = notify(config, title, message, urgency);
     if !notice_delivered(&outcome) {
         return;
     }
-    let _ = state.set_meta("last_error_notice_at", instant.to_string());
+    let key = if expired {
+        "last_password_notice_at"
+    } else {
+        "last_error_notice_at"
+    };
+    let _ = state.set_meta(key, instant.to_string());
     let _ = state.set_meta("error_notice_active", "1");
 }
 
@@ -954,8 +982,21 @@ fn error_notice_due(state: &StateStore, instant: f64) -> bool {
         .is_none_or(|sent| instant - sent >= ERROR_NOTICE_COOLDOWN_SECONDS)
 }
 
+/// Vrai quand la notification de mot de passe expire est due.
+///
+/// Un mot de passe expire ne se repare pas tout seul : inutile de rappeler
+/// toutes les quinze minutes une consigne que l'utilisateur doit appliquer.
+fn password_notice_due(state: &StateStore, instant: f64) -> bool {
+    state
+        .meta("last_password_notice_at")
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_none_or(|sent| instant - sent >= PASSWORD_NOTICE_COOLDOWN_SECONDS)
+}
+
 fn record_error(state: &mut StateStore, message: &str) {
-    let kind = if message.contains(checkmate_core::login::REFUSED_LOGIN) {
+    let kind = if message.contains(checkmate_core::login::EXPIRED_PASSWORD) {
+        "password"
+    } else if message.contains(checkmate_core::login::REFUSED_LOGIN) {
         "credentials"
     } else {
         "watcher"
