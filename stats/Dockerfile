@@ -5,7 +5,8 @@ COPY collector.py /app/collector.py
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    CHECKMATE_STATS_DB=/data/stats.sqlite3
+    CHECKMATE_STATS_DB=/data/stats.sqlite3 \
+    CHECKMATE_AGENT_LOGS=/data/logs
 
 RUN useradd --uid 10001 --create-home stats \
     && mkdir -p /data \
