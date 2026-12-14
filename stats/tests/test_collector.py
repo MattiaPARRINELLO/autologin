@@ -544,6 +544,15 @@ class HttpTests(unittest.TestCase):
         path = f"/api/agent/logs?install={install}&id={command_id}"
         return self._agent_post(path, body, headers)
 
+    def test_log_storage_failure_is_reported(self) -> None:
+        self.enqueue(signed_command())
+        blocker = Path(self.tmp.name) / "pas-un-dossier"
+        blocker.write_text("x", encoding="utf-8")
+        self.server.RequestHandlerClass.log_dir = blocker
+        status, body = self.upload(b"journal")
+        self.assertEqual(status, 500)
+        self.assertEqual(body["error"], "log_storage_unavailable")
+
     def test_log_upload_is_bounded_and_downloadable(self) -> None:
         self.enqueue(signed_command())
         status, _ = self.upload(b"journal", install="e" * 32)

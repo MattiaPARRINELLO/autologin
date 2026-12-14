@@ -1028,7 +1028,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self.store.owns_command(install, command_id):
             self._reject(404, "not_found")
             return
-        path = self._write_log(command_id, install, body)
+        try:
+            path = self._write_log(command_id, install, body)
+        except OSError as error:
+            logger.error("stockage des journaux impossible : %s", error)
+            self._reject(500, "log_storage_unavailable")
+            return
         if not self.store.set_command_log(install, command_id, str(path)):
             self._reject(404, "not_found")
             return
