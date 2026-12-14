@@ -72,6 +72,20 @@ pub enum CommandAction {
     Update,
     /// Demander l'arret propre du moteur.
     Restart,
+    /// Renvoyer un diagnostic court, sans archive.
+    Diagnostic,
+    /// Interroger CESAR et verifier le calendrier et l'emargement.
+    Probe,
+    /// Recharger les selecteurs CESAR distants dans le cache.
+    Selectors,
+    /// Effacer la session CESAR pour forcer une reconnexion.
+    Session,
+    /// Activer ou desactiver le demarrage automatique.
+    Autostart,
+    /// Activer le journal de debogage pendant quelques minutes.
+    Debug,
+    /// Verifier ou installer le Chromium epingle.
+    Browser,
 }
 
 impl CommandAction {
@@ -82,6 +96,13 @@ impl CommandAction {
             Self::Logs => "logs",
             Self::Update => "update",
             Self::Restart => "restart",
+            Self::Diagnostic => "diagnostic",
+            Self::Probe => "probe",
+            Self::Selectors => "selectors",
+            Self::Session => "session",
+            Self::Autostart => "autostart",
+            Self::Debug => "debug",
+            Self::Browser => "browser",
         }
     }
 
@@ -92,6 +113,13 @@ impl CommandAction {
             "logs" => Some(Self::Logs),
             "update" => Some(Self::Update),
             "restart" => Some(Self::Restart),
+            "diagnostic" => Some(Self::Diagnostic),
+            "probe" => Some(Self::Probe),
+            "selectors" => Some(Self::Selectors),
+            "session" => Some(Self::Session),
+            "autostart" => Some(Self::Autostart),
+            "debug" => Some(Self::Debug),
+            "browser" => Some(Self::Browser),
             _ => None,
         }
     }
@@ -112,6 +140,9 @@ pub struct SignedCommand {
     #[serde(deserialize_with = "deserialize_timestamp")]
     pub expires_at: i64,
     pub nonce: String,
+    /// Parametres structures de l'action, signes avec le reste.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<serde_json::Value>,
     pub signature: String,
 }
 
@@ -122,15 +153,21 @@ impl SignedCommand {
     }
 
     /// Message canonique UTF-8 signe par le serveur.
+    ///
+    /// Une commande sans parametres garde le format `v1`, donc reste valide
+    /// pour un client plus ancien. Des parametres passent en `v2` : un client
+    /// qui ne les comprend pas refuse la signature au lieu d'executer une
+    /// action partiellement interpretee.
     #[must_use]
     pub fn canonical_message(&self, install: &str) -> String {
-        canonical_message(
+        canonical_message_with_params(
             install,
             &self.id,
             &self.action,
             self.issued_at,
             self.expires_at,
             &self.nonce,
+            self.params.as_ref(),
         )
     }
 
@@ -140,7 +177,7 @@ impl SignedCommand {
     /// partie du message signe mais pas de la reponse qui la livre.
     #[must_use]
     pub fn envelope(&self, install: &str) -> serde_json::Value {
-        serde_json::json!({
+        let mut envelope = serde_json::json!({
             "install": install,
             "id": self.id,
             "action": self.action,
@@ -148,7 +185,11 @@ impl SignedCommand {
             "expiresAt": self.expires_at,
             "nonce": self.nonce,
             "signature": self.signature,
-        })
+        });
+        if let (Some(params), Some(object)) = (self.params.as_ref(), envelope.as_object_mut()) {
+            object.insert("params".to_owned(), params.clone());
+        }
+        envelope
     }
 }
 
@@ -196,6 +237,31 @@ pub fn canonical_message(
     nonce: &str,
 ) -> String {
     format!("{CANONICAL_PREFIX}\n{install}\n{id}\n{action}\n{issued_at}\n{expires_at}\n{nonce}")
+}
+
+/// Message canonique avec parametres.
+///
+/// Sans parametre utile (absent ou objet vide), le format reste `v1`. Sinon le
+/// message passe en `v2` et se termine par le JSON compact des parametres :
+/// `serde_json` trie les cles, donc la representation est stable.
+#[must_use]
+pub fn canonical_message_with_params(
+    install: &str,
+    id: &str,
+    action: &str,
+    issued_at: i64,
+    expires_at: i64,
+    nonce: &str,
+    params: Option<&serde_json::Value>,
+) -> String {
+    let empty = params.is_none_or(|value| value.as_object().is_some_and(serde_json::Map::is_empty));
+    if empty {
+        return canonical_message(install, id, action, issued_at, expires_at, nonce);
+    }
+    let encoded = params
+        .and_then(|value| serde_json::to_string(value).ok())
+        .unwrap_or_else(|| "null".to_owned());
+    format!("v2\n{install}\n{id}\n{action}\n{issued_at}\n{expires_at}\n{nonce}\n{encoded}")
 }
 
 /// Erreur du canal d'assistance.
@@ -541,6 +607,7 @@ mod tests {
             issued_at: issued,
             expires_at: expires,
             nonce: "abcdef".to_owned(),
+            params: None,
             signature: String::new(),
         }
     }
@@ -567,6 +634,55 @@ mod tests {
             message,
             format!("v1\ninstall-1\ncmd-1\nlogs\n{issued}\n{expires}\nnonce-1")
         );
+    }
+
+    #[test]
+    fn les_parametres_entrent_dans_le_message_signe() {
+        let issued = at("2026-01-01T09:00:00Z");
+        let expires = at("2026-01-01T11:00:00Z");
+        let params = serde_json::json!({"minutes": 15});
+        let message = canonical_message_with_params(
+            "install-1",
+            "cmd-1",
+            "debug",
+            issued,
+            expires,
+            "nonce-1",
+            Some(&params),
+        );
+        assert_eq!(
+            message,
+            format!(
+                "v2\ninstall-1\ncmd-1\ndebug\n{issued}\n{expires}\nnonce-1\n{{\"minutes\":15}}"
+            )
+        );
+        assert_eq!(
+            canonical_message_with_params(
+                "install-1",
+                "cmd-1",
+                "logs",
+                issued,
+                expires,
+                "nonce-1",
+                Some(&serde_json::json!({})),
+            ),
+            canonical_message("install-1", "cmd-1", "logs", issued, expires, "nonce-1")
+        );
+    }
+
+    #[test]
+    fn l_enveloppe_porte_les_parametres() {
+        let mut signed_command = command(
+            "cmd-1",
+            "debug",
+            at("2026-01-01T09:00:00Z"),
+            at("2026-01-01T11:00:00Z"),
+        );
+        signed_command.params = Some(serde_json::json!({"minutes": 15}));
+        signed(&mut signed_command, &generate_signing_key().0);
+        let payload = signed_command.envelope("install-1");
+        assert_eq!(payload["params"]["minutes"], 15);
+        assert_eq!(payload["action"], "debug");
     }
 
     #[test]
