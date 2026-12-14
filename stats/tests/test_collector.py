@@ -98,6 +98,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(devices[0]["host"], "PC-DE-MATTIA")
         self.assertEqual(devices[0]["cesar"], "mattia")
 
+    def test_devices_keep_the_last_health(self) -> None:
+        self.store.record("a" * 32, "install", "1.1.3", "windows", health="ok")
+        self.store.record("a" * 32, "health", "1.1.3", "windows", health="password")
+        self.store.record("a" * 32, "signature", "1.1.3", "windows")
+        devices = self.store.devices()
+        self.assertEqual(devices[0]["health"], "password")
+
     def test_checkin_identifie_sans_compter(self) -> None:
         self.store.record(
             "a" * 32, "checkin", "1.1.1", "windows", "PC-DE-MATTIA", "mattia"
@@ -330,6 +337,15 @@ class HttpTests(unittest.TestCase):
             data = json.loads(response.read())
         self.assertEqual(data["devices"][0]["host"], "PC-DE-MATTIA")
         self.assertEqual(data["devices"][0]["cesar"], "mattia")
+
+    def test_health_event_is_accepted(self) -> None:
+        status, _ = self.post(self.event(event="health", health="password"))
+        self.assertEqual(status, 202)
+        self.assertEqual(self.store.devices()[0]["health"], "password")
+
+    def test_bad_health_is_dropped(self) -> None:
+        self.post(self.event(health="<script>"))
+        self.assertIsNone(self.store.devices()[0]["health"])
 
     def test_bad_identity_is_dropped(self) -> None:
         self.post(self.event(host="<script>"))

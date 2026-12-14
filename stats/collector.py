@@ -52,8 +52,9 @@ from urllib.parse import parse_qs, urlparse
 
 logger = logging.getLogger("checkmate-stats")
 
-EVENTS = {"install", "signature", "checkin"}
+EVENTS = {"install", "signature", "checkin", "health"}
 PLATFORMS = {"windows", "linux", "macos", "other"}
+HEALTH = {"ok", "password", "credentials", "error"}
 INSTALL_RE = re.compile(r"^[0-9a-f]{8,64}$")
 VERSION_RE = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
 IDENTITY_RE = re.compile(r"^[0-9A-Za-z._@\\-]{1,64}$")
@@ -96,7 +97,8 @@ CREATE TABLE IF NOT EXISTS events (
     version TEXT NOT NULL,
     os TEXT NOT NULL,
     day TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    health TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_install
     ON events(install_id) WHERE name = 'install';
@@ -128,8 +130,8 @@ CREATE INDEX IF NOT EXISTS commands_by_install ON commands(install_id);
 
 INSERT_EVENT = (
     "INSERT OR IGNORE INTO events "
-    "(install_id, name, version, os, day, created_at, host, cesar) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    "(install_id, name, version, os, day, created_at, host, cesar, health) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 SQL_INSTALLS = "SELECT COUNT(DISTINCT install_id) FROM events WHERE name = 'install'"
 SQL_SIGNATURES = "SELECT COUNT(*) FROM events WHERE name = 'signature'"
@@ -201,7 +203,7 @@ class Store:
                 row[1]
                 for row in connection.execute("PRAGMA table_info(events)").fetchall()
             }
-            for column in ("host", "cesar"):
+            for column in ("host", "cesar", "health"):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT")
             command_columns = {
@@ -220,7 +222,16 @@ class Store:
         return connection
 
     def record(
-        self, install_id, name, version, os_name, host=None, cesar=None, *, day=None
+        self,
+        install_id,
+        name,
+        version,
+        os_name,
+        host=None,
+        cesar=None,
+        health=None,
+        *,
+        day=None,
     ) -> bool:
         current_day = day or datetime.now(UTC).date().isoformat()
         created_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -233,6 +244,7 @@ class Store:
             created_at,
             host,
             cesar,
+            health,
         )
         with self._connect() as connection:
             cursor = connection.execute(INSERT_EVENT, values)
@@ -297,7 +309,9 @@ class Store:
                 "(SELECT h.host FROM events h WHERE h.install_id = e.install_id "
                 "AND h.host IS NOT NULL ORDER BY h.id DESC LIMIT 1) AS host, "
                 "(SELECT c.cesar FROM events c WHERE c.install_id = e.install_id "
-                "AND c.cesar IS NOT NULL ORDER BY c.id DESC LIMIT 1) AS cesar "
+                "AND c.cesar IS NOT NULL ORDER BY c.id DESC LIMIT 1) AS cesar, "
+                "(SELECT h.health FROM events h WHERE h.install_id = e.install_id "
+                "AND h.health IS NOT NULL ORDER BY h.id DESC LIMIT 1) AS health "
                 "FROM events e WHERE e.id IN "
                 "(SELECT MAX(id) FROM events GROUP BY install_id) "
                 "ORDER BY seen_at DESC LIMIT ?",
@@ -502,7 +516,16 @@ def _event_fields(payload: dict) -> tuple:
         str(payload.get("os", "")),
         _identity(payload.get("host")),
         _identity(payload.get("cesar")),
+        _health(payload.get("health")),
     )
+
+
+def _health(value) -> str | None:
+    """Etat de sante connu, ou None si le client n'en envoie pas."""
+    if value is None:
+        return None
+    text = str(value)
+    return text if text in HEALTH else None
 
 
 def _identity(value) -> str | None:
@@ -1088,7 +1111,8 @@ DASHBOARD_HTML = """<!doctype html>
 
   <section>
     <h2>Appareils</h2>
-    <table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Installation</th>
+    <table><thead><tr><th>Machine</th><th>Compte CESAR</th><th>Etat</th>
+    <th>Installation</th>
     <th>Version</th>
     <th>Systeme</th><th>Vu</th></tr></thead><tbody id="devices"></tbody></table>
   </section>
@@ -1136,19 +1160,28 @@ function table(id, rows, key) {
     tr.append(a, b); body.append(tr);
   }
 }
+function healthLabel(value) {
+  switch (value) {
+    case "password": return "Mot de passe expire";
+    case "credentials": return "Identifiants refuses";
+    case "error": return "Erreur";
+    case "ok": return "OK";
+    default: return "-";
+  }
+}
 function devices(rows) {
   const body = document.getElementById("devices");
   body.replaceChildren();
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 6; td.className = "empty"; td.textContent = "Aucun appareil";
+    td.colSpan = 7; td.className = "empty"; td.textContent = "Aucun appareil";
     tr.append(td); body.append(tr); return;
   }
   for (const row of rows) {
     const tr = document.createElement("tr");
-    const cells = [row.host || "-", row.cesar || "-", row.install_id,
-      row.version, row.os, row.seen_at];
+    const cells = [row.host || "-", row.cesar || "-", healthLabel(row.health),
+      row.install_id, row.version, row.os, row.seen_at];
     for (const value of cells) {
       const td = document.createElement("td"); td.textContent = value; tr.append(td);
     }

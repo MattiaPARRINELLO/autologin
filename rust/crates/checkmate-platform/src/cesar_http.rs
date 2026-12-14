@@ -65,6 +65,9 @@ pub struct Fetched {
 
 impl Fetched {
     fn check(&self) -> Result<(), TransportError> {
+        if login::is_password_expiry_path(path_of(&self.url)) {
+            return Err(TransportError(login::EXPIRED_PASSWORD.to_owned()));
+        }
         login::classify_response(self.status, &self.body, self.retry_after.as_deref())
             .map_err(TransportError)
     }
@@ -562,6 +565,24 @@ mod tests {
             page_context(detection::CALENDAR_ABSENT, &fetched),
             format!("{} (HTTP 200, /x, 3 octets)", detection::CALENDAR_ABSENT)
         );
+    }
+
+    #[test]
+    fn refuse_la_page_de_mot_de_passe_expire() {
+        let fetched = Fetched {
+            status: 200,
+            body: "abc".to_owned(),
+            url: "https://a.fr/expiration-mot-de-passe".to_owned(),
+            retry_after: None,
+        };
+        assert_eq!(
+            fetched.check().unwrap_err().0,
+            checkmate_core::login::EXPIRED_PASSWORD
+        );
+        assert!(!forced_login_due(
+            checkmate_core::login::EXPIRED_PASSWORD,
+            None
+        ));
     }
 
     #[test]

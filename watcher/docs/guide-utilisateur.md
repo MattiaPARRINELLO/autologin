@@ -450,8 +450,9 @@ rm -rf ~/.config/checkmate-watcher
 CheckMate compte les installations et les signatures avec un identifiant
 aléatoire, et envoie le nom de l'ordinateur et le compte CESAR configuré pour
 permettre l'assistance à distance. Il signale aussi la machine au premier
-démarrage d'une nouvelle version, sans attendre une signature. Pour couper ces
-envois :
+démarrage d'une nouvelle version et les changements d'état de la surveillance
+(mot de passe expiré, identifiants refusés, erreur, retour à la normale), sans
+attendre une signature. Pour couper ces envois :
 
 ```toml
 [analytics]

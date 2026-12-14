@@ -67,6 +67,12 @@ pub fn is_cvec_path(path: &str) -> bool {
     path.contains(CVEC_PATH)
 }
 
+/// Le chemin est la page qui impose un nouveau mot de passe.
+#[must_use]
+pub fn is_password_expiry_path(path: &str) -> bool {
+    path.trim_end_matches('/') == PASSWORD_EXPIRY_PATH
+}
+
 /// Refuse une reponse qui empeche une detection fiable.
 ///
 /// Rend le message d'erreur de transport, identique a `_raise_for_status`.
@@ -102,6 +108,14 @@ pub const REFUSED_LOGIN: &str = "identifiants CESAR refuses par le transport HTT
 pub const BLOCKED_CVEC: &str = "impossible de terminer l'étape CVEC";
 /// Message quand le tableau de bord renvoie encore la connexion.
 pub const EXPIRED_SESSION: &str = "session HTTP CESAR expiree";
+/// Page imposee par CESAR quand le mot de passe doit etre change.
+pub const PASSWORD_EXPIRY_PATH: &str = "/expiration-mot-de-passe";
+/// Message quand CESAR impose un changement de mot de passe.
+///
+/// Le message dit quoi faire : sans cela l'utilisateur ne voit qu'une erreur
+/// de calendrier absente qui ne se resout jamais toute seule.
+pub const EXPIRED_PASSWORD: &str =
+    "mot de passe CESAR expiré, à changer dans le navigateur puis relancer CheckMate";
 
 #[cfg(test)]
 mod tests {
@@ -130,6 +144,10 @@ mod tests {
         assert!(!is_login_path("/connexions", "/connexion"));
         assert!(is_cvec_path("/upload/cvec?step=1"));
         assert!(!is_cvec_path("/"));
+        assert!(is_password_expiry_path("/expiration-mot-de-passe"));
+        assert!(is_password_expiry_path("/expiration-mot-de-passe/"));
+        assert!(!is_password_expiry_path("/"));
+        assert!(!is_password_expiry_path("/expiration-mot-de-passe-x"));
     }
 
     #[test]
