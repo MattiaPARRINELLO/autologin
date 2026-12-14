@@ -340,6 +340,8 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     }
     if !options.dry_run {
         analytics_io::record_startup(&config, &mut state);
+        // Une mise a jour d'assistance n'est confirmee qu'apres le redemarrage.
+        support_channel::confirm_pending_update(&mut state, checkmate_core::VERSION);
     }
     // Un demarrage effectif annule l'arret explicite precedent.
     crate::clear_user_stop();
