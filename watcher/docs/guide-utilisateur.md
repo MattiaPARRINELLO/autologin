@@ -466,9 +466,23 @@ ou lance l'application avec `CHECKMATE_ANALYTICS=0`. Voir la
 
 L'éditeur peut récupérer les journaux d'une installation et forcer une mise à
 jour ou un redémarrage, sans action de ta part. Le canal est actif par défaut et
-interroge le tableau de bord toutes les 60 s. Chaque commande est signée et
-vérifiée localement ; seuls les journaux, la mise à jour et le redémarrage sont
-possibles. Les journaux sont chiffrés avant l'envoi.
+garde une interrogation ouverte : une commande arrive en quelques secondes.
+Chaque commande est signée et vérifiée localement. Les actions possibles sont :
+
+- récupérer les journaux, chiffrés avant l'envoi et valables 24 h pour qu'une
+  machine éteinte puisse les déposer à son redémarrage ;
+- envoyer un diagnostic court (version, état, dernière erreur, prochaine
+  fenêtre, navigateur) sans archive ;
+- vérifier CESAR une fois et signaler si un émargement est ouvert ;
+- recharger les sélecteurs CESAR ou effacer la session pour forcer une
+  reconnexion ;
+- activer ou désactiver le démarrage automatique, activer le journal de
+  débogage quelques minutes, vérifier ou installer le navigateur intégré ;
+- mettre à jour, revenir à une version antérieure ou redémarrer.
+
+Une commande exécutée est signalée au tableau de bord ; si le réseau tombe, le
+résultat est rejoué au cycle suivant. Aucune commande n'accède à tes fichiers ni
+à un shell.
 
 Pour le couper :
 
@@ -480,9 +494,10 @@ enabled = false
 En ligne de commande, `checkmate support keygen` crée les clés de l'éditeur,
 `checkmate support send` enfile une commande signée,
 `checkmate support decrypt <fichier>` relit une archive de journaux, et
-`checkmate support ui` ouvre une petite page locale sur `127.0.0.1` qui liste
-les appareils, envoie les trois commandes et télécharge les journaux déjà
-déchiffrés.
+`checkmate support ui` ouvre une page locale sur `127.0.0.1` qui liste les
+appareils, recherche et relance une commande, envoie les journaux à plusieurs
+machines, et télécharge les journaux déjà déchiffrés. Le jeton d'accès est
+déposé en cookie `HttpOnly` au premier chargement.
 
 ## Limites
 

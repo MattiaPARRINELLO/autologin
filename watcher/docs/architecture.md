@@ -268,35 +268,56 @@ L'unité systemd utilisateur garde le nom `checkmate-watcher.service` et lance
 
 ## Assistance à distance
 
-Le moteur interroge `GET <endpoint>/commands?install=<id>&version=<v>` au
-démarrage puis toutes les 60 s, dans les mêmes tâches de fond que la diffusion.
-Une interrogation simultanée est empêchée par un verrou.
+Un fil dédié garde une interrogation `GET <endpoint>/commands?install=<id>&version=<v>&wait=45`
+ouverte, dans les mêmes tâches de fond que la diffusion. Le collecteur répond
+dès qu'une commande existe ; une panne réseau retombe sur un nouvel essai après
+15 s. Les commandes reçues passent par un canal mémoire vers la boucle
+principale, qui seule écrit `state.json` : une commande n'attend jamais la fin
+d'une signature et une signature n'attend jamais le réseau de l'assistance.
 
 - Le message signé est `v1\n<install>\n<id>\n<action>\n<issuedAt>\n<expiresAt>\n<nonce>`,
   avec `issuedAt` et `expiresAt` en entiers Unix (secondes), vérifié en ML-DSA-65
-  (FIPS 204). Les clés publiques de signature et de chiffrement des journaux sont
-  embarquées à la compilation et surchargeables par
-  `CHECKMATE_SUPPORT_SIGN_PUBKEY` et `CHECKMATE_SUPPORT_LOG_PUBKEY` ; sans clé,
-  aucune commande n'est acceptée.
-- Seules les actions `logs`, `update` et `restart` existent. Une commande de plus
-  de 24 h, expirée ou émise loin dans le futur est ignorée, et un identifiant
-  déjà traité n'est pas rejoué.
+  (FIPS 204). Des paramètres ajoutent une ligne et passent le message en
+  `v2\n…\n<nonce>\n<json>` : un client ancien refuse alors la signature au lieu
+  d'exécuter une action partiellement interprétée. Les clés publiques de
+  signature et de chiffrement des journaux sont embarquées à la compilation et
+  surchargeables par `CHECKMATE_SUPPORT_SIGN_PUBKEY` et
+  `CHECKMATE_SUPPORT_LOG_PUBKEY` ; sans clé, aucune commande n'est acceptée.
+- Les actions sont `logs`, `update` (avec `params.version` optionnel pour un
+  retour arrière), `restart`, `diagnostic`, `probe`, `selectors`, `session`,
+  `autostart` (`params.enabled`), `debug` (`params.minutes`, 1 à 120) et
+  `browser`. Une commande de plus de 24 h, expirée ou émise loin dans le futur
+  est ignorée, et un identifiant déjà traité n'est pas rejoué.
 - `logs` reprend l'archive de support existante, la chiffre en ML-KEM-768
   (FIPS 203) puis AES-256-GCM dans l'enveloppe `CKME1`, la dépose sur
   `POST <endpoint>/logs` (10 Mio maximum, délai de dépôt dédié) et publie
   `POST <endpoint>/result`.
-- `update` lance `checkmate update now --yes --automatic`. `restart` écrit
+- Toute commande produit un résultat mis en file dans `support.pending_results`.
+  Le résultat est rejoué à chaque cycle jusqu'à un 2xx ou un 4xx : un POST perdu
+  ne laisse plus une commande « sans résultat » au tableau de bord.
+- `update` lance `checkmate update now --yes`, ou `checkmate update install
+  <version> --yes` quand `params.version` est fourni. `restart` écrit
   `stop_requested`, puis un veilleur attend la fin du moteur et le relance, y
   compris sous Windows.
+- `diagnostic` assemble un JSON court depuis l'instantané du tableau de bord.
+  `probe` ouvre une session CESAR et lit le calendrier. `selectors` recharge le
+  cache distant, `session` efface le fichier de cookies, `autostart` active ou
+  désactive l'unité, `debug` change le niveau du journal à chaud, `browser`
+  vérifie ou installe le Chromium épinglé.
 - `checkmate support keygen` écrit `sign.key` et `log.key` en `0600` dans
   `~/.config/checkmate-support` et affiche les clés publiques. `support send`
-  signe et enfile une commande avec l'authentification du tableau de bord
-  (`CHECKMATE_SUPPORT_USER`, `CHECKMATE_SUPPORT_PASSWORD`, ou `--user` et
-  `--password-file`). `support decrypt <fichier>` déchiffre une archive de journaux.
-- `checkmate support ui` sert une page locale sur `127.0.0.1` (port aléatoire,
-  jeton dans l'URL, `X-Checkmate-Token` exigé) qui relaie les appareils, signe
-  les trois commandes et déchiffre les journaux à la volée. La clé privée ne
-  quitte pas la machine et le serveur n'écoute que sur la boucle locale.
+  signe et enfile une commande (`--params` pour les paramètres) avec
+  l'authentification du tableau de bord (`CHECKMATE_SUPPORT_USER`,
+  `CHECKMATE_SUPPORT_PASSWORD`, ou `--user` et `--password-file`).
+  `support decrypt <fichier>` déchiffre une archive de journaux.
+- `checkmate support ui` sert une page locale sur `127.0.0.1` (port aléatoire).
+  Le jeton de l'URL d'amorçage devient un cookie `HttpOnly`, `SameSite=Strict`,
+  puis disparaît de l'adresse ; `X-Checkmate-Token` reste accepté. La page
+  utilise Geist embarqué, rafraîchit toutes les 5 s, filtre, relance une
+  commande, envoie les journaux à tous les appareils visibles, distingue
+  « en attente », « livrée », « terminée » et « échec », et déchiffre les
+  journaux à la volée. La clé privée ne quitte pas la machine et le serveur
+  n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 

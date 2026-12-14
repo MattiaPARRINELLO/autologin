@@ -26,10 +26,15 @@ Le compteur ne stocke ni adresse IP, ni mot de passe, ni le tracé de la
 signature, ni le planning. Ces données servent à compter les installations et
 les signatures, et à retrouver un appareil pour l'assistance.
 
-L'assistance à distance permet à l'éditeur d'envoyer trois demandes à une
-installation, jamais plus : récupérer ses journaux, forcer une mise à jour,
-redémarrer le moteur. Aucun accès aux fichiers, aucun shell. Elle est active par
-défaut et se désactive dans `config.toml` :
+L'assistance à distance permet à l'éditeur d'envoyer des demandes signées à une
+installation : récupérer ses journaux, forcer une mise à jour (éventuellement
+vers une version précise), redémarrer le moteur, renvoyer un diagnostic court,
+vérifier CESAR, recharger les sélecteurs, effacer la session, activer ou
+désactiver le démarrage automatique, activer le journal de débogage quelques
+minutes, ou vérifier le navigateur intégré. Aucun accès aux fichiers, aucun
+shell, aucune capture d'écran. Le diagnostic ne contient ni identifiant, ni mot
+de passe, ni tracé de signature. Elle est active par défaut et se désactive dans
+`config.toml` :
 
 ```toml
 [support]

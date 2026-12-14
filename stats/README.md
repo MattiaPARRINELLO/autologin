@@ -52,18 +52,20 @@ fichier cite plus haut) :
 ## Canal d'assistance
 
 - `POST /api/agent/commands` : enfile une commande deja signee
-  `{"install", "id", "action", "issuedAt", "expiresAt", "nonce", "signature"}`
+  `{"install", "id", "action", "issuedAt", "expiresAt", "nonce", "params", "signature"}`
   (authentification basique). Installation en hexadecimal de 8 a 64 caracteres,
-  action `logs`, `update` ou `restart`, horodatages en secondes Unix, duree de
-  vie entre 1 seconde et 24 h, nonce et signature en hexadecimal, identifiant
-  unique.
-- `GET /api/agent/commands?install=<id>&version=<v>` : public, limite par
-  installation et par IP (600 requetes par heure chacun, le sondage dure 60 s).
+  action `logs`, `update`, `restart`, `diagnostic`, `probe`, `selectors`,
+  `session`, `autostart`, `debug` ou `browser`, horodatages en secondes Unix,
+  duree de vie entre 1 seconde et 24 h, `params` objet JSON de 2 Kio au plus,
+  nonce et signature en hexadecimal, identifiant unique.
+- `GET /api/agent/commands?install=<id>&version=<v>&wait=<s>` : public, limite
+  par installation et par IP (600 requetes par heure chacun). `wait` garde la
+  requete ouverte jusqu'a 50 s et rend des qu'une commande est disponible.
   Renvoie les commandes non delivrees et non expirees
-  `{"id", "action", "issuedAt", "expiresAt", "nonce", "signature"}`, puis les
-  marque delivrees. Une reponse perdue remet la commande a livrer, et une
-  commande sans resultat est livree de nouveau apres 10 minutes, au plus trois
-  fois, puis close en erreur si aucun resultat n'arrive.
+  `{"id", "action", "issuedAt", "expiresAt", "nonce", "params", "signature"}`,
+  puis les marque delivrees. Une reponse perdue remet la commande a livrer, et
+  une commande sans resultat est livree de nouveau apres 10 minutes, au plus
+  trois fois, puis close en erreur si aucun resultat n'arrive.
 - `POST /api/agent/result` : public et limite par IP, corps
   `{"install", "id", "status", "detail"}` avec `status` valant `ok` ou `error`.
   La commande doit appartenir a l'installation.
