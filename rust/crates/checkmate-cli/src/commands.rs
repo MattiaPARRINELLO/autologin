@@ -432,7 +432,7 @@ fn support_assist_command(args: &[String]) -> i32 {
             eprintln!("usage : checkmate support keygen|send|decrypt|ui");
             eprintln!("  keygen [--force]");
             eprintln!(
-                "  send --install <id> --action logs|update|restart [--ttl 1h|24h] [--user <u>] [--password-file <f>] [--endpoint <url>]"
+                "  send --install <id> --action <action> [--params <json>] [--ttl 1h|24h] [--user <u>] [--password-file <f>] [--endpoint <url>]"
             );
             eprintln!("  decrypt <fichier> [--key <fichier>] [--output <fichier>]");
             eprintln!("  ui [--user <u>] [--password-file <f>] [--endpoint <url>]");
@@ -482,7 +482,9 @@ fn support_send(args: &[String]) -> i32 {
         return 2;
     };
     let Some(action) = argument(args, "--action") else {
-        eprintln!("--action est obligatoire (logs, update ou restart)");
+        eprintln!(
+            "--action est obligatoire (logs, update, restart, diagnostic, probe, selectors, session, autostart, debug, browser)"
+        );
         return 2;
     };
     if support_core::CommandAction::parse(&action).is_none() {
@@ -509,6 +511,20 @@ fn support_send(args: &[String]) -> i32 {
             ));
         }
     };
+    let params = match argument(args, "--params") {
+        None => None,
+        Some(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(value) if value.is_object() => Some(value),
+            Ok(_) => {
+                eprintln!("--params doit etre un objet JSON");
+                return 2;
+            }
+            Err(error) => {
+                eprintln!("--params illisible : {error}");
+                return 2;
+            }
+        },
+    };
     let now = time::OffsetDateTime::now_utc();
     let issued_at = now.unix_timestamp();
     let expires_at = (now + ttl).unix_timestamp();
@@ -518,6 +534,7 @@ fn support_send(args: &[String]) -> i32 {
         issued_at,
         expires_at,
         nonce: random_hex(16),
+        params,
         signature: String::new(),
     };
     let message = command.canonical_message(&install);
