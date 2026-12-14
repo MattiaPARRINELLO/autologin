@@ -47,27 +47,27 @@ chacha20poly1305 = "=0.11.0"
 # ML-KEM-768 (FIPS 203). Versions exactes, comme le reste du workspace.
 ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "getrandom"] }
 ml-kem = { version = "=0.3.7", default-features = false, features = ["alloc", "getrandom"] }
-aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes", "alloc", "getrandom"] }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "getrandom"] }
 hex = "=0.4.3"
-rand = "=0.10.4"
-sha2 = "=0.11.2"
+rand = "=0.10.5"
+sha2 = "=0.11.3"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 dirs = "=7.0.0"
 # Arret propre de la boucle : SIGTERM et SIGINT sans unsafe dans notre crate.
-signal-hook = "=0.3.18"
+signal-hook = "=0.4.6"
 # Analyse des commandes et aide en francais.
-clap = { version = "=4.5.20", features = ["derive"] }
+clap = { version = "=4.6.10", features = ["derive"] }
 # GPUI est epingle a une version exacte, jamais une branche. Les features
 # plateforme sont ajoutees par crate : x11 et wayland sous Linux,
 # windows-manifest sous Windows, font-kit partout. Procedure de montee dans
 # watcher/docs/architecture.md.
-gpui = { version = "=0.2.2", default-features = false, features = ["font-kit"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 # T5 : client CDP et telechargement de Chrome for Testing. Versions exactes,
 # comme le reste du workspace ; `cargo deny` verifie les licences.
 chromiumoxide = { version = "=0.9.1", default-features = false }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "time", "sync"] }
 futures = "=0.3.34"
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
