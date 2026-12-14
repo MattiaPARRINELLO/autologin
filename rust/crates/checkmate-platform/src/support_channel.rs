@@ -479,7 +479,7 @@ fn execute(
         CommandAction::Session => run_session(context.config),
         CommandAction::Autostart => run_autostart(context, command),
         CommandAction::Debug => run_debug(context, state, command),
-        CommandAction::Browser => run_browser(),
+        CommandAction::Browser => run_browser(context, install, &command.id),
     }
 }
 
@@ -621,21 +621,48 @@ fn run_debug(
     )
 }
 
-/// Verifie le Chromium epingle et l'installe s'il manque.
-fn run_browser() -> (&'static str, String) {
+/// Verifie le Chromium epingle et lance son installation s'il manque.
+///
+/// Le telechargement peut durer plusieurs minutes : il ne doit jamais bloquer
+/// une signature. Le fil lance publie son propre resultat final, qui remplace
+/// l'accuse de lancement.
+fn run_browser(context: &Context<'_>, install: &str, id: &str) -> (&'static str, String) {
     let root = paths::default_chromium_dir();
     match checkmate_browser::download::installed(&root) {
         Ok(Some(path)) => ("ok", format!("Chromium present : {}", path.display())),
-        Ok(None) => match checkmate_browser::download::ensure(&root) {
-            Ok(path) => ("ok", format!("Chromium installe : {}", path.display())),
-            Err(error) => (
-                "error",
-                format!("installation de Chromium impossible : {error}"),
-            ),
-        },
+        Ok(None) => {
+            let url = endpoint(context.config, "/result");
+            let install = install.to_owned();
+            let id = id.to_owned();
+            std::thread::spawn(move || {
+                let (status, detail) = install_browser(&root);
+                let Ok(body) = serde_json::to_string(&CommandResult {
+                    install: &install,
+                    id: &id,
+                    status,
+                    detail: &detail,
+                }) else {
+                    return;
+                };
+                let client = Http::new(std::time::Duration::from_secs(30));
+                let _ = client.post_json(&url, &body, &headers());
+            });
+            ("ok", "installation de Chromium lancee".to_owned())
+        }
         Err(error) => (
             "error",
             format!("verification de Chromium impossible : {error}"),
+        ),
+    }
+}
+
+/// Installe le navigateur epingle et rend le resultat publie au collecteur.
+fn install_browser(root: &Path) -> (&'static str, String) {
+    match checkmate_browser::download::ensure(root) {
+        Ok(path) => ("ok", format!("Chromium installe : {}", path.display())),
+        Err(error) => (
+            "error",
+            format!("installation de Chromium impossible : {error}"),
         ),
     }
 }
