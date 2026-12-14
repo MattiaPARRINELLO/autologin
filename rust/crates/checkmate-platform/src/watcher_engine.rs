@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,11 @@ const SIGNATURE_TIMEOUT: Duration = Duration::from_mins(15);
 const BROADCAST_INTERVAL: Duration = Duration::from_secs(60);
 /// Intervalle d'interrogation du canal d'assistance.
 const SUPPORT_INTERVAL: Duration = Duration::from_secs(support_channel::POLL_INTERVAL_SECONDS);
+/// Cadence de vidage de la file d'assistance.
+///
+/// Borne la latence d'une commande deja recue par le long-poll sans reveiller
+/// la boucle pour rien quand le canal est inactif.
+const SUPPORT_DRAIN_INTERVAL: Duration = Duration::from_secs(5);
 /// Une seule notification d'erreur de surveillance par quart d'heure.
 const ERROR_NOTICE_COOLDOWN_SECONDS: f64 = 900.0;
 /// Une notification de mot de passe expire ne revient pas avant six heures.
@@ -64,10 +70,17 @@ struct BackgroundTasks {
     next_broadcast: Instant,
     next_support: Instant,
     next_update: Instant,
+    /// Commandes poussees par le long-poll d'assistance.
+    support: Option<Receiver<checkmate_core::support::SignedCommand>>,
 }
 
 impl BackgroundTasks {
-    fn new(notify_enabled: bool, config_path: std::path::PathBuf, stop: Arc<AtomicBool>) -> Self {
+    fn new(
+        notify_enabled: bool,
+        config_path: std::path::PathBuf,
+        stop: Arc<AtomicBool>,
+        support: Option<Receiver<checkmate_core::support::SignedCommand>>,
+    ) -> Self {
         Self {
             client: Http::default_client(),
             notify_enabled,
@@ -76,6 +89,7 @@ impl BackgroundTasks {
             next_broadcast: Instant::now(),
             next_support: Instant::now(),
             next_update: Instant::now(),
+            support,
         }
     }
 
@@ -99,13 +113,35 @@ impl BackgroundTasks {
         self.stop.store(true, Ordering::Release);
     }
 
-    /// Interroge le canal d'assistance sans retarder les autres taches.
+    /// Traite les commandes d'assistance sans retarder les autres taches.
+    ///
+    /// Le long-poll tourne dans un fil dedie : ici on ne fait que vider la file
+    /// et executer les commandes, puis rejouer les resultats en attente.
     fn maybe_support(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
+        if let Some(receiver) = &self.support {
+            let mut commands = Vec::new();
+            while let Ok(command) = receiver.try_recv() {
+                commands.push(command);
+            }
+            support_channel::handle_commands(
+                &self.client,
+                config,
+                state,
+                &self.config_path,
+                logger,
+                &commands,
+            );
+        }
         if Instant::now() < self.next_support {
             return;
         }
         self.next_support = Instant::now() + SUPPORT_INTERVAL;
-        support_channel::poll(&self.client, config, state, &self.config_path, logger);
+        if self.support.is_none() {
+            // Repli sans fil de fond : sondage classique.
+            support_channel::poll(&self.client, config, state, &self.config_path, logger);
+        } else {
+            support_channel::flush_pending_results(&self.client, config, state, logger);
+        }
     }
 
     fn maybe_broadcast(&mut self, config: &Config, state: &mut StateStore, logger: &Logger) {
@@ -196,7 +232,12 @@ impl BackgroundTasks {
                 .min(self.next_support)
                 .min(self.next_update)
                 .saturating_duration_since(Instant::now());
-            let chunk = remaining.min(next_wake).min(Duration::from_secs(30));
+            let wake = if self.support.is_some() {
+                SUPPORT_DRAIN_INTERVAL
+            } else {
+                Duration::from_secs(30)
+            };
+            let chunk = remaining.min(next_wake).min(wake);
             if !chunk.is_zero() {
                 sleep_seconds(chunk.as_secs_f64(), stop);
             }
@@ -283,10 +324,20 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     let _ = state.remove_meta("signing_started_at");
     let _ = state.save();
     let (stop, sigint) = install_stop_flag();
+    // Le long-poll d'assistance tourne a part : la boucle de surveillance ne
+    // doit jamais attendre une commande pour signer.
+    let support = if options.dry_run {
+        None
+    } else {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        support_channel::spawn_fetcher(config.clone(), stop.clone(), sender);
+        Some(receiver)
+    };
     let mut background = BackgroundTasks::new(
         config.notifications.enabled && !options.dry_run,
         options.config_path.clone(),
         stop.clone(),
+        support,
     );
     if !options.dry_run
         && let Some(note) =
