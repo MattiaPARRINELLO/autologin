@@ -78,7 +78,8 @@ COMMAND_REDELIVERY = 600
 COMMAND_MAX_DELIVERIES = 3
 # Duree maximale pendant laquelle une interrogation reste ouverte.
 MAX_AGENT_WAIT = 50
-AGENT_WAIT_STEP = 0.5
+# Relecture de securite quand aucune commande n'a reveille l'attente.
+AGENT_WAIT_STEP = 5.0
 COMMAND_NO_RESULT = "sans resultat"
 COMMAND_PURGE_INTERVAL = 3600
 COMMAND_ACTIONS = {
@@ -100,6 +101,7 @@ NONCE_RE = re.compile(r"^[0-9a-f]{16,128}$")
 SIGNATURE_RE = re.compile(r"^[0-9a-f]{128,16384}$")
 MAX_COMMAND_LIFETIME = 24 * 3600
 MAX_COMMAND_DETAIL = 1000
+MAX_WAITERS = 5000
 MAX_AGENT_BODY = 10 * 1024 * 1024
 COMMAND_RETENTION_DAYS = 30
 MAX_COMMANDS = 200
@@ -213,6 +215,10 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._purge_lock = threading.Lock()
         self._next_purge = 0.0
+        # Reveil des long-polls : une commande enfilee libere son attente sans
+        # relire SQLite toutes les secondes.
+        self._waiter_lock = threading.Lock()
+        self._waiters: dict[str, threading.Event] = {}
         with self._connect() as connection:
             connection.executescript(SCHEMA)
             columns = {
@@ -356,6 +362,27 @@ class Store:
             cursor = connection.execute(DELETE_MESSAGE, (message_id,))
         return cursor.rowcount > 0
 
+    def waiter(self, install_id: str) -> threading.Event:
+        """Evenement reveille quand une commande est enfilee pour l'installation."""
+        with self._waiter_lock:
+            event = self._waiters.get(install_id)
+            if event is not None:
+                return event
+            if len(self._waiters) >= MAX_WAITERS:
+                for key in [k for k, v in self._waiters.items() if not v.is_set()]:
+                    self._waiters.pop(key, None)
+                    if len(self._waiters) < MAX_WAITERS:
+                        break
+            event = threading.Event()
+            self._waiters[install_id] = event
+            return event
+
+    def _notify_waiter(self, install_id: str) -> None:
+        with self._waiter_lock:
+            event = self._waiters.get(install_id)
+        if event is not None:
+            event.set()
+
     def add_command(self, command: dict) -> bool:
         """Enfile une commande deja signee, ``False`` si son identifiant existe."""
         created_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -375,7 +402,10 @@ class Store:
         )
         with self._connect() as connection:
             cursor = connection.execute(INSERT_COMMAND, values)
-        return cursor.rowcount > 0
+        inserted = cursor.rowcount > 0
+        if inserted:
+            self._notify_waiter(command["install"])
+        return inserted
 
     def deliver_commands(self, install_id: str, now: int | None = None) -> list[dict]:
         """Commandes a livrer, marquees delivrees avant l'envoi de la reponse.
@@ -866,10 +896,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.store.deliver_commands(install)
         deadline = time.monotonic() + wait
         while True:
+            event = self.store.waiter(install)
             commands = self.store.deliver_commands(install)
-            if commands or time.monotonic() >= deadline:
+            if commands:
+                event.clear()
                 return commands
-            time.sleep(AGENT_WAIT_STEP)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return []
+            event.wait(min(remaining, AGENT_WAIT_STEP))
+            event.clear()
 
     def _route_get(self, path: str) -> None:
         if path == "/api/stats":

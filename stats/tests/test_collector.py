@@ -136,6 +136,13 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.store.add_command(signed_command()))
         self.assertFalse(self.store.add_command(signed_command()))
 
+    def test_enqueue_wakes_the_long_poll(self) -> None:
+        event = self.store.waiter("a" * 32)
+        self.assertFalse(event.is_set())
+        self.store.add_command(signed_command())
+        self.assertTrue(event.is_set())
+        self.assertFalse(self.store.waiter("e" * 32).is_set())
+
     def test_command_params_are_delivered(self) -> None:
         self.store.add_command(signed_command(action="debug", params={"minutes": 15}))
         delivered = self.store.deliver_commands("a" * 32, COMMAND_TIME + 10)
