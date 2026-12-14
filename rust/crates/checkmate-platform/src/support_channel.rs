@@ -435,18 +435,32 @@ fn execute(
 ) -> (&'static str, String) {
     match action {
         CommandAction::Logs => run_logs(context, install, &command.id),
-        CommandAction::Update => match spawn_update(context.config_path) {
-            Ok(()) => {
-                context
-                    .logger
-                    .info("support", "mise a jour demandee par l'assistance");
-                ("ok", "mise a jour lancee".to_owned())
+        CommandAction::Update => {
+            let version = command
+                .params
+                .as_ref()
+                .and_then(|params| params.get("version"))
+                .and_then(serde_json::Value::as_str);
+            if version.is_some_and(|value| !valid_version(value)) {
+                return ("error", "version cible invalide".to_owned());
             }
-            Err(error) => {
-                context.logger.error("support", &error);
-                ("error", error)
+            match spawn_update(context.config_path, version) {
+                Ok(()) => {
+                    context
+                        .logger
+                        .info("support", "mise a jour demandee par l'assistance");
+                    let detail = version.map_or_else(
+                        || "mise a jour lancee".to_owned(),
+                        |value| format!("installation de la version {value} lancee"),
+                    );
+                    ("ok", detail)
+                }
+                Err(error) => {
+                    context.logger.error("support", &error);
+                    ("error", error)
+                }
             }
-        },
+        }
         CommandAction::Restart => match request_restart(state, context.config_path) {
             Ok(()) => {
                 context
@@ -735,18 +749,29 @@ fn run_logs(context: &Context<'_>, install: &str, id: &str) -> (&'static str, St
     }
 }
 
-fn spawn_update(config_path: &Path) -> Result<(), String> {
+/// Version explicite sure a passer en argument, sans espace ni separateur.
+fn valid_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '+')
+        })
+}
+
+fn spawn_update(config_path: &Path, version: Option<&str>) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("executable introuvable : {error}"))?;
     let mut command = std::process::Command::new(executable);
     // Une demande d'assistance est explicite : elle ne passe pas par le mode
     // automatique, qui refuse le canal beta et reporte pendant un creneau.
-    command
-        .args(["update", "now", "--yes", "--path"])
-        .arg(config_path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    match version {
+        Some(version) => command.args(["update", "install", version, "--yes", "--path"]),
+        None => command.args(["update", "now", "--yes", "--path"]),
+    }
+    .arg(config_path)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
     crate::hide_console(&mut command);
     #[cfg(unix)]
     {

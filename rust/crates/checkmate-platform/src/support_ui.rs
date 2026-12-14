@@ -657,6 +657,7 @@ const CHOICES = {
   debug: "Debogage 15 min",
   browser: "Navigateur",
   update: "Mettre a jour",
+  rollback: "Revenir a une version",
   restart: "Redemarrer"
 };
 const state = { devices: [], commands: [], filter: "", busy: false };
@@ -726,14 +727,22 @@ function detailCell(text) {
   td.textContent = text;
   return td;
 }
-async function send(install, action) {
+async function send(install, action, override) {
+  let wire = program(action);
+  let params = override === undefined ? paramsFor(action) : override;
+  if (action === "rollback") {
+    const version = prompt("Version cible (exemple 1.1.2)");
+    if (!version) { note("Retour arriere annule"); return; }
+    wire = "update";
+    params = { version: version.trim() };
+  }
   state.busy = true;
   note("Envoi de " + CHOICES[action].toLowerCase() + "...");
   try {
     const response = await fetch("api/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ install, action: program(action), params: paramsFor(action) })
+      body: JSON.stringify({ install, action: wire, params })
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || response.status);
@@ -813,7 +822,8 @@ function retryCell(row) {
   const button = document.createElement("button");
   button.textContent = "Relancer";
   button.className = "ghost small";
-  button.onclick = () => send(row.install, row.action + (row.params && row.params.enabled === false ? "-off" : ""));
+  const action = row.action + (row.params && row.params.enabled === false ? "-off" : "");
+  button.onclick = () => send(row.install, action, row.params || undefined);
   td.append(button);
   return td;
 }
