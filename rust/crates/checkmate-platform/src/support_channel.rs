@@ -883,6 +883,16 @@ mod tests {
     }
 
     #[test]
+    fn une_version_cible_reste_un_jeton_simple() {
+        assert!(valid_version("1.1.2"));
+        assert!(valid_version("1.2.0-beta.1"));
+        assert!(!valid_version(""));
+        assert!(!valid_version("1.1.2 --force"));
+        assert!(!valid_version("1.1.2;rm"));
+        assert!(!valid_version(&"9".repeat(40)));
+    }
+
+    #[test]
     fn le_resultat_respecte_le_contrat() {
         let payload = CommandResult {
             install: "i",
