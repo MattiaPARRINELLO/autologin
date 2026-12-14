@@ -12,15 +12,19 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use checkmate_core::config::Config;
+use checkmate_core::remote_selectors::REMOTE_SELECTORS_URL;
 use checkmate_core::support::{
     self, CommandAction, MAX_LOG_UPLOAD_BYTES, SignedCommand, SupportError,
 };
 use time::OffsetDateTime;
 
+use crate::autostart::{self, AutostartSpec};
+use crate::cesar_http::CesarHttp;
 use crate::http::Http;
-use crate::logging::Logger;
+use crate::logging::{Level, Logger};
+use crate::runtime::{PrimitiveMoment, SnapshotInput};
 use crate::state_io::StateStore;
-use crate::{analytics_io, paths, support_io};
+use crate::{analytics_io, paths, selectors_io, support_io};
 
 /// Intervalle d'interrogation du canal, quand le long-poll est indisponible.
 pub const POLL_INTERVAL_SECONDS: u64 = 60;
@@ -455,6 +459,170 @@ fn execute(
                 ("error", error)
             }
         },
+        CommandAction::Diagnostic => ("ok", run_diagnostic(context, state)),
+        CommandAction::Probe => run_probe(context),
+        CommandAction::Selectors => run_selectors(),
+        CommandAction::Session => run_session(context.config),
+        CommandAction::Autostart => run_autostart(context, command),
+        CommandAction::Debug => run_debug(context, state, command),
+        CommandAction::Browser => run_browser(),
+    }
+}
+
+/// Diagnostic court, assez petit pour tenir dans le detail d'un resultat.
+fn run_diagnostic(context: &Context<'_>, state: &StateStore) -> String {
+    let started_at = state
+        .meta("started_at")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let snapshot = crate::runtime::snapshot(&SnapshotInput {
+        config: context.config,
+        state,
+        config_path: context.config_path,
+        started_at,
+        now: PrimitiveMoment::now(),
+        blocked: None,
+    });
+    let browser = checkmate_browser::download::installed(&paths::default_chromium_dir())
+        .ok()
+        .flatten()
+        .map(|path| path.display().to_string());
+    let logs = std::fs::metadata(paths::default_log_file()).map_or(0, |metadata| metadata.len());
+    let payload = serde_json::json!({
+        "v": checkmate_core::VERSION,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "mode": snapshot["mode"],
+        "window": snapshot["window"],
+        "next": snapshot["next_window"],
+        "lastError": snapshot["last_error_kind"],
+        "lastErrorAt": snapshot["last_error_at"],
+        "uptime": snapshot["uptime_seconds"],
+        "autostart": autostart::is_enabled(),
+        "logs": logs,
+        "browser": browser,
+    });
+    serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned())
+}
+
+/// Interroge CESAR une fois : transport, calendrier et emargement ouvert.
+fn run_probe(context: &Context<'_>) -> (&'static str, String) {
+    let today = OffsetDateTime::now_local()
+        .unwrap_or_else(|_| OffsetDateTime::now_utc())
+        .date();
+    let mut session = match CesarHttp::open(context.config) {
+        Ok(session) => session,
+        Err(error) => return ("error", format!("connexion CESAR impossible : {error}")),
+    };
+    match session.check(today) {
+        Ok(Some(signal)) => ("ok", format!("emargement ouvert : {}", signal.label)),
+        Ok(None) => ("ok", "aucun emargement ouvert".to_owned()),
+        Err(error) => ("error", format!("verification CESAR impossible : {error}")),
+    }
+}
+
+/// Recharge les selecteurs distants dans le cache local.
+fn run_selectors() -> (&'static str, String) {
+    let client = Http::new(std::time::Duration::from_secs(10));
+    let selectors = selectors_io::load_remote_selectors(
+        &client,
+        checkmate_core::VERSION,
+        &paths::default_selectors_cache_file(),
+        REMOTE_SELECTORS_URL,
+        std::time::Duration::from_secs(10),
+    );
+    if selectors.is_empty() {
+        return (
+            "error",
+            "selecteurs distants indisponibles, cache inchange".to_owned(),
+        );
+    }
+    (
+        "ok",
+        format!(
+            "{} selecteurs mis en cache, redemarrage requis",
+            selectors.len()
+        ),
+    )
+}
+
+/// Efface la session CESAR : le prochain cycle se reconnecte.
+fn run_session(config: &Config) -> (&'static str, String) {
+    match std::fs::remove_file(&config.watcher.http_cookies_file) {
+        Ok(()) => ("ok", "session CESAR effacee".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            ("ok", "aucune session CESAR a effacer".to_owned())
+        }
+        Err(error) => ("error", format!("session non effacee : {error}")),
+    }
+}
+
+/// Active ou desactive le demarrage automatique.
+fn run_autostart(context: &Context<'_>, command: &SignedCommand) -> (&'static str, String) {
+    let enabled = command
+        .params
+        .as_ref()
+        .and_then(|params| params.get("enabled"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    let result = if enabled {
+        std::env::current_exe()
+            .map_err(|error| format!("executable introuvable : {error}"))
+            .and_then(|executable| {
+                autostart::enable(&AutostartSpec::new(executable, context.config_path))
+                    .map_err(|error| error.to_string())
+            })
+    } else {
+        autostart::disable().map_err(|error| error.to_string())
+    };
+    match result {
+        Ok(()) if enabled => ("ok", "demarrage automatique active".to_owned()),
+        Ok(()) => ("ok", "demarrage automatique desactive".to_owned()),
+        Err(error) => ("error", error),
+    }
+}
+
+/// Active le journal de debogage pour une duree bornee.
+fn run_debug(
+    context: &Context<'_>,
+    state: &mut StateStore,
+    command: &SignedCommand,
+) -> (&'static str, String) {
+    let minutes = command
+        .params
+        .as_ref()
+        .and_then(|params| params.get("minutes"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(15)
+        .clamp(1, 120);
+    let until =
+        OffsetDateTime::now_utc().unix_timestamp() + i64::try_from(minutes).unwrap_or(120) * 60;
+    if let Err(error) = state.set_meta("support.debug_until", until.to_string()) {
+        return ("error", format!("etat non enregistre : {error}"));
+    }
+    context.logger.set_level(Level::Debug);
+    (
+        "ok",
+        format!("journal de debogage actif pendant {minutes} minutes"),
+    )
+}
+
+/// Verifie le Chromium epingle et l'installe s'il manque.
+fn run_browser() -> (&'static str, String) {
+    let root = paths::default_chromium_dir();
+    match checkmate_browser::download::installed(&root) {
+        Ok(Some(path)) => ("ok", format!("Chromium present : {}", path.display())),
+        Ok(None) => match checkmate_browser::download::ensure(&root) {
+            Ok(path) => ("ok", format!("Chromium installe : {}", path.display())),
+            Err(error) => (
+                "error",
+                format!("installation de Chromium impossible : {error}"),
+            ),
+        },
+        Err(error) => (
+            "error",
+            format!("verification de Chromium impossible : {error}"),
+        ),
     }
 }
 

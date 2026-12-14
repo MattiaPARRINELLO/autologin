@@ -11,6 +11,8 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -56,10 +58,31 @@ impl Level {
     }
 }
 
+impl Level {
+    fn code(self) -> u8 {
+        match self {
+            Self::Debug => 0,
+            Self::Info => 1,
+            Self::Warning => 2,
+            Self::Error => 3,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            0 => Self::Debug,
+            2 => Self::Warning,
+            3 => Self::Error,
+            _ => Self::Info,
+        }
+    }
+}
+
 /// Journal configure.
 #[derive(Debug, Clone)]
 pub struct Logger {
-    level: Level,
+    level: Arc<AtomicU8>,
+    base: Level,
     file: Option<PathBuf>,
     console: bool,
     max_bytes: u64,
@@ -75,7 +98,8 @@ impl Logger {
             .and_then(|value| Level::parse(&value))
             .unwrap_or(if verbose { Level::Debug } else { Level::Info });
         Self {
-            level,
+            level: Arc::new(AtomicU8::new(level.code())),
+            base: level,
             file: Some(crate::paths::default_log_file()),
             console: true,
             max_bytes: MAX_BYTES,
@@ -87,7 +111,8 @@ impl Logger {
     #[must_use]
     pub fn console_only(level: Level) -> Self {
         Self {
-            level,
+            level: Arc::new(AtomicU8::new(level.code())),
+            base: level,
             file: None,
             console: true,
             max_bytes: MAX_BYTES,
@@ -99,7 +124,8 @@ impl Logger {
     #[must_use]
     pub fn for_tests(level: Level, file: PathBuf, max_bytes: u64, backups: u32) -> Self {
         Self {
-            level,
+            level: Arc::new(AtomicU8::new(level.code())),
+            base: level,
             file: Some(file),
             console: false,
             max_bytes,
@@ -116,12 +142,28 @@ impl Logger {
     /// Niveau actif.
     #[must_use]
     pub fn level(&self) -> Level {
-        self.level
+        Level::from_code(self.level.load(Ordering::Relaxed))
+    }
+
+    /// Niveau de demarrage, pour revenir apres un debogage temporaire.
+    #[must_use]
+    pub fn base_level(&self) -> Level {
+        self.base
+    }
+
+    /// Change le niveau a chaud, sans recréer le journal.
+    pub fn set_level(&self, level: Level) {
+        self.level.store(level.code(), Ordering::Relaxed);
+    }
+
+    /// Revient au niveau de demarrage.
+    pub fn reset_level(&self) {
+        self.set_level(self.base);
     }
 
     /// Ecrit une ligne si le niveau est suffisant.
     pub fn log(&self, level: Level, name: &str, message: &str) {
-        if level < self.level {
+        if level < self.level() {
             return;
         }
         let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
