@@ -629,7 +629,7 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
   <span class="pill">Appareils <b id="count-devices">0</b></span>
   <span class="pill">Commandes <b id="count-commands">0</b></span>
   <span class="pill">En attente <b id="count-pending">0</b></span>
-  <span class="pill">Echecs <b id="count-errors">0</b></span>
+  <span class="pill">Échecs <b id="count-errors">0</b></span>
 </div>
 <div class="bar">
   <input id="search" type="search" placeholder="Filtrer par machine, compte, installation ou action">
@@ -637,11 +637,11 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 </div>
 <h2>Appareils</h2>
 <div class="scroll"><table><thead><tr><th>Machine</th><th>Compte CESAR</th>
-<th>Installation</th><th>Version</th><th>Vu</th><th>Etat</th><th>Actions</th></tr></thead>
+<th>Installation</th><th>Version</th><th>Vu</th><th>État</th><th>Actions</th></tr></thead>
 <tbody id="devices"></tbody></table></div>
 <h2>Commandes</h2>
-<div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Parametres</th>
-<th>Statut</th><th>Detail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
+<div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Paramètres</th>
+<th>Statut</th><th>Détail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
 <tbody id="commands"></tbody></table></div>
 </main>
 <div id="status"></div>
@@ -649,16 +649,16 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 const CHOICES = {
   logs: "Journaux",
   diagnostic: "Diagnostic",
-  probe: "Verifier CESAR",
-  selectors: "Selecteurs",
-  session: "Reinitialiser session",
-  autostart: "Activer autostart",
-  "autostart-off": "Desactiver autostart",
-  debug: "Debogage 15 min",
+  probe: "Vérifier CESAR",
+  selectors: "Sélecteurs",
+  session: "Réinitialiser la session",
+  autostart: "Activer l'autostart",
+  "autostart-off": "Désactiver l'autostart",
+  debug: "Débogage 15 min",
   browser: "Navigateur",
-  update: "Mettre a jour",
-  rollback: "Revenir a une version",
-  restart: "Redemarrer"
+  update: "Mettre à jour",
+  rollback: "Revenir à une version",
+  restart: "Redémarrer"
 };
 const state = { devices: [], commands: [], filter: "", busy: false };
 const $ = (id) => document.getElementById(id);
@@ -695,9 +695,9 @@ function matches(...values) {
   return values.filter(Boolean).join(" ").toLowerCase().includes(state.filter);
 }
 function statusOf(row) {
-  if (row.status === "ok") return ["Terminee", "ok"];
-  if (row.status === "error") return ["Echec", "bad"];
-  if (row.delivered_at) return ["Livree", "info"];
+  if (row.status === "ok") return ["Terminée", "ok"];
+  if (row.status === "error") return ["Échec", "bad"];
+  if (row.delivered_at) return ["Livrée", "info"];
   return ["En attente", "wait"];
 }
 function healthOf(value) {
@@ -732,7 +732,7 @@ async function send(install, action, override) {
   let params = override === undefined ? paramsFor(action) : override;
   if (action === "rollback") {
     const version = prompt("Version cible (exemple 1.1.2)");
-    if (!version) { note("Retour arriere annule"); return; }
+    if (!version) { note("Retour arrière annulé"); return; }
     wire = "update";
     params = { version: version.trim() };
   }
@@ -749,7 +749,7 @@ async function send(install, action, override) {
     note("Commande envoyee");
     await refresh();
   } catch (error) {
-    note("Echec : " + error.message, true);
+    note("Échec : " + error.message, true);
   } finally {
     state.busy = false;
   }
@@ -851,7 +851,7 @@ function renderCommands() {
       const link = document.createElement("a");
       link.href = "api/log?install=" + encodeURIComponent(row.install) +
         "&id=" + encodeURIComponent(row.id);
-      link.textContent = "Telecharger";
+      link.textContent = "Télécharger";
       logCell.append(link);
     } else {
       logCell.textContent = "-";
