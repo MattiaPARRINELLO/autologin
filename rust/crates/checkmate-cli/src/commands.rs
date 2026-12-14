@@ -232,7 +232,9 @@ fn update_command(args: &[String]) -> i32 {
     let Ok(config) = load_config(&args[1..], false) else {
         return 1;
     };
-    let client = Http::default_client();
+    // Un paquet Windows pese une dizaine de Mo : le delai global de 10 s du
+    // client par defaut coupe le telechargement sur une liaison lente.
+    let client = Http::new(std::time::Duration::from_secs(300));
     match args.first().map(String::as_str) {
         Some("check") => match policy_for(&config, &client) {
             Ok(policy) => {
