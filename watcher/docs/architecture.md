@@ -293,10 +293,15 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   `POST <endpoint>/logs` (10 Mio maximum, délai de dépôt dédié) et publie
   `POST <endpoint>/result`.
 - Toute commande produit un résultat mis en file dans `support.pending_results`.
-  Le résultat est rejoué à chaque cycle jusqu'à un 2xx ou un 4xx : un POST perdu
-  ne laisse plus une commande « sans résultat » au tableau de bord.
+  Le résultat est rejoué à chaque cycle jusqu'à un 2xx ou un 4xx définitif ; un
+  408 et un 429 restent donc dans la file. Un POST perdu ne laisse plus une
+  commande « sans résultat » au tableau de bord.
 - `update` lance `checkmate update now --yes`, ou `checkmate update install
-  <version> --yes` quand `params.version` est fourni. `restart` écrit
+  <version> --yes` quand `params.version` est fourni. Le résultat initial ne
+  vaut qu'accusé de lancement : l'identifiant est retenu dans l'état, et le
+  démarrage suivant, si la version a changé, publie un second résultat avec la
+  version réellement installée. La sortie du processus détaché est ajoutée au
+  journal principal, sinon un échec ne laisse aucune trace. `restart` écrit
   `stop_requested`, puis un veilleur attend la fin du moteur et le relance, y
   compris sous Windows.
 - `diagnostic` assemble un JSON court depuis l'instantané du tableau de bord.

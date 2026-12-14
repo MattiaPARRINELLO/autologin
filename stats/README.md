@@ -59,7 +59,8 @@ fichier cite plus haut) :
   duree de vie entre 1 seconde et 24 h, `params` objet JSON de 2 Kio au plus,
   nonce et signature en hexadecimal, identifiant unique.
 - `GET /api/agent/commands?install=<id>&version=<v>&wait=<s>` : public, limite
-  par installation et par IP (600 requetes par heure chacun). `wait` garde la
+  a 600 requetes par heure et par installation, 6000 par IP (plusieurs
+  installations peuvent partager une seule adresse). `wait` garde la
   requete ouverte jusqu'a 50 s et rend des qu'une commande est disponible.
   Renvoie les commandes non delivrees et non expirees
   `{"id", "action", "issuedAt", "expiresAt", "nonce", "params", "signature"}`,
