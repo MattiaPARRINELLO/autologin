@@ -151,10 +151,12 @@ fn queue_result(state: &mut StateStore, id: &str, status: &'static str, detail: 
 
 /// Vrai si le statut prouve que le collecteur a recu le resultat.
 ///
-/// Un 4xx est definitif (commande inconnue ou deja purgee) : reessayer ne
-/// changerait rien. Seules les pannes reseau et les 5xx meritent un rejeu.
+/// Un 4xx est generalement definitif (commande inconnue ou deja purgee) :
+/// reessayer ne changerait rien. Deux exceptions sont transitoires : un delai
+/// de traitement (408) et un rate limit (429), qu'il faut rejouer plus tard
+/// sous peine de perdre le resultat pour toujours.
 fn accepted(status: u16) -> bool {
-    (200..500).contains(&status)
+    (200..300).contains(&status) || ((400..500).contains(&status) && !matches!(status, 408 | 429))
 }
 
 /// Rejoue les resultats en attente jusqu'au premier echec transitoire.
@@ -207,6 +209,33 @@ fn flush_results(
     if pending_results(state).is_empty() {
         logger.debug("support", "resultats d'assistance transmis");
     }
+}
+
+/// Confirme au collecteur une mise a jour lancee avant le redemarrage.
+///
+/// Le resultat initial ne prouve que le lancement du processus detache. Au
+/// demarrage suivant, si la version a change, un second resultat remplace
+/// l'accuse par la version reellement installee.
+pub fn confirm_pending_update(state: &mut StateStore, current_version: &str) {
+    let Some(id) = state.meta("support.pending_update_id").map(str::to_owned) else {
+        return;
+    };
+    let Some(from) = state.meta("support.pending_update_from").map(str::to_owned) else {
+        let _ = state.remove_meta("support.pending_update_id");
+        return;
+    };
+    if from == current_version {
+        return;
+    }
+    queue_result(
+        state,
+        &id,
+        "ok",
+        &format!("mise a jour confirmee : version {current_version}"),
+    );
+    let _ = state.remove_meta("support.pending_update_id");
+    let _ = state.remove_meta("support.pending_update_from");
+    let _ = state.save();
 }
 
 /// Rejoue les resultats en attente, pour la boucle de surveillance.
@@ -444,6 +473,11 @@ fn execute(
             if version.is_some_and(|value| !valid_version(value)) {
                 return ("error", "version cible invalide".to_owned());
             }
+            // Le lancement est detache : noter la commande permet de confirmer
+            // la version reellement installee au prochain demarrage.
+            let _ = state.set_meta("support.pending_update_id", &command.id);
+            let _ = state.set_meta("support.pending_update_from", checkmate_core::VERSION);
+            let _ = state.save();
             match spawn_update(context.config_path, version) {
                 Ok(()) => {
                     context
@@ -813,9 +847,28 @@ fn spawn_update(config_path: &Path, version: Option<&str>) -> Result<(), String>
         None => command.args(["update", "now", "--yes", "--path"]),
     }
     .arg(config_path)
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null());
+    .stdin(std::process::Stdio::null());
+    // Le processus de mise a jour n'a pas de journal : sans cette capture, un
+    // echec de telechargement ou d'installation ne laisse aucune trace.
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(paths::default_log_file())
+    {
+        Ok(file) => {
+            if let Ok(errors) = file.try_clone() {
+                command.stdout(std::process::Stdio::from(file));
+                command.stderr(std::process::Stdio::from(errors));
+            } else {
+                command.stdout(std::process::Stdio::from(file));
+            }
+        }
+        Err(_) => {
+            command
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        }
+    }
     crate::hide_console(&mut command);
     #[cfg(unix)]
     {
@@ -923,6 +976,49 @@ mod tests {
             queue_result(&mut state, &format!("c{index}"), "ok", "fait");
         }
         assert_eq!(pending_results(&state).len(), PENDING_LIMIT);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn un_rate_limit_ne_perd_pas_le_resultat() {
+        assert!(accepted(200));
+        assert!(accepted(201));
+        assert!(accepted(404));
+        assert!(!accepted(408));
+        assert!(!accepted(429));
+        assert!(!accepted(500));
+    }
+
+    #[test]
+    fn une_mise_a_jour_est_confirmee_apres_redemarrage() {
+        let (mut state, directory) = store("update");
+        state
+            .set_meta("support.pending_update_id", "c1")
+            .expect("identifiant");
+        state
+            .set_meta("support.pending_update_from", "1.1.3")
+            .expect("version");
+        confirm_pending_update(&mut state, "1.2.0");
+        let pending = pending_results(&state);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "c1");
+        assert!(pending[0].detail.contains("1.2.0"));
+        assert_eq!(state.meta("support.pending_update_id"), None);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn une_version_inchangee_ne_confirme_rien() {
+        let (mut state, directory) = store("update-same");
+        state
+            .set_meta("support.pending_update_id", "c1")
+            .expect("identifiant");
+        state
+            .set_meta("support.pending_update_from", "1.2.0")
+            .expect("version");
+        confirm_pending_update(&mut state, "1.2.0");
+        assert_eq!(pending_results(&state), Vec::<PendingResult>::new());
+        assert_eq!(state.meta("support.pending_update_id"), Some("c1"));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
