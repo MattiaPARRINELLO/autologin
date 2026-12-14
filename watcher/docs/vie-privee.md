@@ -18,7 +18,9 @@ Chaque événement contient uniquement :
 - la famille du système (`windows`, `linux`, `macos`, `other`) ;
 - le nom de l'événement ;
 - le nom de l'ordinateur et le nom de compte CESAR configuré, quand
-  l'assistance à distance est active.
+  l'assistance à distance est active ;
+- l'état de santé de la surveillance (`ok`, `password`, `credentials`,
+  `error`), sans message ni texte libre.
 
 Le compteur ne stocke ni adresse IP, ni mot de passe, ni le tracé de la
 signature, ni le planning. Ces données servent à compter les installations et

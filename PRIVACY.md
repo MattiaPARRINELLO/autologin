@@ -20,7 +20,9 @@ Each event carries only:
 - the operating system family (`windows`, `linux`, `macos`, `other`);
 - the event name;
 - the computer name and the configured CESAR account name, while remote
-  support is enabled.
+  support is enabled;
+- the monitoring health (`ok`, `password`, `credentials`, `error`), with no
+  message or free text.
 
 The counter stores no IP address, no password, no signature content, and no
 class schedule.
