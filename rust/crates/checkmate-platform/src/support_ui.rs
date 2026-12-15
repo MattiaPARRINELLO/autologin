@@ -573,7 +573,7 @@ const PAGE: &str = r##"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CheckMate - assistance</title>
+<title>__BRAND__ - assistance</title>
 <link rel="icon" href="data:,">
 <style>
 @font-face { font-family: Geist; src: url(fonts/geist-regular.ttf); font-weight: 400; }
@@ -855,7 +855,7 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 <header class="topbar">
   <div class="brand"><svg class="icon"><use href="#icon-check"></use></svg></div>
   <div>
-    <h1>Assistance CheckMate</h1>
+    <h1>Assistance __BRAND__</h1>
     <p class="sub">Trois étapes : choisir un appareil, suivre l'action recommandée, vérifier le résultat.</p>
   </div>
   <div class="top-actions">
@@ -910,15 +910,15 @@ const ACTIONS = [
   ["diagnostic", "Diagnostic rapide", "État court de la machine, sans archive"],
   ["probe", "Tester CESAR", "Ouvre une session et vérifie le calendrier"],
   ["update", "Mettre à jour", "Installe la dernière version disponible"],
-  ["restart", "Redémarrer", "Relance le moteur CheckMate"],
+  ["restart", "Redémarrer", "Relance le moteur __BRAND__"],
   ["selectors", "Recharger les sélecteurs",
     "Recharge les sélecteurs CESAR distants dans le cache, sans redémarrer."],
   ["session", "Réinitialiser la session CESAR",
     "Efface les cookies CESAR pour forcer une reconnexion."],
   ["autostart", "Activer le démarrage auto",
-    "Lance CheckMate automatiquement à l'ouverture de session."],
+    "Lance __BRAND__ automatiquement à l'ouverture de session."],
   ["autostart-off", "Désactiver le démarrage auto",
-    "Retire CheckMate du démarrage automatique."],
+    "Retire __BRAND__ du démarrage automatique."],
   ["debug", "Débogage 15 min",
     "Active les journaux détaillés pendant 15 minutes."],
   ["browser", "Vérifier le navigateur",
@@ -1927,6 +1927,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 
 fn page() -> String {
     PAGE.replace("__LATEST_VERSION__", checkmate_core::VERSION)
+        .replace("__BRAND__", checkmate_core::NAME)
 }
 
 #[cfg(test)]
@@ -1941,6 +1942,8 @@ mod tests {
             checkmate_core::VERSION
         )));
         assert!(!html.contains("__LATEST_VERSION__"));
+        assert!(html.contains(&format!("Assistance {}", checkmate_core::NAME)));
+        assert!(!html.contains("__BRAND__"));
     }
 
     #[test]

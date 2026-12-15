@@ -2,7 +2,9 @@
 # Ouvre l'interface locale d'assistance depuis le depot courant.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd -P "$(dirname "${SCRIPT}")/.." && pwd)"
+BIN="${CHECKMATE_BIN:-${HOME}/.local/bin/checkmate}"
 ENV_FILE="${HOME}/.config/checkmate-support/ui.env"
 if [ -f "${ENV_FILE}" ]; then
     set -a
@@ -21,6 +23,9 @@ if [ -z "${CHECKMATE_SUPPORT_PASSWORD:-}" ] && [[ " $* " != *" --password-file "
             break
         fi
     done
+fi
+if [ -x "${BIN}" ]; then
+    exec "${BIN}" support-ui "$@"
 fi
 cd "${ROOT}/rust"
 exec cargo run --quiet -p checkmate-cli --bin checkmate -- support-ui "$@"
