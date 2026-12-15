@@ -2,7 +2,8 @@
 # Ouvre l'interface locale d'assistance depuis le depot courant.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd -P "$(dirname "${SCRIPT}")/.." && pwd)"
 ENV_FILE="${HOME}/.config/checkmate-support/ui.env"
 if [ -f "${ENV_FILE}" ]; then
     set -a
