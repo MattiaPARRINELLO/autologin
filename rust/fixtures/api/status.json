@@ -25,6 +25,7 @@
   "last_error_at": null,
   "last_error_kind": null,
   "last_error_message": null,
+  "last_ok_at": null,
   "restart_required": false,
   "blocked": null,
   "migration": null,

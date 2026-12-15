@@ -231,6 +231,19 @@ impl Diagnostics {
         self.prune();
     }
 
+    /// Ecrit la capture et le diagnostic quand le canvas n'a jamais existe.
+    ///
+    /// Sans canvas, il n'y a ni trace ni image du widget, mais la page et les
+    /// sections deja collectees restent la seule preuve de l'etat de CESAR.
+    pub async fn save_failure(&mut self, page: &Page) {
+        if std::fs::create_dir_all(&self.attempt).is_err() {
+            return;
+        }
+        self.save_page(page).await;
+        self.save_json();
+        self.prune();
+    }
+
     async fn save_canvas(&self, canvas: &Element) {
         let Some(value) = evaluate_element(canvas, CANVAS_PNG_JS).await else {
             return;

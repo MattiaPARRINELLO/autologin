@@ -8,6 +8,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use checkmate_core::config::Config;
@@ -15,7 +16,7 @@ use checkmate_core::setup::SignaturePoint;
 use checkmate_core::signature;
 use chromiumoxide::element::Element;
 use chromiumoxide::page::Page;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::canvas_lifecycle;
 use crate::confirm;
@@ -66,6 +67,87 @@ pub const CALENDAR_SETTLE: Duration = Duration::from_secs(1);
 /// Selecteurs qui prouvent que la page CESAR est utilisable.
 const READY_SELECTORS: [&str; 2] = [".toastui-calendar-day-view", "div.toastui-calendar-layout"];
 
+/// Etat dom de la page quand le canvas ou la modale manquent.
+const PAGE_STATE_JS: &str = "function(buttons, canvases, saves) {
+  const visible = (element) => {
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = getComputedStyle(element);
+    return style.visibility !== 'hidden' && style.display !== 'none';
+  };
+  const describe = (element) => element ? {
+    tag: element.tagName,
+    id: String(element.id || '').slice(0, 80),
+    className: String(element.className || '').slice(0, 120)
+  } : null;
+  const match = (selectors) => {
+    for (const selector of selectors) {
+      const element = document.querySelector(selector);
+      if (element && visible(element)) return { selector, element };
+    }
+    return null;
+  };
+  const button = match(buttons);
+  let buttonState = null;
+  if (button) {
+    const rect = button.element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    buttonState = {
+      selector: button.selector,
+      disabled: Boolean(button.element.disabled) || button.element.getAttribute('aria-disabled') === 'true',
+      covered: !(hit === button.element || button.element.contains(hit)),
+      hit: describe(hit)
+    };
+  }
+  const canvas = match(canvases);
+  const save = match(saves);
+  const modal = document.querySelector('.swal2-container');
+  return JSON.stringify({
+    url: location.origin + location.pathname,
+    readyState: document.readyState,
+    visibility: document.visibilityState,
+    focused: document.hasFocus(),
+    button: buttonState,
+    canvas: canvas ? {
+      selector: canvas.selector,
+      width: canvas.element.width,
+      height: canvas.element.height
+    } : null,
+    canvasCount: document.querySelectorAll('canvas').length,
+    save: save ? save.selector : null,
+    modalOpen: Boolean(modal && visible(modal)),
+    modalClass: modal ? String(modal.className || '').slice(0, 120) : null
+  });
+}";
+
+/// Observateur des etapes d'une signature, branche sur le journal du moteur.
+#[derive(Clone)]
+pub struct StepObserver {
+    callback: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
+impl StepObserver {
+    /// Enveloppe une fonction appelee a chaque etape.
+    #[must_use]
+    pub fn new(callback: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self {
+            callback: Arc::new(callback),
+        }
+    }
+
+    /// Transmet un message d'etape, deja filtre des secrets.
+    pub fn notify(&self, message: &str) {
+        (self.callback)(message);
+    }
+}
+
+impl std::fmt::Debug for StepObserver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("StepObserver")
+    }
+}
+
 /// Reglages fournis par le moteur.
 #[derive(Debug, Clone)]
 pub struct SignOptions {
@@ -77,6 +159,14 @@ pub struct SignOptions {
     pub diagnostics_dir: PathBuf,
     /// Valeur de `PHPSESSID` issue de la detection HTTP, jamais journalisee.
     pub session_cookie: Option<String>,
+    /// Observateur facultatif pour journaliser chaque etape.
+    pub observer: Option<StepObserver>,
+}
+
+fn notify(options: &SignOptions, message: &str) {
+    if let Some(observer) = &options.observer {
+        observer.notify(message);
+    }
 }
 
 /// Resultat rendu au moteur.
@@ -133,7 +223,8 @@ pub async fn sign(options: &SignOptions) -> Result<Outcome, SignError> {
     let points =
         signature::load(&options.config.signature.file).map_err(|error| SignError::new(error.0))?;
     let executable = executable(options).await?;
-    retry_attempts(SIGN_ATTEMPTS, RETRY_PAUSE, |_| {
+    retry_attempts(SIGN_ATTEMPTS, RETRY_PAUSE, |index| {
+        notify(options, &format!("tentative {index}/{SIGN_ATTEMPTS}"));
         Box::pin(attempt(options, &executable, &points))
     })
     .await
@@ -271,13 +362,103 @@ async fn run_session(
     lifecycle: &Lifecycle,
 ) -> Result<Outcome, BrowserError> {
     let page = &session.page;
+    open_cesar(session, options, lifecycle).await?;
+    let buttons = &options.config.selectors.attendance_button;
+    let button_selector = lifecycle
+        .span(
+            "attente du bouton d'emargement",
+            session::wait_visible(page, buttons, session::FIND_TIMEOUT),
+        )
+        .await;
+    let Ok(selector) = button_selector else {
+        notify(
+            options,
+            "bouton d'emargement absent apres 15 s : aucun emargement visible",
+        );
+        return Ok(Outcome::absent());
+    };
+    notify(
+        options,
+        &format!("bouton d'emargement visible ({selector})"),
+    );
+    let button = page
+        .find_element(selector)
+        .await
+        .map_err(|error| BrowserError::new(error.to_string()))?;
+    let capture = ConsoleCapture::start(page).await;
+    lifecycle
+        .span("clic d'ouverture", async {
+            button
+                .click()
+                .await
+                .map_err(|error| BrowserError::new(format!("clic d'emargement refuse : {error}")))
+        })
+        .await?;
+    notify(options, "clic d'ouverture envoye");
+    retry_canvas_open(page, options, buttons, lifecycle).await;
+    sign_canvas(
+        session,
+        options,
+        points,
+        save,
+        diagnostics,
+        lifecycle,
+        capture,
+    )
+    .await
+}
+
+/// Ouvre CESAR, se connecte si besoin et attend le calendrier.
+async fn open_cesar(
+    session: &BrowserSession,
+    options: &SignOptions,
+    lifecycle: &Lifecycle,
+) -> Result<(), BrowserError> {
+    let page = &session.page;
+    notify(
+        options,
+        if options.session_cookie.is_some() {
+            "cookie de session CESAR fourni"
+        } else {
+            "sans cookie de session CESAR"
+        },
+    );
     if let Some(cookie) = &options.session_cookie {
         session::set_session_cookie(page, &options.config.cesar.base_url, cookie).await?;
     }
-    open_dashboard(session, options).await?;
-    if login_required(page, options).await? {
-        login(session, options).await?;
-        open_dashboard(session, options).await?;
+    lifecycle
+        .span(
+            "ouverture du tableau de bord",
+            open_dashboard(session, options),
+        )
+        .await?;
+    notify(
+        options,
+        &format!(
+            "page CESAR ouverte : {}",
+            safe_url(&session::current_url(page).await)
+        ),
+    );
+    let needs_login = lifecycle
+        .span(
+            "verification de la connexion",
+            login_required(page, options),
+        )
+        .await?;
+    if needs_login {
+        notify(options, "connexion CESAR requise");
+        lifecycle
+            .span("connexion CESAR", login(session, options))
+            .await?;
+        notify(options, "connexion CESAR reussie");
+        lifecycle
+            .span(
+                "ouverture du tableau de bord apres connexion",
+                open_dashboard(session, options),
+            )
+            .await?;
+    } else {
+        notify(options, "session CESAR deja active");
     }
     // Le calendrier est interactif avant d'avoir rendu les donnees du creneau :
     // attendre son conteneur evite de conclure a tort que le bouton est absent.
@@ -285,45 +466,84 @@ async fn run_session(
         .iter()
         .map(|selector| (*selector).to_owned())
         .collect();
-    let _ = session::wait_visible(page, &calendar, CALENDAR_TIMEOUT).await;
+    let calendar_shown = lifecycle
+        .span(
+            "attente du calendrier",
+            session::wait_visible(page, &calendar, CALENDAR_TIMEOUT),
+        )
+        .await;
+    if calendar_shown.is_ok() {
+        notify(options, "calendrier CESAR visible");
+    } else {
+        notify(options, "calendrier CESAR non detecte apres 10 s");
+    }
     tokio::time::sleep(CALENDAR_SETTLE).await;
-    let buttons = &options.config.selectors.attendance_button;
-    let Ok(selector) = session::wait_visible(page, buttons, session::FIND_TIMEOUT).await else {
-        return Ok(Outcome::absent());
-    };
-    let button = page
-        .find_element(selector)
-        .await
-        .map_err(|error| BrowserError::new(error.to_string()))?;
-    button
-        .click()
-        .await
-        .map_err(|error| BrowserError::new(format!("clic d'emargement refuse : {error}")))?;
+    Ok(())
+}
+
+/// Attend le canvas apres le premier clic et reclique une fois si besoin.
+async fn retry_canvas_open(
+    page: &Page,
+    options: &SignOptions,
+    buttons: &[String],
+    lifecycle: &Lifecycle,
+) {
     // Un clic d'ouverture peut se perdre pendant l'animation ou sous charge :
     // si le canvas n'apparait pas vite, recliquer une fois. On ne rejoue que
     // si la modale n'est pas ouverte (bouton de validation absent), pour ne
     // pas cliquer pendant une ouverture encore en cours. Le canvas garde
     // ensuite son delai complet.
-    if session::wait_visible(
-        page,
-        &options.config.selectors.signature_canvas,
-        OPEN_RETRY_DELAY,
-    )
-    .await
-    .is_err()
-    {
-        let modal_closed = matches!(
-            session::first_visible(page, &options.config.selectors.signature_save).await,
-            Ok(None)
-        );
-        if modal_closed
-            && let Ok(Some(selector)) = session::first_visible(page, buttons).await
-            && let Ok(button) = page.find_element(selector).await
-        {
-            let _ = button.click().await;
+    let early = lifecycle
+        .span(
+            "attente rapide du canvas",
+            session::wait_visible(
+                page,
+                &options.config.selectors.signature_canvas,
+                OPEN_RETRY_DELAY,
+            ),
+        )
+        .await;
+    if early.is_ok() {
+        notify(options, "canvas visible avant la fin du delai d'ouverture");
+        return;
+    }
+    let modal_closed = matches!(
+        session::first_visible(page, &options.config.selectors.signature_save).await,
+        Ok(None)
+    );
+    let button_state = session::first_visible(page, buttons).await;
+    let button_visible = matches!(button_state, Ok(Some(_)));
+    notify(
+        options,
+        &format!(
+            "canvas absent apres 10 s (modale fermee: {modal_closed}, bouton visible: {button_visible})"
+        ),
+    );
+    if !modal_closed {
+        notify(options, "reclic ignore : modale deja ouverte");
+        return;
+    }
+    match button_state {
+        Ok(Some(selector)) => match page.find_element(selector).await {
+            Ok(button) => match button.click().await {
+                Ok(_) => notify(options, "reclic d'ouverture envoye"),
+                Err(error) => notify(options, &format!("reclic d'ouverture refuse : {error}")),
+            },
+            Err(error) => {
+                notify(
+                    options,
+                    &format!("reclic impossible : bouton introuvable ({error})"),
+                );
+            }
+        },
+        Ok(None) => notify(options, "reclic impossible : bouton absent"),
+        Err(error) => {
+            notify(
+                options,
+                &format!("reclic impossible : etat du bouton illisible ({error})"),
+            );
         }
     }
-    sign_canvas(session, options, points, save, diagnostics, lifecycle).await
 }
 
 async fn open_dashboard(
@@ -450,6 +670,11 @@ const FILL_JS: &str = "function(selector, value, expected) {
   return element.value === value;
 }";
 
+/// URL sans requete ni fragment, pour le journal.
+fn safe_url(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
 /// Origine normalisee, sans chemin, requete ni fragment.
 fn origin_text(url: &str) -> Option<String> {
     let (scheme, host, port) = origin_parts(url)?;
@@ -484,16 +709,42 @@ fn origin_parts(url: &str) -> Option<(String, String, Option<u16>)> {
     Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase(), port))
 }
 
-async fn sign_canvas(
-    session: &BrowserSession,
+/// Releve l'etat utile de la page quand la signature n'a pas demarre.
+async fn page_state(page: &Page, options: &SignOptions) -> Value {
+    let arguments = vec![
+        json!(options.config.selectors.attendance_button),
+        json!(options.config.selectors.signature_canvas),
+        json!(options.config.selectors.signature_save),
+    ];
+    let value = session::evaluate(page, PAGE_STATE_JS, arguments)
+        .await
+        .unwrap_or(Value::Null);
+    value
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Conserve page, console et etat DOM quand le canvas n'apparait pas.
+async fn save_canvas_failure(
+    page: &Page,
     options: &SignOptions,
-    points: &[SignaturePoint],
-    save: &mut SaveState,
     diagnostics: &mut Diagnostics,
+    capture: ConsoleCapture,
+) {
+    let state = page_state(page, options).await;
+    notify(options, &format!("etat de la page a l'echec : {state}"));
+    diagnostics.set_section("consoleEvents", capture.finish(page).await);
+    diagnostics.set_section("failure", state);
+    diagnostics.save_failure(page).await;
+}
+
+async fn wait_canvas(
+    page: &Page,
+    options: &SignOptions,
     lifecycle: &Lifecycle,
-) -> Result<Outcome, BrowserError> {
-    let page = &session.page;
-    let selector = lifecycle
+) -> Result<String, BrowserError> {
+    let wait = lifecycle
         .span(
             "attente du canvas",
             session::wait_visible(
@@ -502,25 +753,70 @@ async fn sign_canvas(
                 CANVAS_TIMEOUT,
             ),
         )
-        .await?;
+        .await;
+    match wait {
+        Ok(selector) => {
+            notify(
+                options,
+                &format!("canvas de signature visible ({selector})"),
+            );
+            Ok(selector)
+        }
+        Err(error) => {
+            notify(
+                options,
+                &format!(
+                    "canvas de signature absent apres 30 s sur {}",
+                    safe_url(&session::current_url(page).await)
+                ),
+            );
+            Err(error)
+        }
+    }
+}
+
+async fn sign_canvas(
+    session: &BrowserSession,
+    options: &SignOptions,
+    points: &[SignaturePoint],
+    save: &mut SaveState,
+    diagnostics: &mut Diagnostics,
+    lifecycle: &Lifecycle,
+    capture: ConsoleCapture,
+) -> Result<Outcome, BrowserError> {
+    let page = &session.page;
+    let selector = match wait_canvas(page, options, lifecycle).await {
+        Ok(selector) => selector,
+        Err(error) => {
+            save_canvas_failure(page, options, diagnostics, capture).await;
+            return Err(error);
+        }
+    };
     let canvas = page
         .find_element(selector.clone())
         .await
         .map_err(|error| BrowserError::new(error.to_string()))?;
     let _ = canvas.scroll_into_view().await;
-    let frame = lifecycle
+    let frame = match lifecycle
         .span(
             "mesure du canvas stable",
             trace::stable_box(&canvas, Duration::from_secs(2)),
         )
-        .await?
-        .ok_or_else(|| BrowserError::new("canvas de signature sans dimensions"))?;
-    if frame.width <= 0.0 || frame.height <= 0.0 {
-        return Err(BrowserError::new("canvas de signature sans dimensions"));
-    }
+        .await
+    {
+        Ok(Some(frame)) if frame.width > 0.0 && frame.height > 0.0 => frame,
+        Ok(_) => {
+            save_canvas_failure(page, options, diagnostics, capture).await;
+            return Err(BrowserError::new("canvas de signature sans dimensions"));
+        }
+        Err(error) => {
+            save_canvas_failure(page, options, diagnostics, capture).await;
+            return Err(error);
+        }
+    };
+    notify(options, "canvas stable et mesurable");
     diagnostics.begin(&canvas).await;
     input_events::install(&canvas).await;
-    let capture = ConsoleCapture::start(page).await;
     canvas_lifecycle::begin(&canvas, &selector).await;
     // Le trace est garde pour etre rendu apres la sauvegarde : un trace refuse
     // doit quand meme laisser son diagnostic et sa vie de canvas.
@@ -549,6 +845,20 @@ async fn sign_canvas(
         })
         .await;
     drawn?;
+    confirm_signature(page, options, save, lifecycle).await
+}
+
+/// Envoie la confirmation et attend l'enregistrement par CESAR.
+async fn confirm_signature(
+    page: &Page,
+    options: &SignOptions,
+    save: &mut SaveState,
+    lifecycle: &Lifecycle,
+) -> Result<Outcome, BrowserError> {
+    notify(
+        options,
+        "trace accepte, recherche du bouton de confirmation",
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     let save_selector = lifecycle
         .span(
@@ -556,6 +866,7 @@ async fn sign_canvas(
             session::wait_visible(page, &options.config.selectors.signature_save, SAVE_TIMEOUT),
         )
         .await?;
+    notify(options, "bouton de confirmation visible");
     let save_button = page
         .find_element(save_selector)
         .await
@@ -568,6 +879,7 @@ async fn sign_canvas(
     lifecycle
         .span("clic de confirmation", click_save(&save_button))
         .await?;
+    notify(options, "clic de confirmation envoye");
     let _ = overlay::status(page, "Envoi à CESAR…").await;
     match lifecycle
         .span(
@@ -576,8 +888,17 @@ async fn sign_canvas(
         )
         .await
     {
-        Ok(confirmation) => finish_signed(page, options, lifecycle, confirmation).await,
-        Err(error) => finish_timeout(page, options, save, error).await,
+        Ok(confirmation) => {
+            notify(options, "confirmation CESAR recue");
+            finish_signed(page, options, lifecycle, confirmation).await
+        }
+        Err(error) => {
+            notify(
+                options,
+                "confirmation CESAR non recue, verification par rechargement",
+            );
+            finish_timeout(page, options, save, error).await
+        }
     }
 }
 
@@ -599,6 +920,9 @@ async fn finish_signed(
     // le contraire. Ne jamais renvoyer une signature sur ce doute, c'est le
     // cycle suivant qui tranchera.
     let result = verified.map(|()| Outcome::signed_with(Some(confirmation)));
+    if result.is_ok() {
+        notify(options, "signature verifiee apres rafraichissement");
+    }
     let _ = overlay::remove(page).await;
     result
 }
@@ -760,9 +1084,11 @@ async fn draw_checked(
     diagnostics.add_step("trace direct", canvas, ink).await;
     diagnostics.set_coverage(coverage);
     if accepted(ink, coverage, threshold) {
+        notify(options, "trace direct accepte");
         overlay::progress(page, 1.0).await?;
         return Ok(());
     }
+    notify(options, "trace direct insuffisant, rejeu du trace");
     if lifecycle
         .track(
             "attente du canvas cliquable",
@@ -809,12 +1135,14 @@ async fn draw_checked(
     diagnostics.set_coverage(coverage);
     overlay::progress(page, 1.0).await?;
     if !accepted(ink, coverage, threshold) {
+        notify(options, "trace refuse apres rejeu");
         // Relancer tout le parcours pourrait signer un autre creneau devenu
         // visible entre-temps, alors que le moteur croit encore traiter le
         // premier. Un trace partiel rend la main pour une decision fraiche.
         save.forbid_retry = true;
         return Err(BrowserError::new(rejection(ink, coverage, threshold)));
     }
+    notify(options, "trace accepte apres rejeu");
     Ok(())
 }
 
@@ -891,6 +1219,56 @@ mod tests {
 
     fn reference() -> trace::Extent {
         trace::extent(&[(10.0, 10.0), (300.0, 140.0)], 320.0, 150.0)
+    }
+
+    #[test]
+    fn transmet_les_etapes_a_l_observateur() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        let observer = StepObserver::new(move |message| {
+            recorded.lock().expect("verrou").push(message.to_owned());
+        });
+        observer.notify("clic d'ouverture envoye");
+        assert_eq!(
+            seen.lock().expect("verrou").as_slice(),
+            ["clic d'ouverture envoye"]
+        );
+    }
+
+    #[test]
+    fn releve_l_etat_de_la_page_sans_secret() {
+        for key in [
+            "readyState",
+            "visibility",
+            "button",
+            "covered",
+            "disabled",
+            "canvas",
+            "canvasCount",
+            "save",
+            "modalOpen",
+            "modalClass",
+        ] {
+            assert!(PAGE_STATE_JS.contains(key), "cle absente : {key}");
+        }
+        for secret in ["password", "cookie", "localStorage", "sessionStorage"] {
+            assert!(
+                !PAGE_STATE_JS.contains(secret),
+                "le releve ne doit pas lire {secret}"
+            );
+        }
+    }
+
+    #[test]
+    fn retire_la_requete_de_l_url_journalisee() {
+        assert_eq!(
+            safe_url("https://cesar.example/dashboard?token=secret#ancre"),
+            "https://cesar.example/dashboard"
+        );
+        assert_eq!(
+            safe_url("https://cesar.example/connexion"),
+            "https://cesar.example/connexion"
+        );
     }
 
     #[test]
