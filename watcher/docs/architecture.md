@@ -333,8 +333,9 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   repliées avec leur explication. Les versions sont comparées à celle du
   binaire et signalées par un badge « à jour » ou « à mettre à jour », les
   dates et paramètres sont lisibles, et l'historique global est replié en bas
-  de page. La clé privée ne quitte pas la machine et le serveur n'écoute que
-  sur la boucle locale.
+  de page. Un thème sombre suit le réglage du système et reste basculable
+  manuellement depuis l'en-tête. La clé privée ne quitte pas la machine et le
+  serveur n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
