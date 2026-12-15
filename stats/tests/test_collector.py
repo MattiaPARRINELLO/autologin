@@ -118,6 +118,27 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(devices[0]["host"], "PC-DE-MATTIA")
         self.assertEqual(devices[0]["version"], "1.1.1")
 
+    def test_old_devices_are_hidden(self) -> None:
+        self.store.record("a" * 32, "install", "1.2.0", "windows")
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE events SET created_at = ?",
+                ("2000-01-01T00:00:00+00:00",),
+            )
+        self.assertEqual(self.store.devices(), [])
+
+    def test_recent_poll_keeps_a_device_visible(self) -> None:
+        self.store.record("a" * 32, "install", "1.2.0", "windows")
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE events SET created_at = ?",
+                ("2000-01-01T00:00:00+00:00",),
+            )
+        self.store.touch_device("a" * 32)
+        devices = self.store.devices()
+        self.assertEqual(len(devices), 1)
+        self.assertNotEqual(devices[0]["seen_at"], "2000-01-01T00:00:00+00:00")
+
     def test_empty_summary(self) -> None:
         totals = self.store.summary()["totals"]
         self.assertEqual(totals["installs"], 0)

@@ -19,3 +19,10 @@ Les éléments suivants ne sont pas repris :
 `curl_cffi` est utilisé comme client HTTP avec profil Chrome afin de conserver
 une empreinte réseau cohérente. Cette imitation ne garantit pas une
 indistinguabilité absolue et ne remplace pas le repli navigateur.
+
+## Animations de l'interface d'assistance
+
+L'interface locale d'assistance embarque GSAP 3.15.0, distribué sous la licence
+standard GreenSock, pour animer les transitions sans dépendre d'un service
+externe. Le fichier minifié est embarqué dans le binaire et servi uniquement sur
+la boucle locale.

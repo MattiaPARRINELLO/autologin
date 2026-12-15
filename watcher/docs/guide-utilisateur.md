@@ -497,7 +497,13 @@ En ligne de commande, `checkmate support keygen` crée les clés de l'éditeur,
 `checkmate support ui` ouvre une page locale sur `127.0.0.1` qui liste les
 appareils, recherche et relance une commande, envoie les journaux à plusieurs
 machines, et télécharge les journaux déjà déchiffrés. Le jeton d'accès est
-déposé en cookie `HttpOnly` au premier chargement.
+déposé en cookie `HttpOnly` au premier chargement. Le raccourci `checkmate
+support-ui` fait la même chose, et le script `scripts/support-ui.sh` (ou la
+commande `checkmate-support-ui` quand il est installé) lance directement
+l'interface depuis le dépôt. Le mot de passe est lu automatiquement dans
+`~/.config/checkmate-support/password` (ou `password.txt`), avec l'utilisateur
+`checkmate` par défaut ; `~/.config/checkmate-support/ui.env` reste lu s'il
+existe pour surcharger les identifiants.
 
 ## Limites
 

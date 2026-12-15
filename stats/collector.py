@@ -108,6 +108,7 @@ MAX_WAITERS = 5000
 MAX_AGENT_BODY = 10 * 1024 * 1024
 COMMAND_RETENTION_DAYS = 30
 MAX_COMMANDS = 200
+DEVICE_ACTIVE_HOURS = 24
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -147,6 +148,10 @@ CREATE TABLE IF NOT EXISTS commands (
     log_path TEXT
 );
 CREATE INDEX IF NOT EXISTS commands_by_install ON commands(install_id);
+CREATE TABLE IF NOT EXISTS device_seen (
+    install_id TEXT PRIMARY KEY,
+    seen_at TEXT NOT NULL
+);
 """
 
 INSERT_EVENT = (
@@ -208,6 +213,11 @@ SQL_COMMANDS = (
 SQL_PURGE_COMMANDS = "SELECT id, log_path FROM commands WHERE created_at < ?"
 DELETE_COMMAND = "DELETE FROM commands WHERE id = ?"
 SQL_COMMAND_LOGS = "SELECT log_path FROM commands WHERE id = ? AND install_id = ?"
+TOUCH_DEVICE = (
+    "INSERT INTO device_seen (install_id, seen_at) VALUES (?, ?) "
+    "ON CONFLICT(install_id) DO UPDATE SET seen_at = excluded.seen_at "
+    "WHERE excluded.seen_at > device_seen.seen_at"
+)
 
 
 class Store:
@@ -327,21 +337,36 @@ class Store:
             "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
 
+    def touch_device(self, install_id: str, at: str | None = None) -> None:
+        """Note le dernier contact d'une installation qui interroge le canal."""
+        seen_at = at or datetime.now(UTC).isoformat(timespec="seconds")
+        with self._connect() as connection:
+            connection.execute(TOUCH_DEVICE, (install_id, seen_at))
+
     def devices(self, limit: int = 200) -> list[dict]:
-        """Dernier evenement de chaque installation, avec la derniere identite vue."""
+        """Appareils actifs, avec la derniere identite et le dernier contact vus."""
+        cutoff = (datetime.now(UTC) - timedelta(hours=DEVICE_ACTIVE_HOURS)).isoformat(
+            timespec="seconds"
+        )
         return [
             dict(row)
             for row in self._rows(
-                "SELECT e.install_id, e.version, e.os, e.created_at AS seen_at, "
+                "SELECT e.install_id, e.version, e.os, "
+                "CASE WHEN s.seen_at > e.created_at THEN s.seen_at "
+                "ELSE e.created_at END AS seen_at, "
                 "(SELECT h.host FROM events h WHERE h.install_id = e.install_id "
                 "AND h.host IS NOT NULL ORDER BY h.id DESC LIMIT 1) AS host, "
                 "(SELECT c.cesar FROM events c WHERE c.install_id = e.install_id "
                 "AND c.cesar IS NOT NULL ORDER BY c.id DESC LIMIT 1) AS cesar, "
                 "(SELECT h.health FROM events h WHERE h.install_id = e.install_id "
                 "AND h.health IS NOT NULL ORDER BY h.id DESC LIMIT 1) AS health "
-                "FROM events e WHERE e.id IN "
-                "(SELECT MAX(id) FROM events GROUP BY install_id) "
+                "FROM events e "
+                "LEFT JOIN device_seen s ON s.install_id = e.install_id "
+                "WHERE e.id IN (SELECT MAX(id) FROM events GROUP BY install_id) "
+                "AND (e.created_at >= ? OR s.seen_at >= ?) "
                 "ORDER BY seen_at DESC LIMIT ?",
+                cutoff,
+                cutoff,
                 limit,
             )
         ]
@@ -879,6 +904,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.agent_limiter.allow(f"install:{install}"):
             self._reject(429, "rate_limited")
             return
+        self.store.touch_device(install)
         commands = self._wait_for_commands(install, query)
         try:
             self._json(200, {"commands": commands})

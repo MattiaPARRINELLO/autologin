@@ -101,6 +101,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("selectors") => selectors_command(&args[1..]),
         Some("support-bundle") => support_command(&args[1..]),
         Some("support") => support_assist_command(&args[1..]),
+        Some("support-ui") => support_ui_command(&args[1..]),
         Some("credentials") => credentials_command(&args[1..]),
         Some("help" | "--help" | "-h") | None => {
             usage();

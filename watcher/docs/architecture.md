@@ -317,12 +317,30 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   `CHECKMATE_SUPPORT_PASSWORD`, ou `--user` et `--password-file`).
   `support decrypt <fichier>` déchiffre une archive de journaux.
 - `checkmate support ui` sert une page locale sur `127.0.0.1` (port aléatoire).
+  L'alias `checkmate support-ui` et `scripts/support-ui.sh` lancent la même
+  interface depuis le dépôt, avec lecture facultative de
+  `~/.config/checkmate-support/ui.env` pour les identifiants.
   Le jeton de l'URL d'amorçage devient un cookie `HttpOnly`, `SameSite=Strict`,
   puis disparaît de l'adresse ; `X-Checkmate-Token` reste accepté. La page
   utilise Geist embarqué, rafraîchit toutes les 5 s, filtre, relance une
   commande, envoie les journaux à tous les appareils visibles, distingue
   « en attente », « livrée », « terminée » et « échec », et déchiffre les
-  journaux à la volée. La clé privée ne quitte pas la machine et le serveur
+  journaux à la volée. Chaque appareil affiche sa dernière connexion en
+  relatif, avec un point vert si le canal a été interrogé depuis moins de cinq
+  minutes et gris sinon ; les appareils sans contact depuis 24 h sont masqués.
+  La page suit un parcours guidé en trois étapes : choisir un appareil dans la
+  liste active (filtrable par état, version ou incident), lire le diagnostic et
+  l'action recommandée dans sa fiche, puis suivre la commande et sa frise
+  d'avancement. Chaque envoi passe par une confirmation intégrée à la fiche et
+  met le bouton à jour selon l'action choisie ; les actions avancées restent
+  repliées avec leur explication. Les versions sont comparées à celle du
+  binaire et signalées par un badge « à jour » ou « à mettre à jour », les
+  dates et paramètres sont lisibles, et l'historique global est replié en bas
+  de page. Un thème sombre suit le réglage du système et reste basculable
+  manuellement depuis l'en-tête. Les entrées de la page, le changement
+  d'appareil, le filtre, les confirmations et la frise sont animés avec GSAP
+  embarqué et servi localement, sans requête externe et avec réduction des
+  mouvements respectée. La clé privée ne quitte pas la machine et le serveur
   n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
