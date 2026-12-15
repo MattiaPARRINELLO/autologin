@@ -47,6 +47,8 @@ pub struct StatusSnapshot {
     #[serde(default)]
     pub last_error_message: Option<String>,
     #[serde(default)]
+    pub last_ok_at: Option<String>,
+    #[serde(default)]
     pub restart_required: bool,
     #[serde(default)]
     pub blocked: Option<UpdateNotice>,
@@ -59,6 +61,19 @@ pub struct StatusSnapshot {
 }
 
 impl StatusSnapshot {
+    /// Vrai si la derniere erreur n'a pas encore ete suivie d'un succes.
+    ///
+    /// `last_error_kind` garde la trace du dernier incident, donc une erreur
+    /// corrigee ne doit plus etre presentee comme active.
+    pub fn last_error_unresolved(&self) -> bool {
+        let Some(error_at) = self.last_error_at.as_deref() else {
+            return false;
+        };
+        self.last_ok_at
+            .as_deref()
+            .is_none_or(|ok_at| ok_at < error_at)
+    }
+
     /// Ton visuel deduit du mode, sans dependre d'une liste fermee.
     pub fn tone(&self) -> Tone {
         match self.mode.as_str() {
@@ -245,6 +260,19 @@ mod tests {
             mode: mode.to_owned(),
             ..StatusSnapshot::default()
         }
+    }
+
+    #[test]
+    fn une_erreur_est_active_tant_qu_aucun_succes_ne_la_suit() {
+        let mut status = snapshot("error");
+        status.last_error_at = Some("2026-11-27T09:00:00".to_owned());
+        assert!(status.last_error_unresolved());
+        status.last_ok_at = Some("2026-11-27T08:00:00".to_owned());
+        assert!(status.last_error_unresolved());
+        status.last_ok_at = Some("2026-11-27T09:05:00".to_owned());
+        assert!(!status.last_error_unresolved());
+        status.last_error_at = None;
+        assert!(!status.last_error_unresolved());
     }
 
     #[test]

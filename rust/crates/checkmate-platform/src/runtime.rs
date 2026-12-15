@@ -148,6 +148,7 @@ pub fn snapshot(input: &SnapshotInput<'_>) -> Value {
         "last_error_at": input.state.meta("last_error_at"),
         "last_error_kind": input.state.meta("last_error_kind"),
         "last_error_message": input.state.meta("last_error_message"),
+        "last_ok_at": input.state.meta("last_ok_at"),
         "restart_required": moteur_demarre(input.started_at)
             && restart_required(input.config_path, input.started_at),
         "blocked": input.blocked.map(|blocked| json!({
