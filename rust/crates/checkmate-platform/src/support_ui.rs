@@ -586,9 +586,8 @@ h1 { font-size:26px; margin:0 0 4px; letter-spacing:-0.02em; }
 .pill { background:var(--card); border:1px solid var(--line); border-radius:999px;
   padding:6px 12px; font-size:13px; color:var(--muted); }
 .pill b { color:var(--ink); font-family:"Geist Mono", monospace; }
-.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
-input[type=search] { flex:1 1 240px; min-width:180px; padding:9px 12px;
-  border:1px solid var(--line); border-radius:10px; background:var(--card);
+input[type=search] { width:100%; padding:9px 12px;
+  border:1px solid var(--line); border-radius:10px; background:#fff;
   color:var(--ink); font:inherit; }
 button { border:0; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
   font-weight:500; cursor:pointer; background:var(--accent); color:#fff; }
@@ -597,13 +596,44 @@ button.small { padding:5px 9px; font-size:12px; }
 select { padding:7px 9px; border:1px solid var(--line); border-radius:10px;
   background:var(--card); color:var(--ink); font:inherit; font-size:13px; }
 h2 { font-size:15px; font-weight:600; margin:28px 0 10px; }
-.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:14px; background:var(--card); }
-table { width:100%; border-collapse:collapse; min-width:760px; }
-th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line);
-  font-size:13px; vertical-align:top; }
+h3 { font-size:14px; font-weight:600; margin:20px 0 10px; }
+.layout { display:grid; grid-template-columns:minmax(280px, 360px) 1fr;
+  gap:16px; align-items:start; }
+.panel { border:1px solid var(--line); border-radius:14px; background:var(--card);
+  padding:14px; }
+.panel-head { display:flex; justify-content:space-between; align-items:center;
+  gap:8px; margin-bottom:10px; }
+.panel-head h2 { margin:0; }
+.device-list { display:grid; gap:8px; margin-top:12px; max-height:520px;
+  overflow-y:auto; }
+.device-item { width:100%; border:1px solid var(--line); border-radius:12px;
+  background:#fff; padding:10px 12px; color:var(--ink); cursor:pointer;
+  display:grid; gap:5px; text-align:left; font:inherit; }
+.device-item:hover { border-color:var(--accent); }
+.device-item.selected { border-color:var(--accent);
+  box-shadow:0 0 0 2px rgba(180,71,42,.14); }
+.device-name { display:flex; justify-content:space-between; align-items:center;
+  gap:8px; font-weight:600; }
+.device-meta { display:flex; flex-wrap:wrap; gap:10px; color:var(--muted);
+  font-size:12px; }
+.detail-panel { min-width:0; }
+.detail-panel h2 { margin:0; }
+.detail-sub { color:var(--muted); font-size:12px; margin-top:4px;
+  display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.detail-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));
+  gap:10px; margin:14px 0; }
+.field { border:1px solid var(--line); border-radius:10px; padding:8px 10px;
+  background:#fff; min-width:0; }
+.field .label { font-size:11px; text-transform:uppercase; letter-spacing:.06em;
+  color:var(--muted); }
+.field .value { margin-top:3px; font-size:13px; word-break:break-word; }
+.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px;
+  background:#fff; }
+table { width:100%; border-collapse:collapse; min-width:560px; }
+th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line);
+  font-size:12px; vertical-align:top; }
 th { color:var(--muted); font-weight:600; white-space:nowrap; }
 tr:last-child td { border-bottom:0; }
-td.actions { white-space:normal; min-width:280px; }
 .action-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .advanced { margin-top:8px; color:var(--muted); font-size:12px; }
 .advanced summary { cursor:pointer; color:var(--accent); font-weight:500; }
@@ -629,6 +659,10 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
   font-size:13px; opacity:0; transform:translateY(8px); transition:.2s; pointer-events:none; }
 #status.show { opacity:1; transform:none; }
 #status.bad { background:var(--bad); }
+@media (max-width: 860px) {
+  .layout { grid-template-columns:1fr; }
+  .device-list { max-height:none; }
+}
 </style>
 </head>
 <body>
@@ -641,15 +675,17 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
   <span class="pill">En attente <b id="count-pending">0</b></span>
   <span class="pill">Échecs <b id="count-errors">0</b></span>
 </div>
-<div class="bar">
-  <input id="search" type="search" placeholder="Filtrer par machine, compte, installation ou action">
-  <button class="ghost" id="logs-all">Journaux sur tous</button>
+<div class="layout">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Appareils</h2>
+      <button class="ghost small" id="logs-all">Journaux sur tous</button>
+    </div>
+    <input id="search" type="search" placeholder="Filtrer par machine, compte ou installation">
+    <div id="devices" class="device-list"></div>
+  </section>
+  <section class="panel detail-panel" id="detail"></section>
 </div>
-<h2>Appareils</h2>
-<div class="scroll"><table><thead><tr><th>Machine</th><th>Compte CESAR</th>
-<th>Installation</th><th>Version</th><th>Dernière connexion</th><th>État</th>
-<th>Actions</th></tr></thead>
-<tbody id="devices"></tbody></table></div>
 <h2>Commandes</h2>
 <div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Paramètres</th>
 <th>Statut</th><th>Détail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
@@ -696,7 +732,7 @@ const ACTION_LABELS = {
   restart: "Redémarrer"
 };
 const state = {
-  devices: [], commands: [], filter: "", busy: false,
+  devices: [], commands: [], filter: "", busy: false, selected: null,
   openAdvanced: new Set(), advancedChoice: new Map(), commonChoice: new Map()
 };
 const $ = (id) => document.getElementById(id);
@@ -763,16 +799,14 @@ function isRecent(row) {
 function recentDevices() {
   return state.devices.filter(isRecent);
 }
-function seenCell(row) {
-  const td = document.createElement("td");
+function seenBadge(row) {
   const span = document.createElement("span");
   span.className = "seen " + (isOnline(row) ? "online" : "offline");
   span.textContent = relativeTime(row.seen_at);
   span.title = row.seen_at
     ? new Date(row.seen_at).toLocaleString("fr-FR")
     : "Jamais vu";
-  td.append(span);
-  return td;
+  return span;
 }
 function statusOf(row) {
   if (row.status === "ok") return ["Terminée", "ok"];
@@ -873,9 +907,8 @@ function sendButton(label) {
   button.className = "ghost small";
   return button;
 }
-function actionCell(row) {
-  const td = document.createElement("td");
-  td.className = "actions";
+function actionControls(row) {
+  const wrapper = document.createElement("div");
   const bar = document.createElement("div");
   bar.className = "action-bar";
   const logs = document.createElement("button");
@@ -925,39 +958,163 @@ function actionCell(row) {
   advancedGo.onclick = () => send(row.install_id, advancedSelect.value);
   advancedBody.append(advancedSelect, advancedGo, advancedHint);
   details.append(summary, advancedBody);
-  td.append(bar, details);
-  return td;
+  wrapper.append(bar, details);
+  return wrapper;
 }
 function devicesBusy() {
-  const body = $("devices");
   const active = document.activeElement;
-  if (active && body.contains(active) && active.tagName === "SELECT") return true;
-  return body.querySelector("details[open]") !== null;
+  for (const id of ["devices", "detail"]) {
+    const root = $(id);
+    if (active && root.contains(active) && active.tagName === "SELECT") return true;
+    if (root.querySelector("details[open]") !== null) return true;
+  }
+  return false;
 }
-function renderDevices() {
-  if (devicesBusy()) return;
-  const body = $("devices");
-  body.replaceChildren();
-  const rows = recentDevices().filter((row) => matches(row.host, row.cesar, row.install_id, row.version));
+function deviceItem(row) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "device-item" + (row.install_id === state.selected ? " selected" : "");
+  const name = document.createElement("div");
+  name.className = "device-name";
+  const host = document.createElement("span");
+  host.textContent = row.host || "Machine sans nom";
+  name.append(host, seenBadge(row));
+  const meta = document.createElement("div");
+  meta.className = "device-meta";
+  for (const text of [row.cesar || "Compte CESAR inconnu", "v" + row.version, row.os || ""]) {
+    if (!text) continue;
+    const span = document.createElement("span");
+    span.textContent = text;
+    meta.append(span);
+  }
+  const health = healthOf(row.health);
+  meta.append(badge(health[0], health[1]));
+  button.append(name, meta);
+  button.onclick = () => {
+    if (state.selected === row.install_id) return;
+    state.openAdvanced.clear();
+    state.selected = row.install_id;
+    renderDevices(true);
+  };
+  return button;
+}
+function field(label, value) {
+  const box = document.createElement("div");
+  box.className = "field";
+  const name = document.createElement("div");
+  name.className = "label";
+  name.textContent = label;
+  const content = document.createElement("div");
+  content.className = "value";
+  if (value instanceof Node) content.append(value);
+  else content.textContent = value == null || value === "" ? "-" : value;
+  box.append(name, content);
+  return box;
+}
+function commandRow(row, includeInstall) {
+  const tr = document.createElement("tr");
+  if (includeInstall) {
+    tr.append(Object.assign(cell(row.install), { className: "mono" }));
+  }
+  const status = statusOf(row);
+  const statusCell = document.createElement("td");
+  statusCell.append(badge(status[0], status[1]));
+  const logCell = document.createElement("td");
+  if (row.has_log) {
+    const link = document.createElement("a");
+    link.href = "api/log?install=" + encodeURIComponent(row.install) +
+      "&id=" + encodeURIComponent(row.id);
+    link.textContent = "Télécharger";
+    logCell.append(link);
+  } else {
+    logCell.textContent = "-";
+  }
+  tr.append(cell(actionLabel(row)),
+    Object.assign(cell(row.params ? JSON.stringify(row.params) : "-"), { className: "mono" }),
+    statusCell, detailCell(row.detail), cell(row.created_at), logCell, retryCell(row));
+  return tr;
+}
+function commandsTable(rows, includeInstall, emptyLabel) {
+  const wrap = document.createElement("div");
+  wrap.className = "scroll";
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  const headers = includeInstall
+    ? ["Installation", "Action", "Paramètres", "Statut", "Détail", "Date", "Journal", ""]
+    : ["Action", "Paramètres", "Statut", "Détail", "Date", "Journal", ""];
+  for (const label of headers) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const body = document.createElement("tbody");
   if (!rows.length) {
     const tr = document.createElement("tr");
-    const td = cell("Aucun appareil");
+    const td = cell(emptyLabel);
     td.className = "empty";
-    td.colSpan = 7;
+    td.colSpan = headers.length;
     tr.append(td);
     body.append(tr);
+  } else {
+    for (const row of rows) body.append(commandRow(row, includeInstall));
+  }
+  table.append(thead, body);
+  wrap.append(table);
+  return wrap;
+}
+function renderDetail(row) {
+  const panel = $("detail");
+  panel.replaceChildren();
+  if (!row) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "Sélectionne un appareil pour afficher ses actions et ses commandes.";
+    panel.append(empty);
     return;
   }
-  for (const row of rows) {
-    const tr = document.createElement("tr");
-    const health = healthOf(row.health);
-    const stateCell = document.createElement("td");
-    stateCell.append(badge(health[0], health[1]));
-    tr.append(cell(row.host || "-"), cell(row.cesar || "-"),
-      Object.assign(cell(row.install_id), { className: "mono" }),
-      cell(row.version), seenCell(row), stateCell, actionCell(row));
-    body.append(tr);
+  const title = document.createElement("h2");
+  title.textContent = row.host || "Machine sans nom";
+  const sub = document.createElement("div");
+  sub.className = "detail-sub";
+  sub.append(Object.assign(document.createElement("span"), {
+    className: "mono", textContent: row.install_id
+  }));
+  const health = healthOf(row.health);
+  sub.append(badge(health[0], health[1]));
+  const grid = document.createElement("div");
+  grid.className = "detail-grid";
+  grid.append(
+    field("Compte CESAR", row.cesar || "-"),
+    field("Version", "v" + row.version),
+    field("Système", row.os || "-"),
+    field("Dernière connexion", seenBadge(row))
+  );
+  const actionsTitle = document.createElement("h3");
+  actionsTitle.textContent = "Actions à distance";
+  const commandsTitle = document.createElement("h3");
+  commandsTitle.textContent = "Commandes de cet appareil";
+  const commands = state.commands.filter((item) => item.install === row.install_id);
+  panel.append(title, sub, grid, actionsTitle, actionControls(row), commandsTitle,
+    commandsTable(commands, false, "Aucune commande pour cet appareil"));
+}
+function renderDevices(force) {
+  if (!force && devicesBusy()) return;
+  const rows = recentDevices().filter((row) => matches(row.host, row.cesar, row.install_id, row.version));
+  if (!rows.some((row) => row.install_id === state.selected)) {
+    state.selected = rows.length ? rows[0].install_id : null;
+    state.openAdvanced.clear();
   }
+  const list = $("devices");
+  list.replaceChildren(...rows.map(deviceItem));
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "Aucun appareil";
+    list.append(empty);
+  }
+  renderDetail(rows.find((row) => row.install_id === state.selected) || null);
 }
 function retryCell(row) {
   const td = document.createElement("td");
@@ -984,27 +1141,7 @@ function renderCommands() {
     body.append(tr);
     return;
   }
-  for (const row of rows) {
-    const tr = document.createElement("tr");
-    const status = statusOf(row);
-    const statusCell = document.createElement("td");
-    statusCell.append(badge(status[0], status[1]));
-    const logCell = document.createElement("td");
-    if (row.has_log) {
-      const link = document.createElement("a");
-      link.href = "api/log?install=" + encodeURIComponent(row.install) +
-        "&id=" + encodeURIComponent(row.id);
-      link.textContent = "Télécharger";
-      logCell.append(link);
-    } else {
-      logCell.textContent = "-";
-    }
-    tr.append(Object.assign(cell(row.install), { className: "mono" }),
-      cell(actionLabel(row)),
-      Object.assign(cell(row.params ? JSON.stringify(row.params) : "-"), { className: "mono" }),
-      statusCell, detailCell(row.detail), cell(row.created_at), logCell, retryCell(row));
-    body.append(tr);
-  }
+  for (const row of rows) body.append(commandRow(row, true));
 }
 function renderCounts() {
   $("count-devices").textContent = recentDevices().length;
@@ -1031,7 +1168,7 @@ async function refresh() {
 }
 $("search").addEventListener("input", (event) => {
   state.filter = event.target.value.trim().toLowerCase();
-  renderDevices();
+  renderDevices(true);
   renderCommands();
 });
 $("logs-all").addEventListener("click", sendAll);
