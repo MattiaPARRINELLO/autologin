@@ -654,16 +654,22 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 <script>
 const ONLINE_WINDOW_MS = 5 * 60 * 1000;
 const DEVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
-const CHOICES = {
+const ACTIONS = [
+  ["diagnostic", "Diagnostic rapide", "État court de la machine, sans archive"],
+  ["probe", "Tester CESAR", "Ouvre une session et vérifie le calendrier"],
+  ["update", "Mettre à jour", "Installe la dernière version disponible"],
+  ["restart", "Redémarrer", "Relance le moteur CheckMate"]
+];
+const ACTION_LABELS = {
   logs: "Journaux",
-  diagnostic: "Diagnostic",
-  probe: "Vérifier CESAR",
-  selectors: "Sélecteurs",
-  session: "Réinitialiser la session",
-  autostart: "Activer l'autostart",
-  "autostart-off": "Désactiver l'autostart",
+  diagnostic: "Diagnostic rapide",
+  probe: "Tester CESAR",
+  selectors: "Recharger les sélecteurs",
+  session: "Réinitialiser la session CESAR",
+  autostart: "Activer le démarrage auto",
+  "autostart-off": "Désactiver le démarrage auto",
   debug: "Débogage 15 min",
-  browser: "Navigateur",
+  browser: "Vérifier le navigateur",
   update: "Mettre à jour",
   rollback: "Revenir à une version",
   restart: "Redémarrer"
@@ -701,6 +707,14 @@ function paramsFor(action) {
 function matches(...values) {
   if (!state.filter) return true;
   return values.filter(Boolean).join(" ").toLowerCase().includes(state.filter);
+}
+function actionLabel(row) {
+  if (row.action === "update" && row.params && row.params.version) {
+    return "Revenir à la version " + row.params.version;
+  }
+  const key = row.action === "autostart" && row.params && row.params.enabled === false
+    ? "autostart-off" : row.action;
+  return ACTION_LABELS[key] || row.action;
 }
 function relativeTime(value) {
   if (!value) return "-";
@@ -779,7 +793,7 @@ async function send(install, action, override) {
     params = { version: version.trim() };
   }
   state.busy = true;
-  note("Envoi de " + CHOICES[action].toLowerCase() + "...");
+  note("Envoi de " + (ACTION_LABELS[action] || action).toLowerCase() + "...");
   try {
     const response = await fetch("api/send", {
       method: "POST",
@@ -816,20 +830,26 @@ function actionCell(row) {
   const td = document.createElement("td");
   td.className = "actions";
   const logs = document.createElement("button");
+  logs.type = "button";
   logs.textContent = "Journaux";
+  logs.title = "Télécharge l'archive de support chiffrée";
   logs.className = "small";
   logs.onclick = () => send(row.install_id, "logs");
   const select = document.createElement("select");
-  for (const [value, label] of Object.entries(CHOICES)) {
-    if (value === "logs") continue;
+  for (const [value, label, hint] of ACTIONS) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = label;
+    option.title = hint;
     select.append(option);
   }
+  const hintFor = (value) => (ACTIONS.find(([id]) => id === value) || [])[2] || "";
   const go = document.createElement("button");
+  go.type = "button";
   go.textContent = "Envoyer";
+  go.title = hintFor(select.value);
   go.className = "ghost small";
+  select.onchange = () => { go.title = hintFor(select.value); };
   go.onclick = () => send(row.install_id, select.value);
   td.append(logs, " ", select, " ", go);
   return td;
@@ -899,7 +919,7 @@ function renderCommands() {
       logCell.textContent = "-";
     }
     tr.append(Object.assign(cell(row.install), { className: "mono" }),
-      cell(CHOICES[row.action] || row.action),
+      cell(actionLabel(row)),
       Object.assign(cell(row.params ? JSON.stringify(row.params) : "-"), { className: "mono" }),
       statusCell, detailCell(row.detail), cell(row.created_at), logCell, retryCell(row));
     body.append(tr);
