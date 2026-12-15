@@ -697,7 +697,7 @@ const ACTION_LABELS = {
 };
 const state = {
   devices: [], commands: [], filter: "", busy: false,
-  openAdvanced: new Set(), advancedChoice: new Map()
+  openAdvanced: new Set(), advancedChoice: new Map(), commonChoice: new Map()
 };
 const $ = (id) => document.getElementById(id);
 
@@ -885,8 +885,13 @@ function actionCell(row) {
   logs.className = "small";
   logs.onclick = () => send(row.install_id, "logs");
   const select = actionSelect(ACTIONS, () => {
+    state.commonChoice.set(row.install_id, select.value);
     go.title = hintFor(ACTIONS, select.value);
   });
+  const savedCommon = state.commonChoice.get(row.install_id);
+  if (savedCommon && ACTIONS.some(([id]) => id === savedCommon)) {
+    select.value = savedCommon;
+  }
   const go = sendButton("Envoyer");
   go.title = hintFor(ACTIONS, select.value);
   go.onclick = () => send(row.install_id, select.value);
@@ -923,7 +928,14 @@ function actionCell(row) {
   td.append(bar, details);
   return td;
 }
+function devicesBusy() {
+  const body = $("devices");
+  const active = document.activeElement;
+  if (active && body.contains(active) && active.tagName === "SELECT") return true;
+  return body.querySelector("details[open]") !== null;
+}
 function renderDevices() {
+  if (devicesBusy()) return;
   const body = $("devices");
   body.replaceChildren();
   const rows = recentDevices().filter((row) => matches(row.host, row.cesar, row.install_id, row.version));
