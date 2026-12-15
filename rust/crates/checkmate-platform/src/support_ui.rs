@@ -43,6 +43,8 @@ const GEIST_REGULAR: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/Gei
 const GEIST_MEDIUM: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/Geist-Medium.ttf");
 const GEIST_SEMIBOLD: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/Geist-SemiBold.ttf");
 const GEIST_MONO: &[u8] = include_bytes!("../../checkmate-ui/assets/fonts/GeistMono-Regular.ttf");
+/// Moteur d'animations embarqué, servi localement sans requête externe.
+const GSAP_JS: &str = include_str!("support_ui_gsap.min.js");
 
 /// Configuration de l'interface locale.
 #[derive(Clone)]
@@ -191,6 +193,13 @@ fn serve(mut stream: TcpStream, context: &Context) -> std::io::Result<()> {
             200,
             "text/html; charset=utf-8",
             page().as_bytes(),
+            None,
+        ),
+        ("GET", "/gsap.min.js") => respond(
+            &mut stream,
+            200,
+            "text/javascript; charset=utf-8",
+            GSAP_JS.as_bytes(),
             None,
         ),
         ("GET", "/fonts/geist-regular.ttf") => {
@@ -582,6 +591,7 @@ const PAGE: &str = r##"<!doctype html>
   --guide-info-bg:#f4f8fb; --guide-ok-bg:#f0f7f3;
   --guide-wait-bg:#faf6ea; --guide-bad-bg:#fbf1f1;
   --shadow:rgba(180,71,42,.14);
+  --on-accent:#ffffff;
   --brand-bg:#1f1b16; --brand-fg:#ffffff;
   --toast-bg:#1f1b16; --toast-fg:#ffffff;
 }
@@ -596,6 +606,7 @@ html[data-theme="dark"] {
   --guide-info-bg:#1b2833; --guide-ok-bg:#1a2c23;
   --guide-wait-bg:#2e2718; --guide-bad-bg:#331d1d;
   --shadow:rgba(0,0,0,.35);
+  --on-accent:#16130f;
   --brand-bg:#e07a55; --brand-fg:#16130f;
   --toast-bg:#f1eadf; --toast-fg:#16130f;
 }
@@ -651,8 +662,7 @@ input[type=search], input[type=text] { width:100%; padding:9px 12px;
   color:var(--ink); font:inherit; }
 button { display:inline-flex; align-items:center; justify-content:center; gap:5px;
   border:0; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
-  font-weight:500; cursor:pointer; background:var(--accent); color:#fff; }
-html[data-theme="dark"] button:not(.ghost) { color:#16130f; }
+  font-weight:500; cursor:pointer; background:var(--accent); color:var(--on-accent); }
 button.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
 button.small { padding:5px 9px; font-size:12px; }
 button.primary { padding:10px 16px; font-size:14px; font-weight:600; }
@@ -891,6 +901,7 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 </details>
 </main>
 <div id="status" role="status" aria-live="polite"></div>
+<script src="gsap.min.js"></script>
 <script>
 const ONLINE_WINDOW_MS = 5 * 60 * 1000;
 const DEVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -951,10 +962,66 @@ const ACTION_ICONS = {
 const state = {
   devices: [], commands: [], filter: "", deviceFilter: "all", busy: false,
   selected: null, feedback: null, confirm: null, actionChoice: new Map(),
-  manualOpen: new Set(), historyOpen: new Set()
+  manualOpen: new Set(), historyOpen: new Set(), lastAnimatedSelection: undefined
 };
 const $ = (id) => document.getElementById(id);
 const THEME_KEY = "checkmate-support-theme";
+const motion = window.gsap ? gsap.matchMedia() : null;
+const motionState = {
+  reduce: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+};
+if (motion) {
+  motion.add({ reduceMotion: "(prefers-reduced-motion: reduce)" }, (context) => {
+    motionState.reduce = context.conditions.reduceMotion;
+  });
+}
+function animatePageIn() {
+  if (!window.gsap || motionState.reduce) return;
+  gsap.fromTo([".topbar", ".summary", ".workspace", ".global-history"],
+    { y: 14, autoAlpha: 0 },
+    { y: 0, autoAlpha: 1, duration: 0.45, stagger: 0.07, ease: "power2.out",
+      clearProps: "transform,opacity,visibility" });
+}
+function animateDetailIn(panel) {
+  if (!window.gsap || motionState.reduce) return;
+  if (state.lastAnimatedSelection === state.selected) return;
+  state.lastAnimatedSelection = state.selected;
+  gsap.fromTo(panel, { y: 10, autoAlpha: 0 },
+    { y: 0, autoAlpha: 1, duration: 0.28, ease: "power2.out",
+      clearProps: "transform,opacity,visibility" });
+}
+function animateDeviceList() {
+  if (!window.gsap || motionState.reduce) return;
+  const items = document.querySelectorAll("#devices .device-item");
+  if (!items.length) return;
+  gsap.fromTo(items, { y: 8, autoAlpha: 0 },
+    { y: 0, autoAlpha: 1, duration: 0.24, stagger: 0.03, ease: "power1.out",
+      clearProps: "transform,opacity,visibility" });
+}
+function animateConfirmIn() {
+  if (!window.gsap || motionState.reduce) return;
+  const box = document.querySelector(".confirm-box");
+  if (!box) return;
+  gsap.fromTo(box, { y: -6, autoAlpha: 0 },
+    { y: 0, autoAlpha: 1, duration: 0.22, ease: "power2.out",
+      clearProps: "transform,opacity,visibility" });
+}
+function animateFeedbackIn() {
+  if (!window.gsap || motionState.reduce) return;
+  const box = document.querySelector(".feedback");
+  if (!box) return;
+  gsap.fromTo(box, { y: 6, autoAlpha: 0 },
+    { y: 0, autoAlpha: 1, duration: 0.22, ease: "power2.out",
+      clearProps: "transform,opacity,visibility" });
+}
+function animateTimeline() {
+  if (!window.gsap || motionState.reduce) return;
+  const items = document.querySelectorAll(".timeline li");
+  if (!items.length) return;
+  gsap.fromTo(items, { x: -6, autoAlpha: 0 },
+    { x: 0, autoAlpha: 1, duration: 0.22, stagger: 0.05, ease: "power1.out",
+      clearProps: "transform,opacity,visibility" });
+}
 
 function activeTheme() {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -1222,6 +1289,7 @@ function requestAction(install, action, override) {
   }
   state.confirm = { install, action, wire, params, label };
   renderDevices(true);
+  animateConfirmIn();
 }
 function cancelAction() {
   state.confirm = null;
@@ -1261,6 +1329,8 @@ async function executeAction() {
   } finally {
     state.busy = false;
     renderDevices(true);
+    animateFeedbackIn();
+    animateTimeline();
   }
 }
 async function sendAll() {
@@ -1473,6 +1543,12 @@ function actionControls(row) {
   details.addEventListener("toggle", () => {
     if (details.open) state.manualOpen.add(row.install_id);
     else state.manualOpen.delete(row.install_id);
+    if (details.open && window.gsap && !motionState.reduce) {
+      gsap.fromTo(details.querySelector(".action-form"),
+        { y: -4, autoAlpha: 0 },
+        { y: 0, autoAlpha: 1, duration: 0.2, ease: "power1.out",
+          clearProps: "transform,opacity,visibility" });
+    }
   });
   const summary = document.createElement("summary");
   summary.append(icon("sliders", "sm"), document.createTextNode("Choisir une autre action"));
@@ -1643,6 +1719,12 @@ function trackingBlock(row) {
     details.addEventListener("toggle", () => {
       if (details.open) state.historyOpen.add(row.install_id);
       else state.historyOpen.delete(row.install_id);
+      if (details.open && window.gsap && !motionState.reduce) {
+        gsap.fromTo(details.querySelector(".scroll"),
+          { y: -4, autoAlpha: 0 },
+          { y: 0, autoAlpha: 1, duration: 0.2, ease: "power1.out",
+            clearProps: "transform,opacity,visibility" });
+      }
     });
     const summary = document.createElement("summary");
     summary.textContent = "Voir les " + (commands.length - 1) +
@@ -1691,6 +1773,7 @@ function renderDetail(row) {
     });
     guide.append(step, title, text, steps);
     panel.append(guide);
+    animateDetailIn(panel);
     return;
   }
   const info = guidanceFor(row);
@@ -1743,6 +1826,7 @@ function renderDetail(row) {
   if (confirm) panel.append(confirm);
   if (feedback) panel.append(feedback);
   panel.append(trackingTitle, trackingBlock(row));
+  animateDetailIn(panel);
 }
 function renderDevices(force) {
   if (!force && devicesBusy()) return;
@@ -1808,6 +1892,11 @@ $("latest-version").textContent = LATEST_VERSION;
 applyTheme(activeTheme(), false);
 $("theme-toggle").addEventListener("click", () => {
   applyTheme(activeTheme() === "dark" ? "light" : "dark", true);
+  if (window.gsap && !motionState.reduce) {
+    gsap.fromTo("#theme-toggle svg", { rotation: -90, scale: 0.75 },
+      { rotation: 0, scale: 1, duration: 0.3, ease: "back.out(2)",
+        clearProps: "transform" });
+  }
 });
 $("search").addEventListener("input", (event) => {
   state.filter = event.target.value.trim().toLowerCase();
@@ -1819,6 +1908,7 @@ for (const chip of document.querySelectorAll("#device-filters .chip")) {
     state.deviceFilter = chip.dataset.filter;
     renderCounts();
     renderDevices(true);
+    animateDeviceList();
   });
 }
 $("logs-all").addEventListener("click", () => {
@@ -1827,7 +1917,7 @@ $("logs-all").addEventListener("click", () => {
   if (!confirm("Demander les journaux à " + devices.length + " appareil(s) ?")) return;
   sendAll();
 });
-refresh();
+refresh().then(animatePageIn);
 setInterval(() => { if (!document.hidden && !state.busy) refresh(); }, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 </script>
