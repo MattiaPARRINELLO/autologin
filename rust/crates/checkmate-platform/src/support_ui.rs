@@ -572,21 +572,46 @@ const PAGE: &str = r##"<!doctype html>
 @font-face { font-family: Geist; src: url(fonts/geist-semibold.ttf); font-weight: 600; }
 @font-face { font-family: "Geist Mono"; src: url(fonts/geist-mono.ttf); font-weight: 400; }
 :root {
+  color-scheme:light;
   --bg:#f4f1ea; --card:#fffdf8; --ink:#1f1b16; --muted:#6f665a;
   --line:#e4ddd0; --accent:#b4472a; --ok:#2f7d5b; --bad:#b23b3b;
   --wait:#8a6d2f; --info:#355f8a;
+  --surface:#ffffff; --surface-hover:#fffaf5; --surface-soft:#faf8f2;
+  --confirm-bg:#fdf7eb; --confirm-line:#d9b98c;
+  --ok-bg:#e4f2ea; --bad-bg:#f7e4e4; --wait-bg:#f5eeda; --info-bg:#e4edf5;
+  --guide-info-bg:#f4f8fb; --guide-ok-bg:#f0f7f3;
+  --guide-wait-bg:#faf6ea; --guide-bad-bg:#fbf1f1;
+  --shadow:rgba(180,71,42,.14);
+  --brand-bg:#1f1b16; --brand-fg:#ffffff;
+  --toast-bg:#1f1b16; --toast-fg:#ffffff;
+}
+html[data-theme="dark"] {
+  color-scheme:dark;
+  --bg:#16130f; --card:#1e1a15; --ink:#f1eadf; --muted:#a99f91;
+  --line:#373026; --accent:#e07a55; --ok:#6fbf94; --bad:#e07b7b;
+  --wait:#d4b568; --info:#7fa8cf;
+  --surface:#241f19; --surface-hover:#2a231c; --surface-soft:#28221b;
+  --confirm-bg:#2a2114; --confirm-line:#6e5731;
+  --ok-bg:#1d3328; --bad-bg:#3a2020; --wait-bg:#332b19; --info-bg:#1d2c3a;
+  --guide-info-bg:#1b2833; --guide-ok-bg:#1a2c23;
+  --guide-wait-bg:#2e2718; --guide-bad-bg:#331d1d;
+  --shadow:rgba(0,0,0,.35);
+  --brand-bg:#e07a55; --brand-fg:#16130f;
+  --toast-bg:#f1eadf; --toast-fg:#16130f;
 }
 * { box-sizing:border-box; }
 body { margin:0; padding:26px 24px 80px; background:var(--bg); color:var(--ink);
   font:15px/1.5 Geist, system-ui, sans-serif; }
 main { max-width:1200px; margin:0 auto; }
 .topbar { display:flex; align-items:center; gap:14px; margin-bottom:16px; }
-.brand { width:46px; height:46px; border-radius:14px; background:var(--ink);
-  color:#fff; display:grid; place-items:center; flex:0 0 auto; }
+.brand { width:46px; height:46px; border-radius:14px; background:var(--brand-bg);
+  color:var(--brand-fg); display:grid; place-items:center; flex:0 0 auto; }
 .brand .icon { width:23px; height:23px; }
 h1 { font-size:26px; margin:0; letter-spacing:-0.02em; }
 .sub { color:var(--muted); margin:4px 0 0; font-size:13px; max-width:72ch; }
-.ref-version { margin-left:auto; text-align:right; font-size:11px; color:var(--muted);
+.top-actions { margin-left:auto; display:flex; align-items:center; gap:8px; }
+.theme-toggle { padding:7px 10px; }
+.ref-version { text-align:right; font-size:11px; color:var(--muted);
   text-transform:uppercase; letter-spacing:.06em; background:var(--card);
   border:1px solid var(--line); border-radius:12px; padding:8px 12px; }
 .ref-version b { display:block; color:var(--ink); font-family:"Geist Mono", monospace;
@@ -609,8 +634,8 @@ h1 { font-size:26px; margin:0; letter-spacing:-0.02em; }
   padding:16px; }
 .step-label { display:flex; align-items:center; gap:8px; color:var(--muted);
   font-size:11px; text-transform:uppercase; letter-spacing:.08em; font-weight:600; }
-.step-number { width:20px; height:20px; border-radius:50%; background:var(--ink);
-  color:#fff; display:inline-grid; place-items:center; font-family:"Geist Mono", monospace;
+.step-number { width:20px; height:20px; border-radius:50%; background:var(--brand-bg);
+  color:var(--brand-fg); display:inline-grid; place-items:center; font-family:"Geist Mono", monospace;
   font-size:11px; letter-spacing:0; flex:0 0 auto; }
 .panel-head { display:flex; justify-content:space-between; align-items:center;
   gap:8px; margin:6px 0 10px; }
@@ -622,11 +647,12 @@ h3 { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:600;
   color:var(--muted); pointer-events:none; }
 .search-box input { padding-left:34px; }
 input[type=search], input[type=text] { width:100%; padding:9px 12px;
-  border:1px solid var(--line); border-radius:10px; background:#fff;
+  border:1px solid var(--line); border-radius:10px; background:var(--surface);
   color:var(--ink); font:inherit; }
 button { display:inline-flex; align-items:center; justify-content:center; gap:5px;
   border:0; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
   font-weight:500; cursor:pointer; background:var(--accent); color:#fff; }
+html[data-theme="dark"] button:not(.ghost) { color:#16130f; }
 button.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
 button.small { padding:5px 9px; font-size:12px; }
 button.primary { padding:10px 16px; font-size:14px; font-weight:600; }
@@ -639,16 +665,16 @@ select { padding:7px 9px; border:1px solid var(--line); border-radius:10px;
 .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 .chip { background:transparent; border:1px solid var(--line); color:var(--muted);
   padding:4px 10px; font-size:12px; }
-.chip.active { background:var(--ink); border-color:var(--ink); color:#fff; }
+.chip.active { background:var(--ink); border-color:var(--ink); color:var(--card); }
 .chip span { font-family:"Geist Mono", monospace; opacity:.75; }
 .device-list { display:grid; gap:8px; margin-top:12px; max-height:560px;
   overflow-y:auto; padding-right:2px; }
 .device-item { width:100%; border:1px solid var(--line); border-radius:12px;
-  background:#fff; padding:10px 12px; color:var(--ink); cursor:pointer;
+  background:var(--surface); padding:10px 12px; color:var(--ink); cursor:pointer;
   display:grid; gap:5px; text-align:left; font:inherit; }
-.device-item:hover { border-color:var(--accent); background:#fffaf5; }
-.device-item.selected { border-color:var(--accent); background:#fffaf5;
-  box-shadow:0 0 0 2px rgba(180,71,42,.14); }
+.device-item:hover { border-color:var(--accent); background:var(--surface-hover); }
+.device-item.selected { border-color:var(--accent); background:var(--surface-hover);
+  box-shadow:0 0 0 2px var(--shadow); }
 .device-name { display:flex; justify-content:space-between; align-items:center;
   gap:8px; font-weight:600; }
 .device-meta { display:flex; flex-wrap:wrap; gap:10px; color:var(--muted);
@@ -661,7 +687,7 @@ select { padding:7px 9px; border:1px solid var(--line); border-radius:10px;
 .detail-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));
   gap:10px; margin:14px 0; }
 .field { border:1px solid var(--line); border-radius:10px; padding:8px 10px;
-  background:#fff; min-width:0; }
+  background:var(--surface); min-width:0; }
 .field .label { display:flex; align-items:center; gap:5px; font-size:11px;
   text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
 .field .value { margin-top:3px; font-size:13px; word-break:break-word; }
@@ -669,17 +695,17 @@ select { padding:7px 9px; border:1px solid var(--line); border-radius:10px;
 .version-inline { display:inline-flex; align-items:center; gap:6px; }
 .guidance { display:flex; align-items:flex-start; gap:10px; border:1px solid var(--line);
   border-left:4px solid var(--info); border-radius:12px; padding:11px 13px;
-  background:#f4f8fb; margin:0 0 12px; }
-.guidance.ok { border-left-color:var(--ok); background:#f0f7f3; }
-.guidance.wait { border-left-color:var(--wait); background:#faf6ea; }
-.guidance.bad { border-left-color:var(--bad); background:#fbf1f1; }
+  background:var(--guide-info-bg); margin:0 0 12px; }
+.guidance.ok { border-left-color:var(--ok); background:var(--guide-ok-bg); }
+.guidance.wait { border-left-color:var(--wait); background:var(--guide-wait-bg); }
+.guidance.bad { border-left-color:var(--bad); background:var(--guide-bad-bg); }
 .guidance-body { flex:1; min-width:0; }
 .guidance-body strong { display:block; font-size:13px; }
 .guidance-body span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
 .recommendation { display:flex; align-items:center; justify-content:space-between;
   gap:12px; border:1px solid var(--line); border-radius:12px; padding:12px 13px;
-  background:#fff; flex-wrap:wrap; }
-.recommendation.calm { background:#faf8f2; }
+  background:var(--surface); flex-wrap:wrap; }
+.recommendation.calm { background:var(--surface-soft); }
 .recommendation-copy { flex:1 1 260px; min-width:0; }
 .recommendation-copy strong { display:block; font-size:13px; }
 .recommendation-copy span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
@@ -689,18 +715,19 @@ details > summary { cursor:pointer; color:var(--accent); font-weight:500;
 .action-form { display:flex; flex-wrap:wrap; gap:6px; align-items:center;
   margin-top:8px; }
 .action-hint { flex:1 1 100%; display:block; font-size:12px; color:var(--muted); }
-.confirm-box { margin-top:12px; border:1px solid #d9b98c; border-radius:12px;
-  padding:12px 13px; background:#fdf7eb; display:flex; gap:12px;
-  align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.confirm-box { margin-top:12px; border:1px solid var(--confirm-line);
+  border-radius:12px; padding:12px 13px; background:var(--confirm-bg);
+  display:flex; gap:12px; align-items:center;
+  justify-content:space-between; flex-wrap:wrap; }
 .confirm-copy strong { display:block; font-size:13px; }
 .confirm-copy span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
 .confirm-actions { display:flex; gap:6px; flex-wrap:wrap; }
 .feedback { display:flex; align-items:center; gap:7px; border-radius:10px;
   padding:8px 10px; margin-top:12px; font-size:12px; }
-.feedback.ok { background:#e4f2ea; color:var(--ok); }
-.feedback.bad { background:#f7e4e4; color:var(--bad); }
+.feedback.ok { background:var(--ok-bg); color:var(--ok); }
+.feedback.bad { background:var(--bad-bg); color:var(--bad); }
 .tracking-card { border:1px solid var(--line); border-radius:12px; padding:12px 13px;
-  background:#fff; display:grid; gap:10px; }
+  background:var(--surface); display:grid; gap:10px; }
 .tracking-head { display:flex; justify-content:space-between; align-items:center;
   gap:10px; flex-wrap:wrap; }
 .tracking-title { display:flex; align-items:center; gap:7px; font-weight:600; font-size:13px; }
@@ -730,7 +757,7 @@ details > summary { cursor:pointer; color:var(--accent); font-weight:500;
 .guide-steps b { color:var(--ink); display:block; font-weight:500; }
 .guide-steps .step-number { margin-top:1px; }
 .scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px;
-  background:#fff; }
+  background:var(--surface); }
 table { width:100%; border-collapse:collapse; min-width:560px; }
 th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line);
   font-size:12px; vertical-align:top; }
@@ -738,10 +765,10 @@ th { color:var(--muted); font-weight:600; white-space:nowrap; }
 tr:last-child td { border-bottom:0; }
 .badge { display:inline-flex; align-items:center; gap:4px; border-radius:999px;
   padding:2px 8px; font-size:11px; font-weight:500; white-space:nowrap; }
-.badge.ok { background:#e4f2ea; color:var(--ok); }
-.badge.bad { background:#f7e4e4; color:var(--bad); }
-.badge.wait { background:#f5eeda; color:var(--wait); }
-.badge.info { background:#e4edf5; color:var(--info); }
+.badge.ok { background:var(--ok-bg); color:var(--ok); }
+.badge.bad { background:var(--bad-bg); color:var(--bad); }
+.badge.wait { background:var(--wait-bg); color:var(--wait); }
+.badge.info { background:var(--info-bg); color:var(--info); }
 .detail { max-width:340px; white-space:pre-wrap; word-break:break-word; }
 .detail .kv { display:inline-block; margin:0 6px 4px 0; }
 .seen { color:var(--muted); white-space:nowrap; }
@@ -755,11 +782,11 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 .global-history > summary { color:var(--ink); font-size:14px; font-weight:600;
   display:flex; align-items:center; gap:7px; }
 .count-pill { margin-left:auto; font-family:"Geist Mono", monospace; font-size:11px;
-  color:var(--muted); background:#fff; border:1px solid var(--line);
+  color:var(--muted); background:var(--surface); border:1px solid var(--line);
   border-radius:999px; padding:1px 8px; }
 .global-history .scroll { margin-top:12px; }
 #status { position:fixed; left:24px; bottom:20px; right:24px; max-width:720px;
-  background:var(--ink); color:#fff; padding:10px 14px; border-radius:10px;
+  background:var(--toast-bg); color:var(--toast-fg); padding:10px 14px; border-radius:10px;
   font-size:13px; opacity:0; transform:translateY(8px); transition:.2s;
   pointer-events:none; z-index:10; }
 #status.show { opacity:1; transform:none; }
@@ -781,6 +808,16 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 </style>
 </head>
 <body>
+<script>
+(() => {
+  try {
+    const saved = localStorage.getItem("checkmate-support-theme");
+    const dark = saved ? saved === "dark"
+      : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    if (dark) document.documentElement.dataset.theme = "dark";
+  } catch (_) {}
+})();
+</script>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
   <symbol id="icon-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
   <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></symbol>
@@ -801,6 +838,8 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
   <symbol id="icon-bug" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 13h4M17 13h4M4 19l4-2M20 19l-4-2"/></symbol>
   <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
   <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></symbol>
+  <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/></symbol>
+  <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
 </svg>
 <main>
 <header class="topbar">
@@ -809,7 +848,13 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
     <h1>Assistance CheckMate</h1>
     <p class="sub">Trois étapes : choisir un appareil, suivre l'action recommandée, vérifier le résultat.</p>
   </div>
-  <div class="ref-version">Version de référence<b id="latest-version">-</b></div>
+  <div class="top-actions">
+    <button type="button" class="ghost small theme-toggle" id="theme-toggle" aria-label="Basculer le mode sombre">
+      <svg class="icon sm"><use id="theme-icon" href="#icon-moon"></use></svg>
+      <span id="theme-label">Mode sombre</span>
+    </button>
+    <div class="ref-version">Version de référence<b id="latest-version">-</b></div>
+  </div>
 </header>
 <section class="summary" aria-label="Résumé">
   <div class="stat"><svg class="icon sm"><use href="#icon-monitor"></use></svg><span>Appareils actifs</span><b id="count-devices">0</b></div>
@@ -909,7 +954,23 @@ const state = {
   manualOpen: new Set(), historyOpen: new Set()
 };
 const $ = (id) => document.getElementById(id);
+const THEME_KEY = "checkmate-support-theme";
 
+function activeTheme() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+function applyTheme(theme, persist) {
+  const dark = theme === "dark";
+  if (dark) document.documentElement.dataset.theme = "dark";
+  else delete document.documentElement.dataset.theme;
+  $("theme-icon").setAttribute("href", dark ? "#icon-sun" : "#icon-moon");
+  $("theme-label").textContent = dark ? "Mode clair" : "Mode sombre";
+  $("theme-toggle").title = dark ? "Passer en mode clair" : "Passer en mode sombre";
+  $("theme-toggle").setAttribute("aria-label", $("theme-toggle").title);
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
+  }
+}
 function note(message, bad) {
   const node = $("status");
   node.textContent = message;
@@ -1744,6 +1805,10 @@ async function refresh() {
   renderCommands();
 }
 $("latest-version").textContent = LATEST_VERSION;
+applyTheme(activeTheme(), false);
+$("theme-toggle").addEventListener("click", () => {
+  applyTheme(activeTheme() === "dark" ? "light" : "dark", true);
+});
 $("search").addEventListener("input", (event) => {
   state.filter = event.target.value.trim().toLowerCase();
   renderDevices(true);
