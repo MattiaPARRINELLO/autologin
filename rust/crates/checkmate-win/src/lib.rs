@@ -9,7 +9,8 @@
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{GetLastError, HWND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+    GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
 };
 
 /// Rectangle en pixels physiques, coin superieur gauche inclus.
@@ -51,6 +52,15 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<isize, String> {
 pub fn place_topmost(hwnd: isize, rect: Rect) -> Result<(), String> {
     let hwnd: HWND = hwnd as HWND;
     // SAFETY: `hwnd` vient du handle de la fenetre deja creee par GPUI sur ce
+    // thread. Les styles etendus sont lus puis completes sur ce meme handle.
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let desired = ex_style | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+    if desired != ex_style {
+        // SAFETY: `hwnd` est valide sur ce thread ; `desired` ne fait qu'ajouter
+        // deux styles documentes.
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired as isize) };
+    }
+    // SAFETY: `hwnd` vient du handle de la fenetre deja creee par GPUI sur ce
     // thread. `SWP_NOACTIVATE` interdit la prise de focus clavier, et les
     // coordonnees sont celles demandees a la creation.
     let placed = unsafe {
@@ -71,5 +81,9 @@ pub fn place_topmost(hwnd: isize, rect: Rect) -> Result<(), String> {
             GetLastError()
         }));
     }
+    // SAFETY: `hwnd` est une fenetre valide du thread appelant. `ShowWindow`
+    // sans activation force l'affichage d'une fenetre creee cachee meme si
+    // `SWP_SHOWWINDOW` n'a pas suffi.
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     Ok(())
 }
