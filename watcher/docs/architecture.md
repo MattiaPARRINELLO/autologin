@@ -340,8 +340,10 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   manuellement depuis l'en-tête. Les entrées de la page, le changement
   d'appareil, le filtre, les confirmations et la frise sont animés avec GSAP
   embarqué et servi localement, sans requête externe et avec réduction des
-  mouvements respectée. La clé privée ne quitte pas la machine et le serveur
-  n'écoute que sur la boucle locale.
+  mouvements respectée. Le titre et les libellés produits suivent la marque
+  compilée (`CheckMate` ou `JerkMate`), qui embarque les mêmes clés publiques
+  d'assistance que la release officielle. La clé privée ne quitte pas la
+  machine et le serveur n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
