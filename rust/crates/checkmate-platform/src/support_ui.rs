@@ -577,60 +577,70 @@ const PAGE: &str = r##"<!doctype html>
   --wait:#8a6d2f; --info:#355f8a;
 }
 * { box-sizing:border-box; }
-body { margin:0; padding:28px 24px 80px; background:var(--bg); color:var(--ink);
+body { margin:0; padding:26px 24px 80px; background:var(--bg); color:var(--ink);
   font:15px/1.5 Geist, system-ui, sans-serif; }
-main { max-width:1180px; margin:0 auto; }
-.topbar { display:flex; align-items:center; gap:14px; margin-bottom:18px; }
-.brand { width:44px; height:44px; border-radius:13px; background:var(--ink);
+main { max-width:1200px; margin:0 auto; }
+.topbar { display:flex; align-items:center; gap:14px; margin-bottom:16px; }
+.brand { width:46px; height:46px; border-radius:14px; background:var(--ink);
   color:#fff; display:grid; place-items:center; flex:0 0 auto; }
-.brand .icon { width:22px; height:22px; }
+.brand .icon { width:23px; height:23px; }
 h1 { font-size:26px; margin:0; letter-spacing:-0.02em; }
-.sub { color:var(--muted); margin:4px 0 0; font-size:13px; }
-.sub b { color:var(--ink); font-family:"Geist Mono", monospace; font-weight:500; }
-.stats { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:20px; }
-.pill { display:inline-flex; align-items:center; gap:6px; background:var(--card);
-  border:1px solid var(--line); border-radius:999px; padding:6px 12px;
-  font-size:13px; color:var(--muted); }
-.pill b { color:var(--ink); font-family:"Geist Mono", monospace; }
+.sub { color:var(--muted); margin:4px 0 0; font-size:13px; max-width:72ch; }
+.ref-version { margin-left:auto; text-align:right; font-size:11px; color:var(--muted);
+  text-transform:uppercase; letter-spacing:.06em; background:var(--card);
+  border:1px solid var(--line); border-radius:12px; padding:8px 12px; }
+.ref-version b { display:block; color:var(--ink); font-family:"Geist Mono", monospace;
+  font-size:14px; letter-spacing:0; margin-top:2px; }
 .icon { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8;
   stroke-linecap:round; stroke-linejoin:round; flex:0 0 auto; vertical-align:-3px; }
 .icon.sm { width:14px; height:14px; }
+.icon.lg { width:20px; height:20px; }
+.summary { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px;
+  margin-bottom:16px; }
+.stat { display:flex; align-items:center; gap:8px; background:var(--card);
+  border:1px solid var(--line); border-radius:12px; padding:9px 12px;
+  color:var(--muted); font-size:13px; min-width:0; }
+.stat b { margin-left:auto; color:var(--ink); font-family:"Geist Mono", monospace;
+  font-size:16px; font-weight:500; }
+.stat .icon { color:var(--accent); }
+.workspace { display:grid; grid-template-columns:minmax(300px, 390px) 1fr;
+  gap:16px; align-items:start; }
+.panel { border:1px solid var(--line); border-radius:16px; background:var(--card);
+  padding:16px; }
+.step-label { display:flex; align-items:center; gap:8px; color:var(--muted);
+  font-size:11px; text-transform:uppercase; letter-spacing:.08em; font-weight:600; }
+.step-number { width:20px; height:20px; border-radius:50%; background:var(--ink);
+  color:#fff; display:inline-grid; place-items:center; font-family:"Geist Mono", monospace;
+  font-size:11px; letter-spacing:0; flex:0 0 auto; }
+.panel-head { display:flex; justify-content:space-between; align-items:center;
+  gap:8px; margin:6px 0 10px; }
+h2 { font-size:17px; font-weight:600; margin:0; letter-spacing:-0.01em; }
+h3 { display:flex; align-items:center; gap:7px; font-size:14px; font-weight:600;
+  margin:20px 0 9px; }
 .search-box { position:relative; }
 .search-box .icon { position:absolute; left:11px; top:50%; transform:translateY(-50%);
   color:var(--muted); pointer-events:none; }
 .search-box input { padding-left:34px; }
-.heading-icon { display:inline-flex; align-items:center; gap:7px; }
-.panel-head h2, h2, h3 { display:flex; align-items:center; gap:7px; }
-.inline-label { display:inline-flex; align-items:center; gap:5px; }
-.version-inline { display:inline-flex; align-items:center; gap:6px; }
-input[type=search] { width:100%; padding:9px 12px;
+input[type=search], input[type=text] { width:100%; padding:9px 12px;
   border:1px solid var(--line); border-radius:10px; background:#fff;
   color:var(--ink); font:inherit; }
-button { display:inline-flex; align-items:center; gap:5px; border:0;
-  border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
+button { display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  border:0; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
   font-weight:500; cursor:pointer; background:var(--accent); color:#fff; }
 button.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
 button.small { padding:5px 9px; font-size:12px; }
+button.primary { padding:10px 16px; font-size:14px; font-weight:600; }
 button:disabled { opacity:.5; cursor:wait; }
 button:focus-visible, select:focus-visible, input:focus-visible,
 a:focus-visible, summary:focus-visible { outline:2px solid var(--accent);
   outline-offset:2px; }
 select { padding:7px 9px; border:1px solid var(--line); border-radius:10px;
   background:var(--card); color:var(--ink); font:inherit; font-size:13px; }
-h2 { font-size:15px; font-weight:600; margin:28px 0 10px; }
-h3 { font-size:14px; font-weight:600; margin:20px 0 10px; }
 .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 .chip { background:transparent; border:1px solid var(--line); color:var(--muted);
   padding:4px 10px; font-size:12px; }
 .chip.active { background:var(--ink); border-color:var(--ink); color:#fff; }
 .chip span { font-family:"Geist Mono", monospace; opacity:.75; }
-.layout { display:grid; grid-template-columns:minmax(300px, 380px) 1fr;
-  gap:16px; align-items:start; }
-.panel { border:1px solid var(--line); border-radius:16px; background:var(--card);
-  padding:16px; }
-.panel-head { display:flex; justify-content:space-between; align-items:center;
-  gap:8px; margin-bottom:10px; }
-.panel-head h2 { margin:0; }
 .device-list { display:grid; gap:8px; margin-top:12px; max-height:560px;
   overflow-y:auto; padding-right:2px; }
 .device-item { width:100%; border:1px solid var(--line); border-radius:12px;
@@ -644,7 +654,8 @@ h3 { font-size:14px; font-weight:600; margin:20px 0 10px; }
 .device-meta { display:flex; flex-wrap:wrap; gap:10px; color:var(--muted);
   font-size:12px; }
 .detail-panel { min-width:0; }
-.detail-panel h2 { margin:0; }
+.detail-head { display:flex; justify-content:space-between; align-items:flex-start;
+  gap:12px; margin-top:6px; }
 .detail-sub { color:var(--muted); font-size:12px; margin-top:4px;
   display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .detail-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));
@@ -654,17 +665,10 @@ h3 { font-size:14px; font-weight:600; margin:20px 0 10px; }
 .field .label { display:flex; align-items:center; gap:5px; font-size:11px;
   text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
 .field .value { margin-top:3px; font-size:13px; word-break:break-word; }
-.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px;
-  background:#fff; }
-table { width:100%; border-collapse:collapse; min-width:560px; }
-th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line);
-  font-size:12px; vertical-align:top; }
-th { color:var(--muted); font-weight:600; white-space:nowrap; }
-tr:last-child td { border-bottom:0; }
-.action-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
-.action-hint { display:block; margin-top:6px; font-size:12px; color:var(--muted); }
+.inline-label { display:inline-flex; align-items:center; gap:5px; }
+.version-inline { display:inline-flex; align-items:center; gap:6px; }
 .guidance { display:flex; align-items:flex-start; gap:10px; border:1px solid var(--line);
-  border-left:4px solid var(--info); border-radius:12px; padding:10px 12px;
+  border-left:4px solid var(--info); border-radius:12px; padding:11px 13px;
   background:#f4f8fb; margin:0 0 12px; }
 .guidance.ok { border-left-color:var(--ok); background:#f0f7f3; }
 .guidance.wait { border-left-color:var(--wait); background:#faf6ea; }
@@ -672,20 +676,66 @@ tr:last-child td { border-bottom:0; }
 .guidance-body { flex:1; min-width:0; }
 .guidance-body strong { display:block; font-size:13px; }
 .guidance-body span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+.recommendation { display:flex; align-items:center; justify-content:space-between;
+  gap:12px; border:1px solid var(--line); border-radius:12px; padding:12px 13px;
+  background:#fff; flex-wrap:wrap; }
+.recommendation.calm { background:#faf8f2; }
+.recommendation-copy { flex:1 1 260px; min-width:0; }
+.recommendation-copy strong { display:block; font-size:13px; }
+.recommendation-copy span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+.alternatives { margin-top:9px; }
+details > summary { cursor:pointer; color:var(--accent); font-weight:500;
+  font-size:12px; }
+.action-form { display:flex; flex-wrap:wrap; gap:6px; align-items:center;
+  margin-top:8px; }
+.action-hint { flex:1 1 100%; display:block; font-size:12px; color:var(--muted); }
+.confirm-box { margin-top:12px; border:1px solid #d9b98c; border-radius:12px;
+  padding:12px 13px; background:#fdf7eb; display:flex; gap:12px;
+  align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.confirm-copy strong { display:block; font-size:13px; }
+.confirm-copy span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+.confirm-actions { display:flex; gap:6px; flex-wrap:wrap; }
 .feedback { display:flex; align-items:center; gap:7px; border-radius:10px;
-  padding:8px 10px; margin:0 0 12px; font-size:12px; }
+  padding:8px 10px; margin-top:12px; font-size:12px; }
 .feedback.ok { background:#e4f2ea; color:var(--ok); }
 .feedback.bad { background:#f7e4e4; color:var(--bad); }
-.guide { max-width:520px; padding:18px 4px; }
-.guide h3 { margin:0 0 6px; }
+.tracking-card { border:1px solid var(--line); border-radius:12px; padding:12px 13px;
+  background:#fff; display:grid; gap:10px; }
+.tracking-head { display:flex; justify-content:space-between; align-items:center;
+  gap:10px; flex-wrap:wrap; }
+.tracking-title { display:flex; align-items:center; gap:7px; font-weight:600; font-size:13px; }
+.tracking-meta { color:var(--muted); font-size:12px; display:flex; flex-wrap:wrap;
+  gap:10px; align-items:center; }
+.timeline { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px;
+  list-style:none; margin:2px 0 0; padding:0; }
+.timeline li { position:relative; padding-top:18px; color:var(--muted);
+  font-size:11px; line-height:1.3; }
+.timeline li::before { content:""; position:absolute; left:0; top:3px; width:9px;
+  height:9px; border-radius:50%; background:var(--line); }
+.timeline li::after { content:""; position:absolute; left:14px; right:0; top:7px;
+  height:1px; background:var(--line); }
+.timeline li:last-child::after { display:none; }
+.timeline li.done { color:var(--ink); }
+.timeline li.done::before { background:var(--ok); }
+.timeline li.current { color:var(--wait); font-weight:600; }
+.timeline li.current::before { background:var(--wait); }
+.timeline li.fail { color:var(--bad); font-weight:600; }
+.timeline li.fail::before { background:var(--bad); }
+.history-block { margin-top:10px; }
+.guide { padding:18px 4px; }
 .guide p { color:var(--muted); margin:0 0 14px; }
-.guide-steps { margin:0; padding-left:20px; color:var(--muted); font-size:13px;
-  display:grid; gap:7px; }
-.advanced { margin-top:8px; color:var(--muted); font-size:12px; }
-.advanced summary { cursor:pointer; color:var(--accent); font-weight:500; }
-.advanced-body { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; }
-.advanced .hint { flex:1 1 100%; }
-code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
+.guide-steps { margin:0; padding:0; list-style:none; display:grid; gap:9px; }
+.guide-steps li { display:flex; gap:10px; align-items:flex-start; font-size:13px;
+  color:var(--muted); }
+.guide-steps b { color:var(--ink); display:block; font-weight:500; }
+.guide-steps .step-number { margin-top:1px; }
+.scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px;
+  background:#fff; }
+table { width:100%; border-collapse:collapse; min-width:560px; }
+th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line);
+  font-size:12px; vertical-align:top; }
+th { color:var(--muted); font-weight:600; white-space:nowrap; }
+tr:last-child td { border-bottom:0; }
 .badge { display:inline-flex; align-items:center; gap:4px; border-radius:999px;
   padding:2px 8px; font-size:11px; font-weight:500; white-space:nowrap; }
 .badge.ok { background:#e4f2ea; color:var(--ok); }
@@ -700,18 +750,33 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 .seen.online { color:var(--ok); font-weight:500; }
 .seen.offline { color:var(--muted); }
 .empty { color:var(--muted); }
+code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
+.global-history { margin-top:16px; }
+.global-history > summary { color:var(--ink); font-size:14px; font-weight:600;
+  display:flex; align-items:center; gap:7px; }
+.count-pill { margin-left:auto; font-family:"Geist Mono", monospace; font-size:11px;
+  color:var(--muted); background:#fff; border:1px solid var(--line);
+  border-radius:999px; padding:1px 8px; }
+.global-history .scroll { margin-top:12px; }
 #status { position:fixed; left:24px; bottom:20px; right:24px; max-width:720px;
   background:var(--ink); color:#fff; padding:10px 14px; border-radius:10px;
-  font-size:13px; opacity:0; transform:translateY(8px); transition:.2s; pointer-events:none; }
+  font-size:13px; opacity:0; transform:translateY(8px); transition:.2s;
+  pointer-events:none; z-index:10; }
 #status.show { opacity:1; transform:none; }
 #status.bad { background:var(--bad); }
 @media (prefers-reduced-motion: reduce) {
   #status { transition:none; }
 }
 @media (max-width: 860px) {
-  body { padding:20px 14px 72px; }
-  .layout { grid-template-columns:1fr; }
+  body { padding:18px 14px 76px; }
+  .summary { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .workspace { grid-template-columns:1fr; }
   .device-list { max-height:none; }
+  .ref-version { display:none; }
+  .timeline { grid-template-columns:1fr; gap:4px; }
+  .timeline li { padding-top:0; padding-left:18px; }
+  .timeline li::before { top:5px; }
+  .timeline li::after { display:none; }
 }
 </style>
 </head>
@@ -742,20 +807,22 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
   <div class="brand"><svg class="icon"><use href="#icon-check"></use></svg></div>
   <div>
     <h1>Assistance CheckMate</h1>
-    <div class="sub">Commandes signées avec ta clé locale. Rien n'est envoyé hors du collecteur. Version de référence : <b id="latest-version">-</b></div>
+    <p class="sub">Trois étapes : choisir un appareil, suivre l'action recommandée, vérifier le résultat.</p>
   </div>
+  <div class="ref-version">Version de référence<b id="latest-version">-</b></div>
 </header>
-<div class="stats">
-  <span class="pill"><svg class="icon sm"><use href="#icon-monitor"></use></svg>Appareils <b id="count-devices">0</b></span>
-  <span class="pill"><svg class="icon sm"><use href="#icon-terminal"></use></svg>Commandes <b id="count-commands">0</b></span>
-  <span class="pill"><svg class="icon sm"><use href="#icon-clock"></use></svg>En attente <b id="count-pending">0</b></span>
-  <span class="pill"><svg class="icon sm"><use href="#icon-alert"></use></svg>Échecs <b id="count-errors">0</b></span>
-</div>
-<div class="layout">
-  <section class="panel">
+<section class="summary" aria-label="Résumé">
+  <div class="stat"><svg class="icon sm"><use href="#icon-monitor"></use></svg><span>Appareils actifs</span><b id="count-devices">0</b></div>
+  <div class="stat"><svg class="icon sm"><use href="#icon-terminal"></use></svg><span>Commandes</span><b id="count-commands">0</b></div>
+  <div class="stat"><svg class="icon sm"><use href="#icon-clock"></use></svg><span>En attente</span><b id="count-pending">0</b></div>
+  <div class="stat"><svg class="icon sm"><use href="#icon-alert"></use></svg><span>Échecs</span><b id="count-errors">0</b></div>
+</section>
+<div class="workspace">
+  <aside class="panel">
+    <div class="step-label"><span class="step-number">1</span> Choisir un appareil</div>
     <div class="panel-head">
-      <h2><svg class="icon"><use href="#icon-monitor"></use></svg>Appareils</h2>
-      <button class="ghost small" id="logs-all"><svg class="icon sm"><use href="#icon-archive"></use></svg> Journaux sur tous</button>
+      <h2>Appareils actifs</h2>
+      <button type="button" class="ghost small" id="logs-all"><svg class="icon sm"><use href="#icon-archive"></use></svg> Journaux sur tous</button>
     </div>
     <div class="search-box">
       <svg class="icon"><use href="#icon-search"></use></svg>
@@ -768,40 +835,26 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
       <button type="button" class="chip" data-filter="issues">À traiter <span id="filter-issues">0</span></button>
     </div>
     <div id="devices" class="device-list"></div>
-  </section>
+  </aside>
   <section class="panel detail-panel" id="detail"></section>
 </div>
-<h2><svg class="icon"><use href="#icon-terminal"></use></svg>Commandes</h2>
-<div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Paramètres</th>
-<th>Statut</th><th>Détail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
-<tbody id="commands"></tbody></table></div>
+<details class="panel global-history">
+  <summary><svg class="icon"><use href="#icon-terminal"></use></svg> Toutes les commandes <span class="count-pill" id="commands-total">0</span></summary>
+  <div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Paramètres</th>
+  <th>Statut</th><th>Détail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
+  <tbody id="commands"></tbody></table></div>
+</details>
 </main>
-<div id="status"></div>
+<div id="status" role="status" aria-live="polite"></div>
 <script>
 const ONLINE_WINDOW_MS = 5 * 60 * 1000;
 const DEVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const LATEST_VERSION = "__LATEST_VERSION__";
-const ACTION_ICONS = {
-  logs: "archive",
-  diagnostic: "terminal",
-  probe: "wifi",
-  selectors: "refresh",
-  session: "history",
-  autostart: "power",
-  "autostart-off": "power",
-  debug: "bug",
-  browser: "globe",
-  update: "up",
-  rollback: "history",
-  restart: "refresh"
-};
 const ACTIONS = [
   ["diagnostic", "Diagnostic rapide", "État court de la machine, sans archive"],
   ["probe", "Tester CESAR", "Ouvre une session et vérifie le calendrier"],
   ["update", "Mettre à jour", "Installe la dernière version disponible"],
-  ["restart", "Redémarrer", "Relance le moteur CheckMate"]
-];
-const ADVANCED_ACTIONS = [
+  ["restart", "Redémarrer", "Relance le moteur CheckMate"],
   ["selectors", "Recharger les sélecteurs",
     "Recharge les sélecteurs CESAR distants dans le cache, sans redémarrer."],
   ["session", "Réinitialiser la session CESAR",
@@ -817,6 +870,20 @@ const ADVANCED_ACTIONS = [
   ["rollback", "Revenir à une version",
     "Installe la version précise saisie au moment de l'envoi."]
 ];
+const ACTION_BUTTONS = {
+  logs: { icon: "archive", label: "Demander les journaux" },
+  diagnostic: { icon: "terminal", label: "Lancer le diagnostic" },
+  probe: { icon: "wifi", label: "Tester CESAR" },
+  update: { icon: "up", label: "Mettre à jour" },
+  restart: { icon: "refresh", label: "Redémarrer" },
+  selectors: { icon: "refresh", label: "Recharger les sélecteurs" },
+  session: { icon: "history", label: "Réinitialiser la session" },
+  autostart: { icon: "power", label: "Activer le démarrage auto" },
+  "autostart-off": { icon: "power", label: "Désactiver le démarrage auto" },
+  debug: { icon: "bug", label: "Démarrer le débogage" },
+  browser: { icon: "globe", label: "Vérifier le navigateur" },
+  rollback: { icon: "history", label: "Choisir la version" }
+};
 const ACTION_LABELS = {
   logs: "Journaux",
   diagnostic: "Diagnostic rapide",
@@ -831,25 +898,15 @@ const ACTION_LABELS = {
   rollback: "Revenir à une version",
   restart: "Redémarrer"
 };
-const COMMON_BUTTONS = {
-  diagnostic: { icon: "terminal", label: "Lancer le diagnostic" },
-  probe: { icon: "wifi", label: "Tester CESAR" },
-  update: { icon: "up", label: "Mettre à jour" },
-  restart: { icon: "refresh", label: "Redémarrer" }
-};
-const ADVANCED_BUTTONS = {
-  selectors: { icon: "refresh", label: "Recharger" },
-  session: { icon: "history", label: "Réinitialiser" },
-  autostart: { icon: "power", label: "Activer" },
-  "autostart-off": { icon: "power", label: "Désactiver" },
-  debug: { icon: "bug", label: "Démarrer" },
-  browser: { icon: "globe", label: "Vérifier" },
-  rollback: { icon: "history", label: "Choisir la version" }
+const ACTION_ICONS = {
+  logs: "archive", diagnostic: "terminal", probe: "wifi", selectors: "refresh",
+  session: "history", autostart: "power", "autostart-off": "power", debug: "bug",
+  browser: "globe", update: "up", rollback: "history", restart: "refresh"
 };
 const state = {
   devices: [], commands: [], filter: "", deviceFilter: "all", busy: false,
-  selected: null, feedback: null, openAdvanced: new Set(),
-  advancedChoice: new Map(), commonChoice: new Map()
+  selected: null, feedback: null, confirm: null, actionChoice: new Map(),
+  manualOpen: new Set(), historyOpen: new Set()
 };
 const $ = (id) => document.getElementById(id);
 
@@ -879,6 +936,24 @@ function badge(label, tone, iconName) {
   if (iconName) span.append(icon(iconName, "sm"));
   span.append(document.createTextNode(label));
   return span;
+}
+function inlineLabel(iconName, text) {
+  const span = document.createElement("span");
+  span.className = "inline-label";
+  span.append(icon(iconName, "sm"), document.createTextNode(text));
+  return span;
+}
+function setButtonContent(button, iconName, label) {
+  button.replaceChildren();
+  if (iconName) button.append(icon(iconName, "sm"));
+  button.append(document.createTextNode(label));
+}
+function sendButton(label, iconName) {
+  const button = document.createElement("button");
+  button.type = "button";
+  setButtonContent(button, iconName, label);
+  button.className = "ghost small";
+  return button;
 }
 function parseVersion(value) {
   const match = String(value || "").match(/(\d+)\.(\d+)\.(\d+)/);
@@ -921,14 +996,6 @@ function matches(...values) {
   if (!state.filter) return true;
   return values.filter(Boolean).join(" ").toLowerCase().includes(state.filter);
 }
-function actionLabel(row) {
-  if (row.action === "update" && row.params && row.params.version) {
-    return "Revenir à la version " + row.params.version;
-  }
-  const key = row.action === "autostart" && row.params && row.params.enabled === false
-    ? "autostart-off" : row.action;
-  return ACTION_LABELS[key] || row.action;
-}
 function relativeTime(value) {
   if (!value) return "-";
   const then = Date.parse(value);
@@ -951,6 +1018,27 @@ function isRecent(row) {
 }
 function recentDevices() {
   return state.devices.filter(isRecent);
+}
+function seenBadge(row) {
+  const span = document.createElement("span");
+  span.className = "seen " + (isOnline(row) ? "online" : "offline");
+  span.textContent = relativeTime(row.seen_at);
+  span.title = row.seen_at
+    ? new Date(row.seen_at).toLocaleString("fr-FR")
+    : "Jamais vu";
+  return span;
+}
+function statusOf(row) {
+  if (row.status === "ok") return ["Terminée", "ok", "check"];
+  if (row.status === "error") return ["Échec", "bad", "alert"];
+  if (row.delivered_at) return ["Livrée", "info", "send"];
+  return ["En attente", "wait", "clock"];
+}
+function healthOf(value) {
+  if (!value || value === "ok") return ["OK", "ok", "check"];
+  if (value === "password") return ["Mot de passe", "wait", "clock"];
+  if (value === "credentials") return ["Identifiants", "bad", "alert"];
+  return ["Erreur", "bad", "alert"];
 }
 function deviceCommands(installId) {
   return state.commands.filter((row) => row.install === installId);
@@ -988,26 +1076,31 @@ function renderFilters() {
     chip.classList.toggle("active", chip.dataset.filter === state.deviceFilter);
   }
 }
-function seenBadge(row) {
+function actionLabel(row) {
+  if (row.action === "update" && row.params && row.params.version) {
+    return "Revenir à la version " + row.params.version;
+  }
+  const key = row.action === "autostart" && row.params && row.params.enabled === false
+    ? "autostart-off" : row.action;
+  return ACTION_LABELS[key] || row.action;
+}
+function dateCell(value) {
+  const td = document.createElement("td");
   const span = document.createElement("span");
-  span.className = "seen " + (isOnline(row) ? "online" : "offline");
-  span.textContent = relativeTime(row.seen_at);
-  span.title = row.seen_at
-    ? new Date(row.seen_at).toLocaleString("fr-FR")
-    : "Jamais vu";
-  return span;
+  span.textContent = relativeTime(value);
+  span.title = value ? new Date(value).toLocaleString("fr-FR") : "";
+  td.append(span);
+  return td;
 }
-function statusOf(row) {
-  if (row.status === "ok") return ["Terminée", "ok", "check"];
-  if (row.status === "error") return ["Échec", "bad", "alert"];
-  if (row.delivered_at) return ["Livrée", "info", "send"];
-  return ["En attente", "wait", "clock"];
-}
-function healthOf(value) {
-  if (!value || value === "ok") return ["OK", "ok", "check"];
-  if (value === "password") return ["Mot de passe", "wait", "clock"];
-  if (value === "credentials") return ["Identifiants", "bad", "alert"];
-  return ["Erreur", "bad", "alert"];
+function paramsLabel(row) {
+  const params = row.params;
+  if (!params || typeof params !== "object") return "-";
+  if (row.action === "update" && params.version) return "version " + params.version;
+  if (row.action === "autostart" && "enabled" in params) {
+    return params.enabled ? "activé" : "désactivé";
+  }
+  if (row.action === "debug" && params.minutes) return params.minutes + " min";
+  return Object.entries(params).map(([key, value]) => key + " : " + value).join(", ");
 }
 function detailCell(text) {
   const td = document.createElement("td");
@@ -1030,54 +1123,89 @@ function detailCell(text) {
   td.textContent = text;
   return td;
 }
-async function send(install, action, override) {
+function field(label, value, iconName) {
+  const box = document.createElement("div");
+  box.className = "field";
+  const name = document.createElement("div");
+  name.className = "label";
+  if (iconName) name.append(icon(iconName, "sm"));
+  name.append(document.createTextNode(label));
+  const content = document.createElement("div");
+  content.className = "value";
+  if (value instanceof Node) content.append(value);
+  else content.textContent = value == null || value === "" ? "-" : value;
+  box.append(name, content);
+  return box;
+}
+function hintFor(value) {
+  const found = ACTIONS.find(([id]) => id === value);
+  return found ? found[2] : "";
+}
+function actionDisplayLabel(action, params) {
+  if (action === "update" && params && params.version) {
+    return "Revenir à la version " + params.version;
+  }
+  return ACTION_LABELS[action] || action;
+}
+function requestAction(install, action, override) {
   if (state.busy) return;
   let wire = program(action);
   let params = override === undefined ? paramsFor(action) : override;
+  let label = actionDisplayLabel(action, params);
   if (action === "rollback") {
     const version = prompt("Version cible (exemple 1.1.2)");
     if (!version) { note("Retour arrière annulé"); return; }
     wire = "update";
     params = { version: version.trim() };
+    label = "Revenir à la version " + version.trim();
   }
-  if (action === "restart" &&
-      !confirm("Redémarrer le moteur CheckMate sur cet appareil ?")) return;
-  if (action === "update" &&
-      !confirm("Lancer la mise à jour de cet appareil ?")) return;
+  state.confirm = { install, action, wire, params, label };
+  renderDevices(true);
+}
+function cancelAction() {
+  state.confirm = null;
+  renderDevices(true);
+}
+async function executeAction() {
+  if (!state.confirm || state.busy) return;
+  const item = state.confirm;
   state.busy = true;
   state.feedback = {
-    install, message: "Envoi de la commande en cours...", bad: false
+    install: item.install, message: "Envoi de la commande en cours...", bad: false
   };
-  note("Envoi de " + (ACTION_LABELS[action] || action).toLowerCase() + "...");
+  note("Envoi de " + item.label.toLowerCase() + "...");
   try {
     const response = await fetch("api/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ install, action: wire, params })
+      body: JSON.stringify({
+        install: item.install, action: item.wire, params: item.params
+      })
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || response.status);
     state.feedback = {
-      install,
-      message: "Commande envoyée. Suis son statut dans l'historique ci-dessous.",
+      install: item.install,
+      message: "Commande envoyée. Suis son avancement à l'étape 3.",
       bad: false
     };
+    state.confirm = null;
     note("Commande envoyée");
     await refresh();
   } catch (error) {
     state.feedback = {
-      install, message: "Échec de l'envoi : " + error.message, bad: true
+      install: item.install, message: "Échec de l'envoi : " + error.message, bad: true
     };
     note("Échec : " + error.message, true);
-    renderDevices(true);
   } finally {
     state.busy = false;
+    renderDevices(true);
   }
 }
 async function sendAll() {
   if (state.busy) return;
   const devices = filteredDevices();
-  note("Envoi des journaux a " + devices.length + " appareil(s)...");
+  note("Envoi des journaux à " + devices.length + " appareil(s)...");
   for (const device of devices) {
     try {
       await fetch("api/send", {
@@ -1087,120 +1215,8 @@ async function sendAll() {
       });
     } catch (_) {}
   }
-  note("Journaux demandes a " + devices.length + " appareil(s)");
+  note("Journaux demandés à " + devices.length + " appareil(s)");
   await refresh();
-}
-function hintFor(actions, value) {
-  const found = actions.find(([id]) => id === value);
-  return found ? found[2] : "";
-}
-function actionSelect(actions, onHint) {
-  const select = document.createElement("select");
-  for (const [value, label, hint] of actions) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = label;
-    option.title = hint;
-    select.append(option);
-  }
-  select.onchange = () => onHint(select.value);
-  return select;
-}
-function setButtonContent(button, iconName, label) {
-  button.replaceChildren();
-  if (iconName) button.append(icon(iconName, "sm"));
-  button.append(document.createTextNode(label));
-}
-function sendButton(label, iconName) {
-  const button = document.createElement("button");
-  button.type = "button";
-  setButtonContent(button, iconName, label);
-  button.className = "ghost small";
-  return button;
-}
-function actionControls(row) {
-  const wrapper = document.createElement("div");
-  const bar = document.createElement("div");
-  bar.className = "action-bar";
-  const logs = document.createElement("button");
-  logs.type = "button";
-  logs.append(icon("archive", "sm"), document.createTextNode("Demander les journaux"));
-  logs.title = "Télécharge l'archive de support chiffrée";
-  logs.className = "small";
-  logs.onclick = () => send(row.install_id, "logs");
-  const select = actionSelect(ACTIONS, () => {
-    state.commonChoice.set(row.install_id, select.value);
-    syncCommon();
-  });
-  const savedCommon = state.commonChoice.get(row.install_id);
-  if (savedCommon && ACTIONS.some(([id]) => id === savedCommon)) {
-    select.value = savedCommon;
-  }
-  const go = sendButton("Envoyer", "send");
-  const commonHint = document.createElement("span");
-  commonHint.className = "action-hint";
-  function syncCommon() {
-    const meta = COMMON_BUTTONS[select.value] || { icon: "send", label: "Envoyer" };
-    setButtonContent(go, meta.icon, meta.label);
-    const hint = hintFor(ACTIONS, select.value);
-    commonHint.textContent = hint;
-    go.title = hint;
-  }
-  go.onclick = () => send(row.install_id, select.value);
-  bar.append(logs, select, go);
-
-  const details = document.createElement("details");
-  details.className = "advanced";
-  details.open = state.openAdvanced.has(row.install_id);
-  details.addEventListener("toggle", () => {
-    if (details.open) state.openAdvanced.add(row.install_id);
-    else state.openAdvanced.delete(row.install_id);
-  });
-  const summary = document.createElement("summary");
-  summary.append(icon("sliders", "sm"), document.createTextNode("Actions avancées"));
-  const advancedBody = document.createElement("div");
-  advancedBody.className = "advanced-body";
-  const advancedHint = document.createElement("span");
-  advancedHint.className = "hint";
-  const advancedSelect = actionSelect(ADVANCED_ACTIONS, value => {
-    state.advancedChoice.set(row.install_id, value);
-    syncAdvanced();
-  });
-  const saved = state.advancedChoice.get(row.install_id);
-  if (saved && ADVANCED_ACTIONS.some(([id]) => id === saved)) {
-    advancedSelect.value = saved;
-  }
-  const advancedGo = sendButton("Envoyer", "send");
-  function syncAdvanced() {
-    const value = advancedSelect.value;
-    const meta = ADVANCED_BUTTONS[value] || { icon: "send", label: "Envoyer" };
-    setButtonContent(advancedGo, meta.icon, meta.label);
-    const hint = hintFor(ADVANCED_ACTIONS, value);
-    advancedHint.textContent = hint;
-    advancedGo.title = hint;
-  }
-  advancedGo.onclick = () => send(row.install_id, advancedSelect.value);
-  advancedBody.append(advancedSelect, advancedGo, advancedHint);
-  details.append(summary, advancedBody);
-  wrapper.append(bar, commonHint, details);
-  syncCommon();
-  syncAdvanced();
-  return wrapper;
-}
-function devicesBusy() {
-  const active = document.activeElement;
-  for (const id of ["devices", "detail"]) {
-    const root = $(id);
-    if (active && root.contains(active) && active.tagName === "SELECT") return true;
-    if (root.querySelector("details[open]") !== null) return true;
-  }
-  return false;
-}
-function inlineLabel(iconName, text) {
-  const span = document.createElement("span");
-  span.className = "inline-label";
-  span.append(icon(iconName, "sm"), document.createTextNode(text));
-  return span;
 }
 function deviceItem(row) {
   const button = document.createElement("button");
@@ -1208,8 +1224,7 @@ function deviceItem(row) {
   button.className = "device-item" + (row.install_id === state.selected ? " selected" : "");
   const name = document.createElement("div");
   name.className = "device-name";
-  const host = inlineLabel("monitor", row.host || "Machine sans nom");
-  name.append(host, seenBadge(row));
+  name.append(inlineLabel("monitor", row.host || "Machine sans nom"), seenBadge(row));
   const meta = document.createElement("div");
   meta.className = "device-meta";
   meta.append(inlineLabel("user", row.cesar || "Compte CESAR inconnu"));
@@ -1229,106 +1244,28 @@ function deviceItem(row) {
   button.append(name, meta);
   button.onclick = () => {
     if (state.selected === row.install_id) return;
-    state.openAdvanced.clear();
+    state.confirm = null;
+    state.feedback = null;
+    state.manualOpen.clear();
+    state.historyOpen.clear();
     state.selected = row.install_id;
     renderDevices(true);
   };
   return button;
 }
-function field(label, value, iconName) {
-  const box = document.createElement("div");
-  box.className = "field";
-  const name = document.createElement("div");
-  name.className = "label";
-  if (iconName) name.append(icon(iconName, "sm"));
-  name.append(document.createTextNode(label));
-  const content = document.createElement("div");
-  content.className = "value";
-  if (value instanceof Node) content.append(value);
-  else content.textContent = value == null || value === "" ? "-" : value;
-  box.append(name, content);
-  return box;
-}
-function dateCell(value) {
-  const td = document.createElement("td");
-  const span = document.createElement("span");
-  span.textContent = relativeTime(value);
-  span.title = value ? new Date(value).toLocaleString("fr-FR") : "";
-  td.append(span);
-  return td;
-}
-function paramsLabel(row) {
-  const params = row.params;
-  if (!params || typeof params !== "object") return "-";
-  if (row.action === "update" && params.version) return "version " + params.version;
-  if (row.action === "autostart" && "enabled" in params) {
-    return params.enabled ? "activé" : "désactivé";
+function devicesBusy() {
+  const active = document.activeElement;
+  for (const id of ["devices", "detail"]) {
+    const root = $(id);
+    if (active && root.contains(active) && active.tagName === "SELECT") return true;
+    if (root.querySelector("details[open]") !== null) return true;
   }
-  if (row.action === "debug" && params.minutes) return params.minutes + " min";
-  return Object.entries(params).map(([key, value]) => key + " : " + value).join(", ");
-}
-function commandRow(row, includeInstall) {
-  const tr = document.createElement("tr");
-  if (includeInstall) {
-    tr.append(Object.assign(cell(row.install), { className: "mono" }));
-  }
-  const status = statusOf(row);
-  const statusCell = document.createElement("td");
-  statusCell.append(badge(status[0], status[1], status[2]));
-  const logCell = document.createElement("td");
-  if (row.has_log) {
-    const link = document.createElement("a");
-    link.href = "api/log?install=" + encodeURIComponent(row.install) +
-      "&id=" + encodeURIComponent(row.id);
-    link.className = "inline-label";
-    link.append(icon("download", "sm"), document.createTextNode("Télécharger"));
-    logCell.append(link);
-  } else {
-    logCell.textContent = "-";
-  }
-  const actionKey = row.action === "autostart" && row.params && row.params.enabled === false
-    ? "autostart-off" : row.action;
-  const actionCell = document.createElement("td");
-  actionCell.append(icon(ACTION_ICONS[actionKey] || "terminal", "sm"),
-    document.createTextNode(" " + actionLabel(row)));
-  tr.append(actionCell,
-    Object.assign(cell(paramsLabel(row)), { className: "mono" }),
-    statusCell, detailCell(row.detail), dateCell(row.created_at), logCell, retryCell(row));
-  return tr;
-}
-function commandsTable(rows, includeInstall, emptyLabel) {
-  const wrap = document.createElement("div");
-  wrap.className = "scroll";
-  const table = document.createElement("table");
-  const thead = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  const headers = includeInstall
-    ? ["Installation", "Action", "Paramètres", "Statut", "Détail", "Date", "Journal", ""]
-    : ["Action", "Paramètres", "Statut", "Détail", "Date", "Journal", ""];
-  for (const label of headers) {
-    const th = document.createElement("th");
-    th.textContent = label;
-    headRow.append(th);
-  }
-  thead.append(headRow);
-  const body = document.createElement("tbody");
-  if (!rows.length) {
-    const tr = document.createElement("tr");
-    const td = cell(emptyLabel);
-    td.className = "empty";
-    td.colSpan = headers.length;
-    tr.append(td);
-    body.append(tr);
-  } else {
-    for (const row of rows) body.append(commandRow(row, includeInstall));
-  }
-  table.append(thead, body);
-  wrap.append(table);
-  return wrap;
+  return false;
 }
 function guidanceFor(row) {
   const online = isOnline(row);
-  const offlineNote = online ? "" : " L'appareil est hors ligne : la commande partira à son prochain contact.";
+  const offlineNote = online
+    ? "" : " L'appareil est hors ligne : la commande partira à son prochain contact.";
   const health = healthOf(row.health);
   if (health[0] === "Mot de passe") {
     return {
@@ -1394,11 +1331,6 @@ function guidanceBanner(row) {
   text.textContent = info.text;
   body.append(title, text);
   box.append(body);
-  if (info.action) {
-    const button = sendButton(info.action.label, info.action.icon);
-    button.onclick = () => send(row.install_id, info.action.action);
-    box.append(button);
-  }
   return box;
 }
 function feedbackBanner(row) {
@@ -1409,32 +1341,311 @@ function feedbackBanner(row) {
     document.createTextNode(state.feedback.message));
   return box;
 }
+function confirmBanner(row) {
+  if (!state.confirm || state.confirm.install !== row.install_id) return null;
+  const box = document.createElement("div");
+  box.className = "confirm-box";
+  const copy = document.createElement("div");
+  copy.className = "confirm-copy";
+  const title = document.createElement("strong");
+  title.textContent = "Confirmer : " + state.confirm.label;
+  const text = document.createElement("span");
+  text.textContent = "La commande sera signée avec ta clé locale, puis envoyée à cet appareil.";
+  copy.append(title, text);
+  const actions = document.createElement("div");
+  actions.className = "confirm-actions";
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "small";
+  confirm.append(icon("send", "sm"), document.createTextNode("Confirmer l'envoi"));
+  confirm.onclick = executeAction;
+  const cancel = sendButton("Annuler");
+  cancel.onclick = cancelAction;
+  actions.append(confirm, cancel);
+  box.append(copy, actions);
+  return box;
+}
+function recommendationBlock(row, info) {
+  const box = document.createElement("div");
+  box.className = "recommendation" + (info.action ? "" : " calm");
+  const copy = document.createElement("div");
+  copy.className = "recommendation-copy";
+  const title = document.createElement("strong");
+  const text = document.createElement("span");
+  if (info.action) {
+    title.textContent = "Action recommandée";
+    text.textContent = info.text;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "primary";
+    setButtonContent(button, info.action.icon, info.action.label);
+    button.onclick = () => requestAction(row.install_id, info.action.action);
+    copy.append(title, text);
+    box.append(copy, button);
+  } else {
+    title.textContent = "Aucune action à envoyer";
+    text.textContent = info.text;
+    copy.append(title, text);
+    box.append(copy);
+  }
+  return box;
+}
+function buildActionSelect(row) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "Choisir une action");
+  for (const [value, label, hint] of ACTIONS) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    option.title = hint;
+    select.append(option);
+  }
+  const saved = state.actionChoice.get(row.install_id);
+  if (saved && ACTIONS.some(([id]) => id === saved)) select.value = saved;
+  return select;
+}
+function actionControls(row) {
+  const wrapper = document.createElement("div");
+  const details = document.createElement("details");
+  details.className = "alternatives";
+  details.open = state.manualOpen.has(row.install_id);
+  details.addEventListener("toggle", () => {
+    if (details.open) state.manualOpen.add(row.install_id);
+    else state.manualOpen.delete(row.install_id);
+  });
+  const summary = document.createElement("summary");
+  summary.append(icon("sliders", "sm"), document.createTextNode("Choisir une autre action"));
+  const form = document.createElement("div");
+  form.className = "action-form";
+  const select = buildActionSelect(row);
+  const go = document.createElement("button");
+  go.type = "button";
+  go.className = "ghost small";
+  const hint = document.createElement("span");
+  hint.className = "action-hint";
+  function sync() {
+    const meta = ACTION_BUTTONS[select.value] || { icon: "send", label: "Envoyer" };
+    setButtonContent(go, meta.icon, meta.label);
+    hint.textContent = hintFor(select.value);
+    go.title = hintFor(select.value);
+  }
+  select.onchange = () => {
+    state.actionChoice.set(row.install_id, select.value);
+    sync();
+  };
+  go.onclick = () => requestAction(row.install_id, select.value);
+  sync();
+  form.append(select, go, hint);
+  details.append(summary, form);
+  wrapper.append(details);
+  return wrapper;
+}
+function commandRow(row, includeInstall) {
+  const tr = document.createElement("tr");
+  if (includeInstall) {
+    tr.append(Object.assign(cell(row.install), { className: "mono" }));
+  }
+  const status = statusOf(row);
+  const statusCell = document.createElement("td");
+  statusCell.append(badge(status[0], status[1], status[2]));
+  const logCell = document.createElement("td");
+  if (row.has_log) {
+    const link = document.createElement("a");
+    link.href = "api/log?install=" + encodeURIComponent(row.install) +
+      "&id=" + encodeURIComponent(row.id);
+    link.className = "inline-label";
+    link.append(icon("download", "sm"), document.createTextNode("Télécharger"));
+    logCell.append(link);
+  } else {
+    logCell.textContent = "-";
+  }
+  const actionKey = row.action === "autostart" && row.params && row.params.enabled === false
+    ? "autostart-off" : row.action;
+  const actionCell = document.createElement("td");
+  actionCell.append(icon(ACTION_ICONS[actionKey] || "terminal", "sm"),
+    document.createTextNode(" " + actionLabel(row)));
+  const retry = document.createElement("td");
+  if (row.status === "pending") {
+    retry.textContent = "-";
+  } else {
+    const button = sendButton("Relancer", "refresh");
+    const nextAction = row.action + (row.params && row.params.enabled === false ? "-off" : "");
+    button.onclick = () => requestAction(row.install, nextAction, row.params || undefined);
+    retry.append(button);
+  }
+  tr.append(actionCell,
+    Object.assign(cell(paramsLabel(row)), { className: "mono" }),
+    statusCell, detailCell(row.detail), dateCell(row.created_at), logCell, retry);
+  return tr;
+}
+function commandsTable(rows, includeInstall, emptyLabel) {
+  const wrap = document.createElement("div");
+  wrap.className = "scroll";
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  const headers = includeInstall
+    ? ["Installation", "Action", "Paramètres", "Statut", "Détail", "Date", "Journal", ""]
+    : ["Action", "Paramètres", "Statut", "Détail", "Date", "Journal", ""];
+  for (const label of headers) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const body = document.createElement("tbody");
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = cell(emptyLabel);
+    td.className = "empty";
+    td.colSpan = headers.length;
+    tr.append(td);
+    body.append(tr);
+  } else {
+    for (const row of rows) body.append(commandRow(row, includeInstall));
+  }
+  table.append(thead, body);
+  wrap.append(table);
+  return wrap;
+}
+function timeline(row) {
+  const list = document.createElement("ol");
+  list.className = "timeline";
+  const delivered = Boolean(row.delivered_at);
+  const finished = row.status !== "pending";
+  const steps = [
+    ["Envoyée", true, "done"],
+    ["Livrée", delivered, delivered ? "done" : (finished ? "done" : "current")],
+    [row.status === "error" ? "Échec" : "Terminée", finished,
+      finished ? (row.status === "error" ? "fail" : "done") : "current"]
+  ];
+  for (const [label, done, tone] of steps) {
+    const item = document.createElement("li");
+    item.className = tone;
+    item.textContent = label + (done ? "" : " en cours");
+    list.append(item);
+  }
+  return list;
+}
+function trackingBlock(row) {
+  const wrap = document.createElement("div");
+  const commands = deviceCommands(row.install_id);
+  if (!commands.length) {
+    const empty = document.createElement("div");
+    empty.className = "tracking-card";
+    empty.append(inlineLabel("clock", "Aucune commande pour cet appareil"));
+    wrap.append(empty);
+    return wrap;
+  }
+  const latest = commands[0];
+  const status = statusOf(latest);
+  const card = document.createElement("div");
+  card.className = "tracking-card";
+  const head = document.createElement("div");
+  head.className = "tracking-head";
+  const key = latest.action === "autostart" && latest.params && latest.params.enabled === false
+    ? "autostart-off" : latest.action;
+  const title = document.createElement("div");
+  title.className = "tracking-title";
+  title.append(icon(ACTION_ICONS[key] || "terminal"), document.createTextNode(actionLabel(latest)));
+  head.append(title, badge(status[0], status[1], status[2]));
+  const meta = document.createElement("div");
+  meta.className = "tracking-meta";
+  meta.append(document.createTextNode("Envoyée " + relativeTime(latest.created_at)));
+  if (latest.params) meta.append(document.createTextNode(paramsLabel(latest)));
+  if (latest.detail) meta.append(document.createTextNode(latest.detail));
+  card.append(head, meta, timeline(latest));
+  const actions = document.createElement("div");
+  actions.className = "inline-label";
+  if (latest.has_log) {
+    const link = document.createElement("a");
+    link.href = "api/log?install=" + encodeURIComponent(latest.install) +
+      "&id=" + encodeURIComponent(latest.id);
+    link.className = "inline-label";
+    link.append(icon("download", "sm"), document.createTextNode("Télécharger le journal"));
+    actions.append(link);
+  }
+  if (latest.status !== "pending") {
+    const retry = sendButton("Relancer cette action", "refresh");
+    const nextAction = latest.action +
+      (latest.params && latest.params.enabled === false ? "-off" : "");
+    retry.onclick = () => requestAction(latest.install, nextAction,
+      latest.params || undefined);
+    actions.append(retry);
+  }
+  if (actions.childNodes.length) card.append(actions);
+  wrap.append(card);
+  if (commands.length > 1) {
+    const details = document.createElement("details");
+    details.className = "history-block";
+    details.open = state.historyOpen.has(row.install_id);
+    details.addEventListener("toggle", () => {
+      if (details.open) state.historyOpen.add(row.install_id);
+      else state.historyOpen.delete(row.install_id);
+    });
+    const summary = document.createElement("summary");
+    summary.textContent = "Voir les " + (commands.length - 1) +
+      " commande(s) précédente(s)";
+    details.append(summary,
+      commandsTable(commands.slice(1), false, "Aucune autre commande"));
+    wrap.append(details);
+  }
+  return wrap;
+}
 function renderDetail(row) {
   const panel = $("detail");
   panel.replaceChildren();
   if (!row) {
     const guide = document.createElement("div");
     guide.className = "guide";
-    const title = document.createElement("h3");
-    title.append(icon("monitor"), document.createTextNode("Choisis un appareil"));
+    const step = document.createElement("div");
+    step.className = "step-label";
+    const number = document.createElement("span");
+    number.className = "step-number";
+    number.textContent = "2";
+    step.append(number, document.createTextNode("Comprendre et agir"));
+    const title = document.createElement("h2");
+    title.style.marginTop = "8px";
+    title.textContent = "Commence par choisir un appareil";
     const text = document.createElement("p");
     text.textContent = "La liste de gauche montre les appareils actifs des 24 dernières heures.";
     const steps = document.createElement("ol");
     steps.className = "guide-steps";
-    for (const line of [
-      "Sélectionne une machine pour voir son état et sa fiche.",
-      "Suis l'action suggérée ou choisis une action à envoyer.",
-      "Suis le statut de la commande dans l'historique."
-    ]) {
+    const lines = [
+      ["Choisis un appareil", "Sélectionne une machine pour afficher son état."],
+      ["Suis la recommandation", "La fiche indique l'action utile et propose de la confirmer."],
+      ["Vérifie le résultat", "L'étape 3 suit la commande jusqu'à sa fin."]
+    ];
+    lines.forEach(([label, copy], index) => {
       const item = document.createElement("li");
-      item.textContent = line;
+      const number = document.createElement("span");
+      number.className = "step-number";
+      number.textContent = String(index + 1);
+      const content = document.createElement("span");
+      const strong = document.createElement("b");
+      strong.textContent = label;
+      content.append(strong, document.createTextNode(copy));
+      item.append(number, content);
       steps.append(item);
-    }
-    guide.append(title, text, steps);
+    });
+    guide.append(step, title, text, steps);
     panel.append(guide);
     return;
   }
+  const info = guidanceFor(row);
+  const head = document.createElement("div");
+  const step = document.createElement("div");
+  step.className = "step-label";
+  const stepNumber = document.createElement("span");
+  stepNumber.className = "step-number";
+  stepNumber.textContent = "2";
+  step.append(stepNumber, document.createTextNode("Comprendre et agir"));
+  head.append(step);
+  const detailHead = document.createElement("div");
+  detailHead.className = "detail-head";
+  const identity = document.createElement("div");
   const title = document.createElement("h2");
+  title.style.marginTop = "6px";
   title.append(icon("monitor"), document.createTextNode(row.host || "Machine sans nom"));
   const sub = document.createElement("div");
   sub.className = "detail-sub";
@@ -1443,31 +1654,43 @@ function renderDetail(row) {
   }));
   const health = healthOf(row.health);
   sub.append(badge(health[0], health[1], health[2]));
+  identity.append(title, sub);
+  detailHead.append(identity, versionInline(row.version));
+  head.append(detailHead);
   const grid = document.createElement("div");
   grid.className = "detail-grid";
   grid.append(
     field("Compte CESAR", row.cesar || "-", "user"),
-    field("Version", versionInline(row.version), "tag"),
     field("Système", row.os || "-", "monitor"),
-    field("Dernière connexion", seenBadge(row), "clock")
+    field("Dernière connexion", seenBadge(row), "clock"),
+    field("Version", versionInline(row.version), "tag")
   );
-  const actionsTitle = document.createElement("h3");
-  actionsTitle.append(icon("sliders"), document.createTextNode("Actions à distance"));
-  const commandsTitle = document.createElement("h3");
-  commandsTitle.append(icon("terminal"), document.createTextNode("Commandes de cet appareil"));
-  const commands = state.commands.filter((item) => item.install === row.install_id);
-  panel.append(title, sub, grid, guidanceBanner(row));
+  const guidance = guidanceBanner(row);
+  const recommendationTitle = document.createElement("h3");
+  recommendationTitle.append(icon("sliders"), document.createTextNode("Action recommandée"));
+  const recommendation = recommendationBlock(row, info);
+  const alternatives = actionControls(row);
+  const confirm = confirmBanner(row);
   const feedback = feedbackBanner(row);
+  const trackingTitle = document.createElement("h3");
+  const trackingStep = document.createElement("span");
+  trackingStep.className = "step-number";
+  trackingStep.textContent = "3";
+  trackingTitle.append(trackingStep, document.createTextNode("Suivre l'action"));
+  panel.append(head, guidance, grid, recommendationTitle, recommendation,
+    alternatives);
+  if (confirm) panel.append(confirm);
   if (feedback) panel.append(feedback);
-  panel.append(actionsTitle, actionControls(row), commandsTitle,
-    commandsTable(commands, false, "Aucune commande pour cet appareil"));
+  panel.append(trackingTitle, trackingBlock(row));
 }
 function renderDevices(force) {
   if (!force && devicesBusy()) return;
   const rows = filteredDevices();
   if (!rows.some((row) => row.install_id === state.selected)) {
     state.selected = rows.length ? rows[0].install_id : null;
-    state.openAdvanced.clear();
+    state.confirm = null;
+    state.manualOpen.clear();
+    state.historyOpen.clear();
   }
   const list = $("devices");
   list.replaceChildren(...rows.map(deviceItem));
@@ -1479,20 +1702,12 @@ function renderDevices(force) {
   }
   renderDetail(rows.find((row) => row.install_id === state.selected) || null);
 }
-function retryCell(row) {
-  const td = document.createElement("td");
-  if (row.status === "pending") { td.textContent = "-"; return td; }
-  const button = sendButton("Relancer", "refresh");
-  const action = row.action + (row.params && row.params.enabled === false ? "-off" : "");
-  button.onclick = () => send(row.install, action, row.params || undefined);
-  td.append(button);
-  return td;
-}
 function renderCommands() {
   const body = $("commands");
   body.replaceChildren();
   const rows = state.commands.filter((row) =>
     matches(row.install, row.action, row.status, row.detail));
+  $("commands-total").textContent = state.commands.length;
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = cell("Aucune commande");
@@ -1542,8 +1757,7 @@ for (const chip of document.querySelectorAll("#device-filters .chip")) {
   });
 }
 $("logs-all").addEventListener("click", () => {
-  const devices = filteredDevices().filter((row) =>
-    matches(row.host, row.cesar, row.install_id));
+  const devices = filteredDevices();
   if (!devices.length) return;
   if (!confirm("Demander les journaux à " + devices.length + " appareil(s) ?")) return;
   sendAll();
