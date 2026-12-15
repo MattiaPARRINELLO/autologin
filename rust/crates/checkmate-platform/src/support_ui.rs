@@ -662,6 +662,25 @@ th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line);
 th { color:var(--muted); font-weight:600; white-space:nowrap; }
 tr:last-child td { border-bottom:0; }
 .action-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.action-hint { display:block; margin-top:6px; font-size:12px; color:var(--muted); }
+.guidance { display:flex; align-items:flex-start; gap:10px; border:1px solid var(--line);
+  border-left:4px solid var(--info); border-radius:12px; padding:10px 12px;
+  background:#f4f8fb; margin:0 0 12px; }
+.guidance.ok { border-left-color:var(--ok); background:#f0f7f3; }
+.guidance.wait { border-left-color:var(--wait); background:#faf6ea; }
+.guidance.bad { border-left-color:var(--bad); background:#fbf1f1; }
+.guidance-body { flex:1; min-width:0; }
+.guidance-body strong { display:block; font-size:13px; }
+.guidance-body span { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+.feedback { display:flex; align-items:center; gap:7px; border-radius:10px;
+  padding:8px 10px; margin:0 0 12px; font-size:12px; }
+.feedback.ok { background:#e4f2ea; color:var(--ok); }
+.feedback.bad { background:#f7e4e4; color:var(--bad); }
+.guide { max-width:520px; padding:18px 4px; }
+.guide h3 { margin:0 0 6px; }
+.guide p { color:var(--muted); margin:0 0 14px; }
+.guide-steps { margin:0; padding-left:20px; color:var(--muted); font-size:13px;
+  display:grid; gap:7px; }
 .advanced { margin-top:8px; color:var(--muted); font-size:12px; }
 .advanced summary { cursor:pointer; color:var(--accent); font-weight:500; }
 .advanced-body { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; }
@@ -812,10 +831,25 @@ const ACTION_LABELS = {
   rollback: "Revenir à une version",
   restart: "Redémarrer"
 };
+const COMMON_BUTTONS = {
+  diagnostic: { icon: "terminal", label: "Lancer le diagnostic" },
+  probe: { icon: "wifi", label: "Tester CESAR" },
+  update: { icon: "up", label: "Mettre à jour" },
+  restart: { icon: "refresh", label: "Redémarrer" }
+};
+const ADVANCED_BUTTONS = {
+  selectors: { icon: "refresh", label: "Recharger" },
+  session: { icon: "history", label: "Réinitialiser" },
+  autostart: { icon: "power", label: "Activer" },
+  "autostart-off": { icon: "power", label: "Désactiver" },
+  debug: { icon: "bug", label: "Démarrer" },
+  browser: { icon: "globe", label: "Vérifier" },
+  rollback: { icon: "history", label: "Choisir la version" }
+};
 const state = {
   devices: [], commands: [], filter: "", deviceFilter: "all", busy: false,
-  selected: null, openAdvanced: new Set(), advancedChoice: new Map(),
-  commonChoice: new Map()
+  selected: null, feedback: null, openAdvanced: new Set(),
+  advancedChoice: new Map(), commonChoice: new Map()
 };
 const $ = (id) => document.getElementById(id);
 
@@ -1011,6 +1045,9 @@ async function send(install, action, override) {
   if (action === "update" &&
       !confirm("Lancer la mise à jour de cet appareil ?")) return;
   state.busy = true;
+  state.feedback = {
+    install, message: "Envoi de la commande en cours...", bad: false
+  };
   note("Envoi de " + (ACTION_LABELS[action] || action).toLowerCase() + "...");
   try {
     const response = await fetch("api/send", {
@@ -1020,10 +1057,19 @@ async function send(install, action, override) {
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || response.status);
-    note("Commande envoyee");
+    state.feedback = {
+      install,
+      message: "Commande envoyée. Suis son statut dans l'historique ci-dessous.",
+      bad: false
+    };
+    note("Commande envoyée");
     await refresh();
   } catch (error) {
+    state.feedback = {
+      install, message: "Échec de l'envoi : " + error.message, bad: true
+    };
     note("Échec : " + error.message, true);
+    renderDevices(true);
   } finally {
     state.busy = false;
   }
@@ -1060,11 +1106,15 @@ function actionSelect(actions, onHint) {
   select.onchange = () => onHint(select.value);
   return select;
 }
+function setButtonContent(button, iconName, label) {
+  button.replaceChildren();
+  if (iconName) button.append(icon(iconName, "sm"));
+  button.append(document.createTextNode(label));
+}
 function sendButton(label, iconName) {
   const button = document.createElement("button");
   button.type = "button";
-  if (iconName) button.append(icon(iconName, "sm"));
-  button.append(document.createTextNode(label));
+  setButtonContent(button, iconName, label);
   button.className = "ghost small";
   return button;
 }
@@ -1074,20 +1124,28 @@ function actionControls(row) {
   bar.className = "action-bar";
   const logs = document.createElement("button");
   logs.type = "button";
-  logs.append(icon("archive", "sm"), document.createTextNode("Journaux"));
+  logs.append(icon("archive", "sm"), document.createTextNode("Demander les journaux"));
   logs.title = "Télécharge l'archive de support chiffrée";
   logs.className = "small";
   logs.onclick = () => send(row.install_id, "logs");
   const select = actionSelect(ACTIONS, () => {
     state.commonChoice.set(row.install_id, select.value);
-    go.title = hintFor(ACTIONS, select.value);
+    syncCommon();
   });
   const savedCommon = state.commonChoice.get(row.install_id);
   if (savedCommon && ACTIONS.some(([id]) => id === savedCommon)) {
     select.value = savedCommon;
   }
   const go = sendButton("Envoyer", "send");
-  go.title = hintFor(ACTIONS, select.value);
+  const commonHint = document.createElement("span");
+  commonHint.className = "action-hint";
+  function syncCommon() {
+    const meta = COMMON_BUTTONS[select.value] || { icon: "send", label: "Envoyer" };
+    setButtonContent(go, meta.icon, meta.label);
+    const hint = hintFor(ACTIONS, select.value);
+    commonHint.textContent = hint;
+    go.title = hint;
+  }
   go.onclick = () => send(row.install_id, select.value);
   bar.append(logs, select, go);
 
@@ -1106,20 +1164,27 @@ function actionControls(row) {
   advancedHint.className = "hint";
   const advancedSelect = actionSelect(ADVANCED_ACTIONS, value => {
     state.advancedChoice.set(row.install_id, value);
-    advancedHint.textContent = hintFor(ADVANCED_ACTIONS, value);
-    advancedGo.title = hintFor(ADVANCED_ACTIONS, value);
+    syncAdvanced();
   });
   const saved = state.advancedChoice.get(row.install_id);
   if (saved && ADVANCED_ACTIONS.some(([id]) => id === saved)) {
     advancedSelect.value = saved;
   }
-  advancedHint.textContent = hintFor(ADVANCED_ACTIONS, advancedSelect.value);
   const advancedGo = sendButton("Envoyer", "send");
-  advancedGo.title = hintFor(ADVANCED_ACTIONS, advancedSelect.value);
+  function syncAdvanced() {
+    const value = advancedSelect.value;
+    const meta = ADVANCED_BUTTONS[value] || { icon: "send", label: "Envoyer" };
+    setButtonContent(advancedGo, meta.icon, meta.label);
+    const hint = hintFor(ADVANCED_ACTIONS, value);
+    advancedHint.textContent = hint;
+    advancedGo.title = hint;
+  }
   advancedGo.onclick = () => send(row.install_id, advancedSelect.value);
   advancedBody.append(advancedSelect, advancedGo, advancedHint);
   details.append(summary, advancedBody);
-  wrapper.append(bar, details);
+  wrapper.append(bar, commonHint, details);
+  syncCommon();
+  syncAdvanced();
   return wrapper;
 }
 function devicesBusy() {
@@ -1261,14 +1326,112 @@ function commandsTable(rows, includeInstall, emptyLabel) {
   wrap.append(table);
   return wrap;
 }
+function guidanceFor(row) {
+  const online = isOnline(row);
+  const offlineNote = online ? "" : " L'appareil est hors ligne : la commande partira à son prochain contact.";
+  const health = healthOf(row.health);
+  if (health[0] === "Mot de passe") {
+    return {
+      tone: "wait", icon: "alert", title: "Mot de passe CESAR expiré",
+      text: "Le compte doit définir un nouveau mot de passe dans CESAR, puis tu pourras vérifier la connexion avec « Tester CESAR »." + offlineNote,
+      action: null
+    };
+  }
+  if (health[0] === "Identifiants") {
+    return {
+      tone: "bad", icon: "alert", title: "Identifiants CESAR refusés",
+      text: "Le compte ou le mot de passe configuré est refusé. Demande à l'utilisateur de vérifier ses identifiants, puis teste la connexion." + offlineNote,
+      action: null
+    };
+  }
+  if (health[0] === "Erreur") {
+    return {
+      tone: "bad", icon: "alert", title: "Erreur de surveillance",
+      text: "Commence par demander les journaux pour identifier la panne." + offlineNote,
+      action: { action: "logs", label: "Demander les journaux", icon: "archive" }
+    };
+  }
+  if (versionStatus(row.version).label === "À mettre à jour") {
+    return {
+      tone: "wait", icon: "up", title: "Version " + row.version + " à mettre à jour",
+      text: "La version de référence est " + LATEST_VERSION + ". Envoie la mise à jour à cet appareil." + offlineNote,
+      action: { action: "update", label: "Mettre à jour", icon: "up" }
+    };
+  }
+  const pending = deviceCommands(row.install_id)
+    .filter((command) => command.status === "pending").length;
+  if (pending) {
+    return {
+      tone: "info", icon: "clock",
+      title: pending + (pending > 1 ? " commandes en attente" : " commande en attente"),
+      text: "Aucune action nécessaire : le résultat arrivera au prochain contact de l'appareil.",
+      action: null
+    };
+  }
+  if (!online) {
+    return {
+      tone: "info", icon: "wifi", title: "Appareil hors ligne",
+      text: "Il recevra les commandes à son prochain démarrage.",
+      action: null
+    };
+  }
+  return {
+    tone: "ok", icon: "check", title: "Appareil opérationnel",
+    text: "En ligne, à jour et sans erreur signalée.",
+    action: null
+  };
+}
+function guidanceBanner(row) {
+  const info = guidanceFor(row);
+  const box = document.createElement("div");
+  box.className = "guidance " + info.tone;
+  box.append(icon(info.icon));
+  const body = document.createElement("div");
+  body.className = "guidance-body";
+  const title = document.createElement("strong");
+  title.textContent = info.title;
+  const text = document.createElement("span");
+  text.textContent = info.text;
+  body.append(title, text);
+  box.append(body);
+  if (info.action) {
+    const button = sendButton(info.action.label, info.action.icon);
+    button.onclick = () => send(row.install_id, info.action.action);
+    box.append(button);
+  }
+  return box;
+}
+function feedbackBanner(row) {
+  if (!state.feedback || state.feedback.install !== row.install_id) return null;
+  const box = document.createElement("div");
+  box.className = "feedback " + (state.feedback.bad ? "bad" : "ok");
+  box.append(icon(state.feedback.bad ? "alert" : "check", "sm"),
+    document.createTextNode(state.feedback.message));
+  return box;
+}
 function renderDetail(row) {
   const panel = $("detail");
   panel.replaceChildren();
   if (!row) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = "Sélectionne un appareil pour afficher ses actions et ses commandes.";
-    panel.append(empty);
+    const guide = document.createElement("div");
+    guide.className = "guide";
+    const title = document.createElement("h3");
+    title.append(icon("monitor"), document.createTextNode("Choisis un appareil"));
+    const text = document.createElement("p");
+    text.textContent = "La liste de gauche montre les appareils actifs des 24 dernières heures.";
+    const steps = document.createElement("ol");
+    steps.className = "guide-steps";
+    for (const line of [
+      "Sélectionne une machine pour voir son état et sa fiche.",
+      "Suis l'action suggérée ou choisis une action à envoyer.",
+      "Suis le statut de la commande dans l'historique."
+    ]) {
+      const item = document.createElement("li");
+      item.textContent = line;
+      steps.append(item);
+    }
+    guide.append(title, text, steps);
+    panel.append(guide);
     return;
   }
   const title = document.createElement("h2");
@@ -1293,7 +1456,10 @@ function renderDetail(row) {
   const commandsTitle = document.createElement("h3");
   commandsTitle.append(icon("terminal"), document.createTextNode("Commandes de cet appareil"));
   const commands = state.commands.filter((item) => item.install === row.install_id);
-  panel.append(title, sub, grid, actionsTitle, actionControls(row), commandsTitle,
+  panel.append(title, sub, grid, guidanceBanner(row));
+  const feedback = feedbackBanner(row);
+  if (feedback) panel.append(feedback);
+  panel.append(actionsTitle, actionControls(row), commandsTitle,
     commandsTable(commands, false, "Aucune commande pour cet appareil"));
 }
 function renderDevices(force) {
