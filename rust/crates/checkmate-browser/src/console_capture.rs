@@ -257,6 +257,14 @@ impl ConsoleCapture {
     }
 }
 
+impl Drop for ConsoleCapture {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
 /// Entrees lues dans la page, avec le nombre d'entrees evincees cote page.
 #[derive(Debug, Default)]
 struct PageCapture {

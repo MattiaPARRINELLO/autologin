@@ -95,6 +95,7 @@ fn options(base: &str, directory: &Path, executable: &Path) -> SignOptions {
         chromium_root: directory.join("chromium"),
         diagnostics_dir: directory.join("diagnostics"),
         session_cookie: None,
+        observer: None,
     }
 }
 
