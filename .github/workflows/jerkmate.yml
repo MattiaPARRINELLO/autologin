@@ -18,6 +18,10 @@ on:
     inputs:
       tag:
         description: "Tag watcher-v* a reconstruire"
+      source_ref:
+        description: "Branche ou commit a compiler (defaut: le tag)"
+        required: false
+        type: string
         required: true
       source_ref:
         description: "Ref a compiler a la place du tag (doit porter la meme VERSION)"
