@@ -43,6 +43,9 @@ fichier cite plus haut) :
 - `POST /api/event` : evenement (`install`, `signature`), en-tete
   `X-CheckMate-Key`.
 - `GET /api/stats` : resume JSON (authentification basique).
+- `GET /api/devices` : appareils actifs des 24 dernieres heures, avec leur
+  dernier contact connu (authentification basique). Le sondage du canal
+  d'assistance met ce dernier contact a jour.
 - `GET /api/messages` : messages diffuses, public, du plus recent au plus ancien.
 - `POST /api/messages` : publie `{"title": "...", "message": "..."}`
   (authentification basique, titre 80 caracteres, texte 400).
