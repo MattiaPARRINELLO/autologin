@@ -322,8 +322,12 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   utilise Geist embarqué, rafraîchit toutes les 5 s, filtre, relance une
   commande, envoie les journaux à tous les appareils visibles, distingue
   « en attente », « livrée », « terminée » et « échec », et déchiffre les
-  journaux à la volée. La clé privée ne quitte pas la machine et le serveur
-  n'écoute que sur la boucle locale.
+  journaux à la volée. Chaque appareil affiche sa dernière connexion en
+  relatif, avec un point vert si le canal a été interrogé depuis moins de cinq
+  minutes et gris sinon ; les appareils sans contact depuis 24 h sont masqués.
+  Les actions proposées restent les plus courantes : journaux, diagnostic
+  rapide, test de CESAR, mise à jour et redémarrage. La clé privée ne quitte
+  pas la machine et le serveur n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
