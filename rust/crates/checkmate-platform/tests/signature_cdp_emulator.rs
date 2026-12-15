@@ -105,6 +105,7 @@ async fn reutilise_la_session_http_pour_signer() {
         chromium_root: directory.join("chromium"),
         diagnostics_dir: directory.join("diagnostics"),
         session_cookie: Some(cookie),
+        observer: None,
     };
     let outcome = sign::sign(&options).await.expect("signature");
     assert!(outcome.signed(), "resultat : {outcome:?}");

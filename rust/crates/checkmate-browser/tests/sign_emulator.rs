@@ -135,6 +135,7 @@ async fn sign_variant(variant: Option<&str>) -> checkmate_browser::sign::Outcome
         chromium_root: directory.join("chromium"),
         diagnostics_dir: directory.join("diagnostics"),
         session_cookie: None,
+        observer: None,
     };
     let outcome = sign::sign(&options).await.unwrap_or_else(|error| {
         panic!("{} : {error:?}", variant.unwrap_or("default"));
@@ -189,6 +190,7 @@ async fn signe_un_emargement_ouvert() {
         chromium_root: directory.join("chromium"),
         diagnostics_dir: directory.join("diagnostics"),
         session_cookie: None,
+        observer: None,
     };
     let outcome = sign::sign(&options).await.expect("signature");
     assert!(outcome.signed(), "resultat : {outcome:?}");

@@ -823,7 +823,7 @@ fn sign(
     // L'interface lit cet etat pendant que le navigateur signe, pour afficher
     // la fenetre d'attente ; il est efface quel que soit le resultat.
     let _ = state.set_meta("signing_started_at", now_iso());
-    let outcome = sign_with_browser(config, cookie);
+    let outcome = sign_with_browser(config, cookie, logger);
     let _ = state.remove_meta("signing_started_at");
     match outcome {
         Ok(outcome) if outcome.signed() => {
@@ -908,12 +908,18 @@ pub fn signature_engine_status(config: &Config) -> Result<String, String> {
 fn sign_with_browser(
     config: &Config,
     cookie: Option<String>,
+    logger: &Logger,
 ) -> Result<browser_sign::Outcome, SignError> {
+    let journal = logger.clone();
+    let observer = browser_sign::StepObserver::new(move |message| {
+        journal.info("signature", message);
+    });
     let options = SignOptions {
         config: config.clone(),
         chromium_root: paths::default_chromium_dir(),
         diagnostics_dir: paths::default_diagnostics_dir(),
         session_cookie: cookie,
+        observer: Some(observer),
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
