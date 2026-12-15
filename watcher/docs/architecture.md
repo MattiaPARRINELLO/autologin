@@ -336,9 +336,12 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   session, démarrage automatique, débogage, navigateur, retour arrière) sont
   dépliées dans un sous-menu avec une explication pour chacune. Les relances,
   redémarrages, mises à jour et demandes groupées demandent confirmation, et
-  l'historique affiche des dates relatives et des paramètres lisibles. La clé
-  privée ne quitte pas la machine et le serveur n'écoute que sur la boucle
-  locale.
+  l'historique affiche des dates relatives et des paramètres lisibles. La fiche
+  guide l'action par un bandeau contextuel (mot de passe expiré, version
+  retardée, appareil hors ligne, commande en attente) et propose l'action
+  adaptée ; chaque sélection explique l'action et le bouton d'envoi change de
+  libellé en conséquence, puis un retour s'affiche dans la fiche. La clé privée
+  ne quitte pas la machine et le serveur n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
