@@ -334,8 +334,11 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   binaire et signalées par un badge « à jour » ou « à mettre à jour », les
   dates et paramètres sont lisibles, et l'historique global est replié en bas
   de page. Un thème sombre suit le réglage du système et reste basculable
-  manuellement depuis l'en-tête. La clé privée ne quitte pas la machine et le
-  serveur n'écoute que sur la boucle locale.
+  manuellement depuis l'en-tête. Les entrées de la page, le changement
+  d'appareil, le filtre, les confirmations et la frise sont animés avec GSAP
+  embarqué et servi localement, sans requête externe et avec réduction des
+  mouvements respectée. La clé privée ne quitte pas la machine et le serveur
+  n'écoute que sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
