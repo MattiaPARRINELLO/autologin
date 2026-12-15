@@ -190,7 +190,7 @@ fn serve(mut stream: TcpStream, context: &Context) -> std::io::Result<()> {
             &mut stream,
             200,
             "text/html; charset=utf-8",
-            PAGE.as_bytes(),
+            page().as_bytes(),
             None,
         ),
         ("GET", "/fonts/geist-regular.ttf") => {
@@ -559,7 +559,7 @@ fn upstream_post_json(url: &str, body: &[u8], authorization: &str) -> Result<u16
     Ok(response.status().as_u16())
 }
 
-const PAGE: &str = r#"<!doctype html>
+const PAGE: &str = r##"<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -583,13 +583,26 @@ main { max-width:1180px; margin:0 auto; }
 h1 { font-size:26px; margin:0 0 4px; letter-spacing:-0.02em; }
 .sub { color:var(--muted); margin-bottom:24px; }
 .stats { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:24px; }
-.pill { background:var(--card); border:1px solid var(--line); border-radius:999px;
-  padding:6px 12px; font-size:13px; color:var(--muted); }
+.pill { display:inline-flex; align-items:center; gap:6px; background:var(--card);
+  border:1px solid var(--line); border-radius:999px; padding:6px 12px;
+  font-size:13px; color:var(--muted); }
 .pill b { color:var(--ink); font-family:"Geist Mono", monospace; }
+.icon { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8;
+  stroke-linecap:round; stroke-linejoin:round; flex:0 0 auto; vertical-align:-3px; }
+.icon.sm { width:14px; height:14px; }
+.search-box { position:relative; }
+.search-box .icon { position:absolute; left:11px; top:50%; transform:translateY(-50%);
+  color:var(--muted); pointer-events:none; }
+.search-box input { padding-left:34px; }
+.heading-icon { display:inline-flex; align-items:center; gap:7px; }
+.panel-head h2, h2, h3 { display:flex; align-items:center; gap:7px; }
+.inline-label { display:inline-flex; align-items:center; gap:5px; }
+.version-inline { display:inline-flex; align-items:center; gap:6px; }
 input[type=search] { width:100%; padding:9px 12px;
   border:1px solid var(--line); border-radius:10px; background:#fff;
   color:var(--ink); font:inherit; }
-button { border:0; border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
+button { display:inline-flex; align-items:center; gap:5px; border:0;
+  border-radius:999px; padding:7px 12px; font:inherit; font-size:13px;
   font-weight:500; cursor:pointer; background:var(--accent); color:#fff; }
 button.ghost { background:transparent; border:1px solid var(--line); color:var(--ink); }
 button.small { padding:5px 9px; font-size:12px; }
@@ -624,8 +637,8 @@ h3 { font-size:14px; font-weight:600; margin:20px 0 10px; }
   gap:10px; margin:14px 0; }
 .field { border:1px solid var(--line); border-radius:10px; padding:8px 10px;
   background:#fff; min-width:0; }
-.field .label { font-size:11px; text-transform:uppercase; letter-spacing:.06em;
-  color:var(--muted); }
+.field .label { display:flex; align-items:center; gap:5px; font-size:11px;
+  text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
 .field .value { margin-top:3px; font-size:13px; word-break:break-word; }
 .scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px;
   background:#fff; }
@@ -640,8 +653,8 @@ tr:last-child td { border-bottom:0; }
 .advanced-body { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; }
 .advanced .hint { flex:1 1 100%; }
 code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
-.badge { display:inline-block; border-radius:999px; padding:2px 8px; font-size:11px;
-  font-weight:500; white-space:nowrap; }
+.badge { display:inline-flex; align-items:center; gap:4px; border-radius:999px;
+  padding:2px 8px; font-size:11px; font-weight:500; white-space:nowrap; }
 .badge.ok { background:#e4f2ea; color:var(--ok); }
 .badge.bad { background:#f7e4e4; color:var(--bad); }
 .badge.wait { background:#f5eeda; color:var(--wait); }
@@ -666,27 +679,51 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 </style>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="icon-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></symbol>
+  <symbol id="icon-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l9 9-8 8-9-9Z"/><circle cx="7.5" cy="8.5" r="1.5"/></symbol>
+  <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="icon-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/></symbol>
+  <symbol id="icon-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="icon-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="icon-send" viewBox="0 0 24 24"><path d="m4 12 16-8-6 16-3-6-7-2Z"/></symbol>
+  <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.5 5.8M4 12a8 8 0 0 1 13.5-5.8"/><path d="M18 3v4h-4M6 21v-4h4"/></symbol>
+  <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="icon-terminal" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 17h7"/></symbol>
+  <symbol id="icon-wifi" viewBox="0 0 24 24"><path d="M4 9a12 12 0 0 1 16 0M7 12a8 8 0 0 1 10 0M10 15a3 3 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="icon-archive" viewBox="0 0 24 24"><path d="M4 7h16v13H4zM3 4h18v3H3zM9 11h6"/></symbol>
+  <symbol id="icon-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M7 6a8 8 0 1 0 10 0"/></symbol>
+  <symbol id="icon-bug" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 13h4M17 13h4M4 19l4-2M20 19l-4-2"/></symbol>
+  <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+  <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></symbol>
+</svg>
 <main>
 <h1>Assistance CheckMate</h1>
 <div class="sub">Commandes signees avec ta cle locale. Rien n'est envoye hors du collecteur.</div>
 <div class="stats">
-  <span class="pill">Appareils <b id="count-devices">0</b></span>
-  <span class="pill">Commandes <b id="count-commands">0</b></span>
-  <span class="pill">En attente <b id="count-pending">0</b></span>
-  <span class="pill">Échecs <b id="count-errors">0</b></span>
+  <span class="pill"><svg class="icon sm"><use href="#icon-monitor"></use></svg>Appareils <b id="count-devices">0</b></span>
+  <span class="pill"><svg class="icon sm"><use href="#icon-terminal"></use></svg>Commandes <b id="count-commands">0</b></span>
+  <span class="pill"><svg class="icon sm"><use href="#icon-clock"></use></svg>En attente <b id="count-pending">0</b></span>
+  <span class="pill"><svg class="icon sm"><use href="#icon-alert"></use></svg>Échecs <b id="count-errors">0</b></span>
 </div>
 <div class="layout">
   <section class="panel">
     <div class="panel-head">
-      <h2>Appareils</h2>
-      <button class="ghost small" id="logs-all">Journaux sur tous</button>
+      <h2><svg class="icon"><use href="#icon-monitor"></use></svg>Appareils</h2>
+      <button class="ghost small" id="logs-all"><svg class="icon sm"><use href="#icon-archive"></use></svg> Journaux sur tous</button>
     </div>
-    <input id="search" type="search" placeholder="Filtrer par machine, compte ou installation">
+    <div class="search-box">
+      <svg class="icon"><use href="#icon-search"></use></svg>
+      <input id="search" type="search" placeholder="Filtrer par machine, compte ou installation">
+    </div>
     <div id="devices" class="device-list"></div>
   </section>
   <section class="panel detail-panel" id="detail"></section>
 </div>
-<h2>Commandes</h2>
+<h2><svg class="icon"><use href="#icon-terminal"></use></svg>Commandes</h2>
 <div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Paramètres</th>
 <th>Statut</th><th>Détail</th><th>Date</th><th>Journal</th><th></th></tr></thead>
 <tbody id="commands"></tbody></table></div>
@@ -695,6 +732,21 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 <script>
 const ONLINE_WINDOW_MS = 5 * 60 * 1000;
 const DEVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const LATEST_VERSION = "__LATEST_VERSION__";
+const ACTION_ICONS = {
+  logs: "archive",
+  diagnostic: "terminal",
+  probe: "wifi",
+  selectors: "refresh",
+  session: "history",
+  autostart: "power",
+  "autostart-off": "power",
+  debug: "bug",
+  browser: "globe",
+  update: "up",
+  rollback: "history",
+  restart: "refresh"
+};
 const ACTIONS = [
   ["diagnostic", "Diagnostic rapide", "État court de la machine, sans archive"],
   ["probe", "Tester CESAR", "Ouvre une session et vérifie le calendrier"],
@@ -749,10 +801,47 @@ function cell(value) {
   td.textContent = value == null || value === "" ? "-" : value;
   return td;
 }
-function badge(label, tone) {
+function icon(name, extraClass) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon" + (extraClass ? " " + extraClass : ""));
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#icon-" + name);
+  svg.append(use);
+  return svg;
+}
+function badge(label, tone, iconName) {
   const span = document.createElement("span");
   span.className = "badge " + tone;
-  span.textContent = label;
+  if (iconName) span.append(icon(iconName, "sm"));
+  span.append(document.createTextNode(label));
+  return span;
+}
+function parseVersion(value) {
+  const match = String(value || "").match(/(\d+)\.(\d+)\.(\d+)/);
+  return match ? match.slice(1).map(Number) : null;
+}
+function versionStatus(value) {
+  const current = parseVersion(value);
+  const latest = parseVersion(LATEST_VERSION);
+  if (!current || !latest) return { label: "Version inconnue", tone: "", icon: "tag" };
+  for (let index = 0; index < 3; index += 1) {
+    if (current[index] < latest[index]) {
+      return { label: "À mettre à jour", tone: "wait", icon: "up" };
+    }
+    if (current[index] > latest[index]) {
+      return { label: "Plus récent", tone: "info", icon: "up" };
+    }
+  }
+  return { label: "À jour", tone: "ok", icon: "check" };
+}
+function versionBadge(value) {
+  const status = versionStatus(value);
+  return badge(status.label, status.tone, status.icon);
+}
+function versionInline(value) {
+  const span = document.createElement("span");
+  span.className = "version-inline";
+  span.append(document.createTextNode("v" + value), versionBadge(value));
   return span;
 }
 function program(action) {
@@ -809,16 +898,16 @@ function seenBadge(row) {
   return span;
 }
 function statusOf(row) {
-  if (row.status === "ok") return ["Terminée", "ok"];
-  if (row.status === "error") return ["Échec", "bad"];
-  if (row.delivered_at) return ["Livrée", "info"];
-  return ["En attente", "wait"];
+  if (row.status === "ok") return ["Terminée", "ok", "check"];
+  if (row.status === "error") return ["Échec", "bad", "alert"];
+  if (row.delivered_at) return ["Livrée", "info", "send"];
+  return ["En attente", "wait", "clock"];
 }
 function healthOf(value) {
-  if (!value || value === "ok") return ["OK", "ok"];
-  if (value === "password") return ["Mot de passe", "wait"];
-  if (value === "credentials") return ["Identifiants", "bad"];
-  return ["Erreur", "bad"];
+  if (!value || value === "ok") return ["OK", "ok", "check"];
+  if (value === "password") return ["Mot de passe", "wait", "clock"];
+  if (value === "credentials") return ["Identifiants", "bad", "alert"];
+  return ["Erreur", "bad", "alert"];
 }
 function detailCell(text) {
   const td = document.createElement("td");
@@ -900,10 +989,11 @@ function actionSelect(actions, onHint) {
   select.onchange = () => onHint(select.value);
   return select;
 }
-function sendButton(label) {
+function sendButton(label, iconName) {
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = label;
+  if (iconName) button.append(icon(iconName, "sm"));
+  button.append(document.createTextNode(label));
   button.className = "ghost small";
   return button;
 }
@@ -913,7 +1003,7 @@ function actionControls(row) {
   bar.className = "action-bar";
   const logs = document.createElement("button");
   logs.type = "button";
-  logs.textContent = "Journaux";
+  logs.append(icon("archive", "sm"), document.createTextNode("Journaux"));
   logs.title = "Télécharge l'archive de support chiffrée";
   logs.className = "small";
   logs.onclick = () => send(row.install_id, "logs");
@@ -925,7 +1015,7 @@ function actionControls(row) {
   if (savedCommon && ACTIONS.some(([id]) => id === savedCommon)) {
     select.value = savedCommon;
   }
-  const go = sendButton("Envoyer");
+  const go = sendButton("Envoyer", "send");
   go.title = hintFor(ACTIONS, select.value);
   go.onclick = () => send(row.install_id, select.value);
   bar.append(logs, select, go);
@@ -938,7 +1028,7 @@ function actionControls(row) {
     else state.openAdvanced.delete(row.install_id);
   });
   const summary = document.createElement("summary");
-  summary.textContent = "Actions avancées";
+  summary.append(icon("sliders", "sm"), document.createTextNode("Actions avancées"));
   const advancedBody = document.createElement("div");
   advancedBody.className = "advanced-body";
   const advancedHint = document.createElement("span");
@@ -953,7 +1043,7 @@ function actionControls(row) {
     advancedSelect.value = saved;
   }
   advancedHint.textContent = hintFor(ADVANCED_ACTIONS, advancedSelect.value);
-  const advancedGo = sendButton("Envoyer");
+  const advancedGo = sendButton("Envoyer", "send");
   advancedGo.title = hintFor(ADVANCED_ACTIONS, advancedSelect.value);
   advancedGo.onclick = () => send(row.install_id, advancedSelect.value);
   advancedBody.append(advancedSelect, advancedGo, advancedHint);
@@ -970,25 +1060,31 @@ function devicesBusy() {
   }
   return false;
 }
+function inlineLabel(iconName, text) {
+  const span = document.createElement("span");
+  span.className = "inline-label";
+  span.append(icon(iconName, "sm"), document.createTextNode(text));
+  return span;
+}
 function deviceItem(row) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "device-item" + (row.install_id === state.selected ? " selected" : "");
   const name = document.createElement("div");
   name.className = "device-name";
-  const host = document.createElement("span");
-  host.textContent = row.host || "Machine sans nom";
+  const host = inlineLabel("monitor", row.host || "Machine sans nom");
   name.append(host, seenBadge(row));
   const meta = document.createElement("div");
   meta.className = "device-meta";
-  for (const text of [row.cesar || "Compte CESAR inconnu", "v" + row.version, row.os || ""]) {
-    if (!text) continue;
-    const span = document.createElement("span");
-    span.textContent = text;
-    meta.append(span);
-  }
+  meta.append(inlineLabel("user", row.cesar || "Compte CESAR inconnu"));
+  const version = document.createElement("span");
+  version.className = "version-inline";
+  version.append(icon("tag", "sm"), document.createTextNode("v" + row.version),
+    versionBadge(row.version));
+  meta.append(version);
+  if (row.os) meta.append(inlineLabel("monitor", row.os));
   const health = healthOf(row.health);
-  meta.append(badge(health[0], health[1]));
+  meta.append(badge(health[0], health[1], health[2]));
   button.append(name, meta);
   button.onclick = () => {
     if (state.selected === row.install_id) return;
@@ -998,12 +1094,13 @@ function deviceItem(row) {
   };
   return button;
 }
-function field(label, value) {
+function field(label, value, iconName) {
   const box = document.createElement("div");
   box.className = "field";
   const name = document.createElement("div");
   name.className = "label";
-  name.textContent = label;
+  if (iconName) name.append(icon(iconName, "sm"));
+  name.append(document.createTextNode(label));
   const content = document.createElement("div");
   content.className = "value";
   if (value instanceof Node) content.append(value);
@@ -1018,18 +1115,24 @@ function commandRow(row, includeInstall) {
   }
   const status = statusOf(row);
   const statusCell = document.createElement("td");
-  statusCell.append(badge(status[0], status[1]));
+  statusCell.append(badge(status[0], status[1], status[2]));
   const logCell = document.createElement("td");
   if (row.has_log) {
     const link = document.createElement("a");
     link.href = "api/log?install=" + encodeURIComponent(row.install) +
       "&id=" + encodeURIComponent(row.id);
-    link.textContent = "Télécharger";
+    link.className = "inline-label";
+    link.append(icon("download", "sm"), document.createTextNode("Télécharger"));
     logCell.append(link);
   } else {
     logCell.textContent = "-";
   }
-  tr.append(cell(actionLabel(row)),
+  const actionKey = row.action === "autostart" && row.params && row.params.enabled === false
+    ? "autostart-off" : row.action;
+  const actionCell = document.createElement("td");
+  actionCell.append(icon(ACTION_ICONS[actionKey] || "terminal", "sm"),
+    document.createTextNode(" " + actionLabel(row)));
+  tr.append(actionCell,
     Object.assign(cell(row.params ? JSON.stringify(row.params) : "-"), { className: "mono" }),
     statusCell, detailCell(row.detail), cell(row.created_at), logCell, retryCell(row));
   return tr;
@@ -1075,26 +1178,26 @@ function renderDetail(row) {
     return;
   }
   const title = document.createElement("h2");
-  title.textContent = row.host || "Machine sans nom";
+  title.append(icon("monitor"), document.createTextNode(row.host || "Machine sans nom"));
   const sub = document.createElement("div");
   sub.className = "detail-sub";
   sub.append(Object.assign(document.createElement("span"), {
     className: "mono", textContent: row.install_id
   }));
   const health = healthOf(row.health);
-  sub.append(badge(health[0], health[1]));
+  sub.append(badge(health[0], health[1], health[2]));
   const grid = document.createElement("div");
   grid.className = "detail-grid";
   grid.append(
-    field("Compte CESAR", row.cesar || "-"),
-    field("Version", "v" + row.version),
-    field("Système", row.os || "-"),
-    field("Dernière connexion", seenBadge(row))
+    field("Compte CESAR", row.cesar || "-", "user"),
+    field("Version", versionInline(row.version), "tag"),
+    field("Système", row.os || "-", "monitor"),
+    field("Dernière connexion", seenBadge(row), "clock")
   );
   const actionsTitle = document.createElement("h3");
-  actionsTitle.textContent = "Actions à distance";
+  actionsTitle.append(icon("sliders"), document.createTextNode("Actions à distance"));
   const commandsTitle = document.createElement("h3");
-  commandsTitle.textContent = "Commandes de cet appareil";
+  commandsTitle.append(icon("terminal"), document.createTextNode("Commandes de cet appareil"));
   const commands = state.commands.filter((item) => item.install === row.install_id);
   panel.append(title, sub, grid, actionsTitle, actionControls(row), commandsTitle,
     commandsTable(commands, false, "Aucune commande pour cet appareil"));
@@ -1111,7 +1214,7 @@ function renderDevices(force) {
   if (!rows.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Aucun appareil";
+    empty.append(icon("monitor", "sm"), document.createTextNode(" Aucun appareil"));
     list.append(empty);
   }
   renderDetail(rows.find((row) => row.install_id === state.selected) || null);
@@ -1119,9 +1222,7 @@ function renderDevices(force) {
 function retryCell(row) {
   const td = document.createElement("td");
   if (row.status === "pending") { td.textContent = "-"; return td; }
-  const button = document.createElement("button");
-  button.textContent = "Relancer";
-  button.className = "ghost small";
+  const button = sendButton("Relancer", "refresh");
   const action = row.action + (row.params && row.params.enabled === false ? "-off" : "");
   button.onclick = () => send(row.install, action, row.params || undefined);
   td.append(button);
@@ -1178,11 +1279,25 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 </script>
 </body>
 </html>
-"#;
+"##;
+
+fn page() -> String {
+    PAGE.replace("__LATEST_VERSION__", checkmate_core::VERSION)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_page_injecte_la_version_courante() {
+        let html = page();
+        assert!(html.contains(&format!(
+            "const LATEST_VERSION = \"{}\"",
+            checkmate_core::VERSION
+        )));
+        assert!(!html.contains("__LATEST_VERSION__"));
+    }
 
     #[test]
     fn lit_le_cookie_par_nom() {
