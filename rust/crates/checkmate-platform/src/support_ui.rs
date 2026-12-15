@@ -613,6 +613,11 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 .badge.info { background:#e4edf5; color:var(--info); }
 .detail { max-width:340px; white-space:pre-wrap; word-break:break-word; }
 .detail .kv { display:inline-block; margin:0 6px 4px 0; }
+.seen { color:var(--muted); white-space:nowrap; }
+.seen::before { content:""; display:inline-block; width:7px; height:7px;
+  border-radius:50%; margin-right:6px; background:currentColor; opacity:.75; }
+.seen.online { color:var(--ok); font-weight:500; }
+.seen.offline { color:var(--muted); }
 .empty { color:var(--muted); }
 #status { position:fixed; left:24px; bottom:20px; right:24px; max-width:720px;
   background:var(--ink); color:#fff; padding:10px 14px; border-radius:10px;
@@ -637,7 +642,8 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 </div>
 <h2>Appareils</h2>
 <div class="scroll"><table><thead><tr><th>Machine</th><th>Compte CESAR</th>
-<th>Installation</th><th>Version</th><th>Vu</th><th>État</th><th>Actions</th></tr></thead>
+<th>Installation</th><th>Version</th><th>Dernière connexion</th><th>État</th>
+<th>Actions</th></tr></thead>
 <tbody id="devices"></tbody></table></div>
 <h2>Commandes</h2>
 <div class="scroll"><table><thead><tr><th>Installation</th><th>Action</th><th>Paramètres</th>
@@ -646,6 +652,8 @@ code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 </main>
 <div id="status"></div>
 <script>
+const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+const DEVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const CHOICES = {
   logs: "Journaux",
   diagnostic: "Diagnostic",
@@ -693,6 +701,40 @@ function paramsFor(action) {
 function matches(...values) {
   if (!state.filter) return true;
   return values.filter(Boolean).join(" ").toLowerCase().includes(state.filter);
+}
+function relativeTime(value) {
+  if (!value) return "-";
+  const then = Date.parse(value);
+  if (Number.isNaN(then)) return value;
+  const seconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (seconds < 60) return "à l'instant";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return "il y a " + minutes + " min";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return "il y a " + hours + " h";
+  return "il y a " + Math.floor(hours / 24) + " j";
+}
+function isOnline(row) {
+  const then = Date.parse(row.seen_at || "");
+  return !Number.isNaN(then) && Date.now() - then <= ONLINE_WINDOW_MS;
+}
+function isRecent(row) {
+  const then = Date.parse(row.seen_at || "");
+  return !Number.isNaN(then) && Date.now() - then <= DEVICE_WINDOW_MS;
+}
+function recentDevices() {
+  return state.devices.filter(isRecent);
+}
+function seenCell(row) {
+  const td = document.createElement("td");
+  const span = document.createElement("span");
+  span.className = "seen " + (isOnline(row) ? "online" : "offline");
+  span.textContent = relativeTime(row.seen_at);
+  span.title = row.seen_at
+    ? new Date(row.seen_at).toLocaleString("fr-FR")
+    : "Jamais vu";
+  td.append(span);
+  return td;
 }
 function statusOf(row) {
   if (row.status === "ok") return ["Terminée", "ok"];
@@ -756,7 +798,7 @@ async function send(install, action, override) {
 }
 async function sendAll() {
   if (state.busy) return;
-  const devices = state.devices.filter((row) => matches(row.host, row.cesar, row.install_id));
+  const devices = recentDevices().filter((row) => matches(row.host, row.cesar, row.install_id));
   note("Envoi des journaux a " + devices.length + " appareil(s)...");
   for (const device of devices) {
     try {
@@ -795,7 +837,7 @@ function actionCell(row) {
 function renderDevices() {
   const body = $("devices");
   body.replaceChildren();
-  const rows = state.devices.filter((row) => matches(row.host, row.cesar, row.install_id, row.version));
+  const rows = recentDevices().filter((row) => matches(row.host, row.cesar, row.install_id, row.version));
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = cell("Aucun appareil");
@@ -812,7 +854,7 @@ function renderDevices() {
     stateCell.append(badge(health[0], health[1]));
     tr.append(cell(row.host || "-"), cell(row.cesar || "-"),
       Object.assign(cell(row.install_id), { className: "mono" }),
-      cell(row.version), cell(row.seen_at || "-"), stateCell, actionCell(row));
+      cell(row.version), seenCell(row), stateCell, actionCell(row));
     body.append(tr);
   }
 }
@@ -864,7 +906,7 @@ function renderCommands() {
   }
 }
 function renderCounts() {
-  $("count-devices").textContent = state.devices.length;
+  $("count-devices").textContent = recentDevices().length;
   $("count-commands").textContent = state.commands.length;
   $("count-pending").textContent =
     state.commands.filter((row) => row.status === "pending").length;
