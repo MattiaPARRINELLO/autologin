@@ -1628,6 +1628,9 @@ pub fn run_signature(config_path: Option<std::path::PathBuf>) {
         return;
     }
     Application::new().run(move |cx: &mut App| {
+        if let Err(error) = crate::fonts::register(cx) {
+            checkmate_platform::log::warn(&format!("polices embarquees indisponibles : {error}"));
+        }
         // Garde le verrou pendant la signature : aucune autre fenetre ne prend
         // la main tant que l'animation tourne.
         let _guard = match instance {
