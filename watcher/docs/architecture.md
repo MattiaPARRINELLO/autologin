@@ -317,6 +317,9 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   `CHECKMATE_SUPPORT_PASSWORD`, ou `--user` et `--password-file`).
   `support decrypt <fichier>` déchiffre une archive de journaux.
 - `checkmate support ui` sert une page locale sur `127.0.0.1` (port aléatoire).
+  L'alias `checkmate support-ui` et `scripts/support-ui.sh` lancent la même
+  interface depuis le dépôt, avec lecture facultative de
+  `~/.config/checkmate-support/ui.env` pour les identifiants.
   Le jeton de l'URL d'amorçage devient un cookie `HttpOnly`, `SameSite=Strict`,
   puis disparaît de l'adresse ; `X-Checkmate-Token` reste accepté. La page
   utilise Geist embarqué, rafraîchit toutes les 5 s, filtre, relance une
