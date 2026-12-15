@@ -308,7 +308,8 @@ fn dashboard_ready(
     let mut column = components::content_column(theme)
         .child(hero)
         .when(
-            status.last_error_kind.as_deref() == Some("credentials"),
+            status.last_error_kind.as_deref() == Some("credentials")
+                && status.last_error_unresolved(),
             |column| {
                 column.child(
                     components::card(theme)
