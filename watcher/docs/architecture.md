@@ -325,23 +325,16 @@ d'une signature et une signature n'attend jamais le réseau de l'assistance.
   journaux à la volée. Chaque appareil affiche sa dernière connexion en
   relatif, avec un point vert si le canal a été interrogé depuis moins de cinq
   minutes et gris sinon ; les appareils sans contact depuis 24 h sont masqués.
-  La page présente une liste d'appareils à gauche, filtrable par état, version
-  ou incident, et signalant les commandes en attente ou en échec ; sélectionner
-  un appareil ouvre à droite sa fiche avec son identité, ses actions et son
-  historique de commandes, l'historique global restant en dessous. Les versions
-  sont comparées à celle du binaire et signalées par un badge « à jour » ou « à
-  mettre à jour », et chaque section, champ et action porte une icône. Les
-  actions courantes restent visibles : journaux, diagnostic rapide, test de
-  CESAR, mise à jour et redémarrage ; les actions avancées (sélecteurs,
-  session, démarrage automatique, débogage, navigateur, retour arrière) sont
-  dépliées dans un sous-menu avec une explication pour chacune. Les relances,
-  redémarrages, mises à jour et demandes groupées demandent confirmation, et
-  l'historique affiche des dates relatives et des paramètres lisibles. La fiche
-  guide l'action par un bandeau contextuel (mot de passe expiré, version
-  retardée, appareil hors ligne, commande en attente) et propose l'action
-  adaptée ; chaque sélection explique l'action et le bouton d'envoi change de
-  libellé en conséquence, puis un retour s'affiche dans la fiche. La clé privée
-  ne quitte pas la machine et le serveur n'écoute que sur la boucle locale.
+  La page suit un parcours guidé en trois étapes : choisir un appareil dans la
+  liste active (filtrable par état, version ou incident), lire le diagnostic et
+  l'action recommandée dans sa fiche, puis suivre la commande et sa frise
+  d'avancement. Chaque envoi passe par une confirmation intégrée à la fiche et
+  met le bouton à jour selon l'action choisie ; les actions avancées restent
+  repliées avec leur explication. Les versions sont comparées à celle du
+  binaire et signalées par un badge « à jour » ou « à mettre à jour », les
+  dates et paramètres sont lisibles, et l'historique global est replié en bas
+  de page. La clé privée ne quitte pas la machine et le serveur n'écoute que
+  sur la boucle locale.
 - `[support] enabled = false` coupe l'interrogation. L'endpoint par défaut est
   `https://main.mprnl.fr/cm-stats/api/agent`.
 
