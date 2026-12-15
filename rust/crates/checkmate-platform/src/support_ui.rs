@@ -603,7 +603,12 @@ th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line)
   font-size:13px; vertical-align:top; }
 th { color:var(--muted); font-weight:600; white-space:nowrap; }
 tr:last-child td { border-bottom:0; }
-td.actions { white-space:nowrap; }
+td.actions { white-space:normal; min-width:280px; }
+.action-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.advanced { margin-top:8px; color:var(--muted); font-size:12px; }
+.advanced summary { cursor:pointer; color:var(--accent); font-weight:500; }
+.advanced-body { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; }
+.advanced .hint { flex:1 1 100%; }
 code, .mono { font-family:"Geist Mono", monospace; font-size:12px; }
 .badge { display:inline-block; border-radius:999px; padding:2px 8px; font-size:11px;
   font-weight:500; white-space:nowrap; }
@@ -660,6 +665,22 @@ const ACTIONS = [
   ["update", "Mettre à jour", "Installe la dernière version disponible"],
   ["restart", "Redémarrer", "Relance le moteur CheckMate"]
 ];
+const ADVANCED_ACTIONS = [
+  ["selectors", "Recharger les sélecteurs",
+    "Recharge les sélecteurs CESAR distants dans le cache, sans redémarrer."],
+  ["session", "Réinitialiser la session CESAR",
+    "Efface les cookies CESAR pour forcer une reconnexion."],
+  ["autostart", "Activer le démarrage auto",
+    "Lance CheckMate automatiquement à l'ouverture de session."],
+  ["autostart-off", "Désactiver le démarrage auto",
+    "Retire CheckMate du démarrage automatique."],
+  ["debug", "Débogage 15 min",
+    "Active les journaux détaillés pendant 15 minutes."],
+  ["browser", "Vérifier le navigateur",
+    "Vérifie ou installe le Chromium épinglé utilisé pour signer."],
+  ["rollback", "Revenir à une version",
+    "Installe la version précise saisie au moment de l'envoi."]
+];
 const ACTION_LABELS = {
   logs: "Journaux",
   diagnostic: "Diagnostic rapide",
@@ -674,7 +695,10 @@ const ACTION_LABELS = {
   rollback: "Revenir à une version",
   restart: "Redémarrer"
 };
-const state = { devices: [], commands: [], filter: "", busy: false };
+const state = {
+  devices: [], commands: [], filter: "", busy: false,
+  openAdvanced: new Set(), advancedChoice: new Map()
+};
 const $ = (id) => document.getElementById(id);
 
 function note(message, bad) {
@@ -826,32 +850,77 @@ async function sendAll() {
   note("Journaux demandes a " + devices.length + " appareil(s)");
   await refresh();
 }
-function actionCell(row) {
-  const td = document.createElement("td");
-  td.className = "actions";
-  const logs = document.createElement("button");
-  logs.type = "button";
-  logs.textContent = "Journaux";
-  logs.title = "Télécharge l'archive de support chiffrée";
-  logs.className = "small";
-  logs.onclick = () => send(row.install_id, "logs");
+function hintFor(actions, value) {
+  const found = actions.find(([id]) => id === value);
+  return found ? found[2] : "";
+}
+function actionSelect(actions, onHint) {
   const select = document.createElement("select");
-  for (const [value, label, hint] of ACTIONS) {
+  for (const [value, label, hint] of actions) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = label;
     option.title = hint;
     select.append(option);
   }
-  const hintFor = (value) => (ACTIONS.find(([id]) => id === value) || [])[2] || "";
-  const go = document.createElement("button");
-  go.type = "button";
-  go.textContent = "Envoyer";
-  go.title = hintFor(select.value);
-  go.className = "ghost small";
-  select.onchange = () => { go.title = hintFor(select.value); };
+  select.onchange = () => onHint(select.value);
+  return select;
+}
+function sendButton(label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.className = "ghost small";
+  return button;
+}
+function actionCell(row) {
+  const td = document.createElement("td");
+  td.className = "actions";
+  const bar = document.createElement("div");
+  bar.className = "action-bar";
+  const logs = document.createElement("button");
+  logs.type = "button";
+  logs.textContent = "Journaux";
+  logs.title = "Télécharge l'archive de support chiffrée";
+  logs.className = "small";
+  logs.onclick = () => send(row.install_id, "logs");
+  const select = actionSelect(ACTIONS, () => {
+    go.title = hintFor(ACTIONS, select.value);
+  });
+  const go = sendButton("Envoyer");
+  go.title = hintFor(ACTIONS, select.value);
   go.onclick = () => send(row.install_id, select.value);
-  td.append(logs, " ", select, " ", go);
+  bar.append(logs, select, go);
+
+  const details = document.createElement("details");
+  details.className = "advanced";
+  details.open = state.openAdvanced.has(row.install_id);
+  details.addEventListener("toggle", () => {
+    if (details.open) state.openAdvanced.add(row.install_id);
+    else state.openAdvanced.delete(row.install_id);
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = "Actions avancées";
+  const advancedBody = document.createElement("div");
+  advancedBody.className = "advanced-body";
+  const advancedHint = document.createElement("span");
+  advancedHint.className = "hint";
+  const advancedSelect = actionSelect(ADVANCED_ACTIONS, value => {
+    state.advancedChoice.set(row.install_id, value);
+    advancedHint.textContent = hintFor(ADVANCED_ACTIONS, value);
+    advancedGo.title = hintFor(ADVANCED_ACTIONS, value);
+  });
+  const saved = state.advancedChoice.get(row.install_id);
+  if (saved && ADVANCED_ACTIONS.some(([id]) => id === saved)) {
+    advancedSelect.value = saved;
+  }
+  advancedHint.textContent = hintFor(ADVANCED_ACTIONS, advancedSelect.value);
+  const advancedGo = sendButton("Envoyer");
+  advancedGo.title = hintFor(ADVANCED_ACTIONS, advancedSelect.value);
+  advancedGo.onclick = () => send(row.install_id, advancedSelect.value);
+  advancedBody.append(advancedSelect, advancedGo, advancedHint);
+  details.append(summary, advancedBody);
+  td.append(bar, details);
   return td;
 }
 function renderDevices() {
