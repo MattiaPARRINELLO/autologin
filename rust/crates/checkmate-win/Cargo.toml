@@ -12,6 +12,7 @@ description = "Appels Win32 isoles pour l'interface native"
 raw-window-handle = "=0.6.2"
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

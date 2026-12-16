@@ -391,47 +391,53 @@ impl CheckmateApp {
                 }
                 #[cfg(windows)]
                 if window_front::raise_plan() == Raise::Topmost {
-                    // Lire le handle et l'echelle dans la mise a jour GPUI, puis
-                    // poser la fenetre apres son retour : un SetWindowPos
-                    // pendant l'emprunt mutable empeche GPUI de voir le
-                    // changement de taille et laisse son viewport sur la
-                    // taille de creation.
-                    let native = handle.update(cx, |_, window, _| {
-                        checkmate_win::native_handle(window)
-                            .map(|hwnd| (hwnd, window.scale_factor()))
-                    });
-                    let raised = match native {
-                        Ok(Ok((hwnd, scale))) => {
-                            let bounds = requested_bounds;
-                            let rect = window_front::physical_rect(
-                                f32::from(bounds.origin.x),
-                                f32::from(bounds.origin.y),
-                                f32::from(bounds.size.width),
-                                f32::from(bounds.size.height),
-                                scale,
-                            );
-                            Ok(checkmate_win::place_topmost(
-                                hwnd,
-                                checkmate_win::Rect {
-                                    x: rect.x,
-                                    y: rect.y,
-                                    width: rect.width,
-                                    height: rect.height,
-                                },
-                            ))
+                    let bounds = requested_bounds;
+                    // Poser la fenetre plus tard : un SetWindowPos appele
+                    // pendant la mise a jour de l'application declenche WM_SIZE
+                    // dont le callback GPUI echoue, et le viewport reste sur la
+                    // taille de creation, ce qui decale le contenu.
+                    cx.spawn(async move |_this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1))
+                            .await;
+                        let native = handle.update(cx, |_, window, _| {
+                            checkmate_win::native_handle(window)
+                                .map(|hwnd| (hwnd, window.scale_factor()))
+                        });
+                        let raised = match native {
+                            Ok(Ok((hwnd, scale))) => {
+                                let rect = window_front::physical_rect(
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.origin.y),
+                                    f32::from(bounds.size.width),
+                                    f32::from(bounds.size.height),
+                                    scale,
+                                );
+                                Ok(checkmate_win::place_topmost(
+                                    hwnd,
+                                    checkmate_win::Rect {
+                                        x: rect.x,
+                                        y: rect.y,
+                                        width: rect.width,
+                                        height: rect.height,
+                                    },
+                                ))
+                            }
+                            Ok(Err(error)) => Ok(Err(error)),
+                            Err(error) => Err(error),
+                        };
+                        match raised {
+                            Ok(Err(error)) => checkmate_platform::log::warn(&format!(
+                                "fenetre d'animation hors premier plan : {error}"
+                            )),
+                            Err(_) => {
+                                checkmate_platform::log::warn("fenetre d'animation deja fermee");
+                            }
+                            Ok(Ok(())) => {}
                         }
-                        Ok(Err(error)) => Ok(Err(error)),
-                        Err(error) => Err(error),
-                    };
-                    match raised {
-                        Ok(Err(error)) => checkmate_platform::log::warn(&format!(
-                            "fenetre d'animation hors premier plan : {error}"
-                        )),
-                        Err(_) => {
-                            checkmate_platform::log::warn("fenetre d'animation deja fermee");
-                        }
-                        Ok(Ok(())) => {}
-                    }
+                        let _ = handle.update(cx, |_, window, _| window.refresh());
+                    })
+                    .detach();
                 }
                 self.signature_window = Some(handle);
             }
@@ -1628,6 +1634,9 @@ pub fn run_signature(config_path: Option<std::path::PathBuf>) {
         return;
     }
     Application::new().run(move |cx: &mut App| {
+        if let Err(error) = crate::fonts::register(cx) {
+            checkmate_platform::log::warn(&format!("polices embarquees indisponibles : {error}"));
+        }
         // Garde le verrou pendant la signature : aucune autre fenetre ne prend
         // la main tant que l'animation tourne.
         let _guard = match instance {

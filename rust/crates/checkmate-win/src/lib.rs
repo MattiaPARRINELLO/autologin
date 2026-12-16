@@ -7,18 +7,55 @@
 #![cfg(windows)]
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{GetLastError, HWND};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+    GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE,
+    WS_EX_TOPMOST,
 };
 
-/// Rectangle en pixels physiques, coin superieur gauche inclus.
+/// Rectangle de la zone cliente en pixels physiques, coin superieur gauche inclus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// Rectangle exterieur a partir du rectangle client demande.
+///
+/// GPUI raisonne en taille de client ; `SetWindowPos` attend le rectangle de
+/// la fenetre complete. Sans cette conversion, une bordure ou une barre de
+/// titre decale et retaille le contenu.
+#[allow(
+    unsafe_code,
+    reason = "GetWindowRect, GetClientRect et ClientToScreen n'ont pas de wrapper sure"
+)]
+fn outer_rect(hwnd: HWND, client: Rect) -> Rect {
+    let mut window_rect = RECT::default();
+    let mut client_rect = RECT::default();
+    let mut origin = POINT::default();
+    // SAFETY: `hwnd` est une fenetre valide et les structures de sortie sont
+    // initialisees sur la pile du thread appelant.
+    if unsafe {
+        GetWindowRect(hwnd, &mut window_rect) == 0
+            || GetClientRect(hwnd, &mut client_rect) == 0
+            || ClientToScreen(hwnd, &mut origin) == 0
+    } {
+        return client;
+    }
+    let left = origin.x - window_rect.left;
+    let top = origin.y - window_rect.top;
+    let right = window_rect.right - (origin.x + client_rect.right);
+    let bottom = window_rect.bottom - (origin.y + client_rect.bottom);
+    Rect {
+        x: client.x - left,
+        y: client.y - top,
+        width: client.width + left + right,
+        height: client.height + top + bottom,
+    }
 }
 
 /// Handle natif Win32 de la fenetre, quand il est disponible.
@@ -51,16 +88,26 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<isize, String> {
 pub fn place_topmost(hwnd: isize, rect: Rect) -> Result<(), String> {
     let hwnd: HWND = hwnd as HWND;
     // SAFETY: `hwnd` vient du handle de la fenetre deja creee par GPUI sur ce
+    // thread. Les styles etendus sont lus puis completes sur ce meme handle.
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let desired = ex_style | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+    if desired != ex_style {
+        // SAFETY: `hwnd` est valide sur ce thread ; `desired` ne fait qu'ajouter
+        // deux styles documentes.
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired as isize) };
+    }
+    let outer = outer_rect(hwnd, rect);
+    // SAFETY: `hwnd` vient du handle de la fenetre deja creee par GPUI sur ce
     // thread. `SWP_NOACTIVATE` interdit la prise de focus clavier, et les
-    // coordonnees sont celles demandees a la creation.
+    // coordonnees sont celles du client demande converties en fenetre complete.
     let placed = unsafe {
         SetWindowPos(
             hwnd,
             HWND_TOPMOST,
-            rect.x,
-            rect.y,
-            rect.width,
-            rect.height,
+            outer.x,
+            outer.y,
+            outer.width,
+            outer.height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         )
     };
@@ -71,5 +118,9 @@ pub fn place_topmost(hwnd: isize, rect: Rect) -> Result<(), String> {
             GetLastError()
         }));
     }
+    // SAFETY: `hwnd` est une fenetre valide du thread appelant. `ShowWindow`
+    // sans activation force l'affichage d'une fenetre creee cachee meme si
+    // `SWP_SHOWWINDOW` n'a pas suffi.
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     Ok(())
 }
