@@ -96,12 +96,15 @@ fn open_attendance(base: &str) {
 }
 
 fn read_diagnostic(directory: &std::path::Path) -> serde_json::Value {
-    let attempt = std::fs::read_dir(directory)
+    // Les tentatives sont horodatees : la derniere est celle qui a abouti.
+    let mut attempts: Vec<PathBuf> = std::fs::read_dir(directory)
         .expect("diagnostics")
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .find(|path| path.is_dir())
-        .expect("tentative");
+        .filter(|path| path.is_dir())
+        .collect();
+    attempts.sort();
+    let attempt = attempts.pop().expect("tentative");
     let text = std::fs::read_to_string(attempt.join("diagnostic.json")).expect("json");
     serde_json::from_str(&text).expect("diagnostic")
 }
