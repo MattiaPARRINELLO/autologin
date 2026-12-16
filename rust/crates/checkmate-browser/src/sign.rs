@@ -916,15 +916,14 @@ async fn finish_signed(
             verify_after_reload(page, options),
         )
         .await;
-    // Le site a annonce le succes : un rechargement en retard ne prouve pas
-    // le contraire. Ne jamais renvoyer une signature sur ce doute, c'est le
-    // cycle suivant qui tranchera.
-    let result = verified.map(|()| Outcome::signed_with(Some(confirmation)));
-    if result.is_ok() {
+    if verified.is_ok() {
         notify(options, "signature verifiee apres rafraichissement");
     }
+    // Le site a annonce le succes : un rechargement en retard ou un bouton
+    // encore visible ne prouvent pas le contraire. Ne jamais renvoyer une
+    // signature sur ce doute, c'est le cycle suivant qui tranchera.
     let _ = overlay::remove(page).await;
-    result
+    Ok(Outcome::signed_with(Some(confirmation)))
 }
 
 /// CESAR n'a pas affiche le succes : le rafraichissement tranche entre un

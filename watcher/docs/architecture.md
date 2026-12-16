@@ -118,9 +118,9 @@ et les prérequis sont dans
 - **Confirmation** : le dialogue contient aussi le compte à rebours, qui change
   chaque seconde. Seul un texte de succès sans « merci de signer » vaut
   confirmation, accents compris, pendant trente secondes. Un clic sans réponse
-  après trois secondes est rejoué une fois. Le bouton d'émargement doit ensuite
-  disparaître après rechargement, sinon l'enregistrement est considéré comme
-  échoué.
+  après trois secondes est rejoué une fois. La confirmation suffit à conclure
+  le succès ; le rechargement de vérification qui suit ne remet pas en cause
+  une signature déjà acceptée si le bouton reste visible ou si le réseau tarde.
 - **Reprise** : un échec prouvé, avant le clic ou après un rechargement qui
   montre encore le bouton, relance jusqu'à trois tentatives espacées de cinq
   secondes. Après un clic sans preuve contraire, aucune seconde signature n'est
