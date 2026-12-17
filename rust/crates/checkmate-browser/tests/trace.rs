@@ -90,9 +90,12 @@ async fn rejoue_les_points_et_mesure_l_encre() {
         .expect("navigation");
     let canvas = session.page.find_element("#pad").await.expect("canvas");
     trace::snapshot(&canvas).await.expect("capture");
-    trace::draw_dom(&canvas, &[(10.0, 10.0), (100.0, 50.0), (300.0, 140.0)])
-        .await
-        .expect("trace");
+    trace::draw_dom(
+        &canvas,
+        &[vec![(10.0, 10.0), (100.0, 50.0), (300.0, 140.0)]],
+    )
+    .await
+    .expect("trace");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let ink = trace::diff(&canvas).await.expect("mesure").expect("encre");
     assert!(!ink.incomplete(), "encre incomplete : {ink:?}");
@@ -118,7 +121,7 @@ async fn rejoue_les_points_et_mesure_l_encre() {
     assert!(!checkmate_browser::overlay::present(&session.page).await);
 
     trace::snapshot(&canvas).await.expect("capture");
-    trace::draw_dom(&canvas, &[(5.0, 5.0), (5.0, 5.0)])
+    trace::draw_dom(&canvas, &[vec![(5.0, 5.0), (5.0, 5.0)]])
         .await
         .expect("clic");
     tokio::time::sleep(Duration::from_millis(200)).await;

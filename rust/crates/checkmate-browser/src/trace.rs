@@ -94,9 +94,9 @@ const HITTABLE_JS: &str = "function() {
 
 const DRAW_JS: &str = "async function() {
   const canvas = this;
-  const coordinates = __COORDINATES__;
+  const strokes = __COORDINATES__;
   const step = __SAMPLE_STEP__;
-  const total = coordinates.length;
+  const total = strokes.reduce((sum, stroke) => sum + stroke.length, 0);
   const samples = [];
   window.__checkmateSamples = samples;
   const started = performance.now();
@@ -205,16 +205,22 @@ const DRAW_JS: &str = "async function() {
     samples.push(probe(point));
     samplingMs += performance.now() - before;
   };
-  const first = coordinates[0];
-  fire('down', first[0], first[1], 1);
-  for (let index = 1; index < coordinates.length; index += 1) {
+  let processed = 0;
+  for (const stroke of strokes) {
+    if (!stroke.length) continue;
+    const first = stroke[0];
+    fire('down', first[0], first[1], 1);
+    processed += 1;
+    for (let index = 1; index < stroke.length; index += 1) {
+      await delay(8);
+      fire('move', stroke[index][0], stroke[index][1], 1);
+      processed += 1;
+      if (processed % step === 0) takeSample(processed);
+    }
     await delay(8);
-    fire('move', coordinates[index][0], coordinates[index][1], 1);
-    if (index % step === 0) takeSample(index);
+    const last = stroke[stroke.length - 1];
+    fire('up', last[0], last[1], 0);
   }
-  await delay(8);
-  const last = coordinates[coordinates.length - 1];
-  fire('up', last[0], last[1], 0);
   takeSample(total);
   window.__checkmateSampling = {
     points: total,
@@ -417,13 +423,17 @@ pub async fn diff(element: &Element) -> Result<Option<Ink>, BrowserError> {
 ///
 /// L'encre est echantillonnee pendant le rejeu ; `samples` et `sampling`
 /// relisent ensuite ce que le script a consigne.
-pub async fn draw_dom(element: &Element, coordinates: &[(f64, f64)]) -> Result<(), BrowserError> {
-    let list: Vec<[f64; 2]> = coordinates.iter().map(|(x, y)| [*x, *y]).collect();
+pub async fn draw_dom(element: &Element, strokes: &[Vec<(f64, f64)>]) -> Result<(), BrowserError> {
+    let list: Vec<Vec<[f64; 2]>> = strokes
+        .iter()
+        .map(|stroke| stroke.iter().map(|(x, y)| [*x, *y]).collect())
+        .collect();
+    let total = strokes.iter().map(Vec::len).sum();
     let function = DRAW_JS
         .replace("__COORDINATES__", &json!(list).to_string())
         .replace(
             "__SAMPLE_STEP__",
-            &crate::sampling::chunk_size(coordinates.len()).to_string(),
+            &crate::sampling::chunk_size(total).to_string(),
         );
     let _ = call(element, &function).await?;
     Ok(())
@@ -526,26 +536,28 @@ pub async fn wait_hittable(element: &Element, timeout: Duration) -> bool {
 pub async fn draw_mouse(
     page: &Page,
     frame: &chromiumoxide::layout::BoundingBox,
-    coordinates: &[(f64, f64)],
+    strokes: &[Vec<(f64, f64)>],
 ) -> Result<(), BrowserError> {
-    let Some(first) = coordinates.first() else {
-        return Ok(());
-    };
-    dispatch(page, DispatchMouseEventType::MouseMoved, first, frame, 0).await?;
-    dispatch(page, DispatchMouseEventType::MousePressed, first, frame, 1).await?;
-    for (index, point) in coordinates.iter().enumerate().skip(1) {
-        let previous = coordinates[index - 1];
-        let middle = (
-            f64::midpoint(previous.0, point.0),
-            f64::midpoint(previous.1, point.1),
-        );
-        dispatch(page, DispatchMouseEventType::MouseMoved, &middle, frame, 1).await?;
-        dispatch(page, DispatchMouseEventType::MouseMoved, point, frame, 1).await?;
-        tokio::time::sleep(Duration::from_millis(8)).await;
-    }
-    if let Some(last) = coordinates.last() {
-        dispatch(page, DispatchMouseEventType::MouseMoved, last, frame, 0).await?;
-        dispatch(page, DispatchMouseEventType::MouseReleased, last, frame, 0).await?;
+    for stroke in strokes {
+        let Some(first) = stroke.first() else {
+            continue;
+        };
+        dispatch(page, DispatchMouseEventType::MouseMoved, first, frame, 0).await?;
+        dispatch(page, DispatchMouseEventType::MousePressed, first, frame, 1).await?;
+        for (index, point) in stroke.iter().enumerate().skip(1) {
+            let previous = stroke[index - 1];
+            let middle = (
+                f64::midpoint(previous.0, point.0),
+                f64::midpoint(previous.1, point.1),
+            );
+            dispatch(page, DispatchMouseEventType::MouseMoved, &middle, frame, 1).await?;
+            dispatch(page, DispatchMouseEventType::MouseMoved, point, frame, 1).await?;
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
+        if let Some(last) = stroke.last() {
+            dispatch(page, DispatchMouseEventType::MouseMoved, last, frame, 0).await?;
+            dispatch(page, DispatchMouseEventType::MouseReleased, last, frame, 0).await?;
+        }
     }
     Ok(())
 }
@@ -559,40 +571,48 @@ pub async fn draw_mouse_sampled(
     page: &Page,
     element: &Element,
     frame: &chromiumoxide::layout::BoundingBox,
-    coordinates: &[(f64, f64)],
+    strokes: &[Vec<(f64, f64)>],
 ) -> Result<(Vec<Value>, Value), BrowserError> {
-    let total = coordinates.len();
+    let total: usize = strokes.iter().map(Vec::len).sum();
     let started = Instant::now();
     let mut sampling = Duration::ZERO;
     let mut samples: Vec<Value> = Vec::new();
-    let Some(first) = coordinates.first() else {
+    if total == 0 {
         return Ok((
             samples,
             json!({"points": 0, "samples": 0, "drawMs": 0, "samplingMs": 0}),
         ));
-    };
-    dispatch(page, DispatchMouseEventType::MouseMoved, first, frame, 0).await?;
-    dispatch(page, DispatchMouseEventType::MousePressed, first, frame, 1).await?;
-    for (index, point) in coordinates.iter().enumerate().skip(1) {
-        let previous = coordinates[index - 1];
-        let middle = (
-            f64::midpoint(previous.0, point.0),
-            f64::midpoint(previous.1, point.1),
-        );
-        dispatch(page, DispatchMouseEventType::MouseMoved, &middle, frame, 1).await?;
-        dispatch(page, DispatchMouseEventType::MouseMoved, point, frame, 1).await?;
-        tokio::time::sleep(Duration::from_millis(8)).await;
-        if crate::sampling::is_sample_point(index, total) {
-            let before = Instant::now();
-            if let Some(sample) = probe(element, index, total).await? {
-                samples.push(sample);
-            }
-            sampling += before.elapsed();
-        }
     }
-    if let Some(last) = coordinates.last() {
-        dispatch(page, DispatchMouseEventType::MouseMoved, last, frame, 0).await?;
-        dispatch(page, DispatchMouseEventType::MouseReleased, last, frame, 0).await?;
+    let mut processed = 0;
+    for stroke in strokes {
+        let Some(first) = stroke.first() else {
+            continue;
+        };
+        dispatch(page, DispatchMouseEventType::MouseMoved, first, frame, 0).await?;
+        dispatch(page, DispatchMouseEventType::MousePressed, first, frame, 1).await?;
+        processed += 1;
+        for (index, point) in stroke.iter().enumerate().skip(1) {
+            let previous = stroke[index - 1];
+            let middle = (
+                f64::midpoint(previous.0, point.0),
+                f64::midpoint(previous.1, point.1),
+            );
+            dispatch(page, DispatchMouseEventType::MouseMoved, &middle, frame, 1).await?;
+            dispatch(page, DispatchMouseEventType::MouseMoved, point, frame, 1).await?;
+            tokio::time::sleep(Duration::from_millis(8)).await;
+            processed += 1;
+            if crate::sampling::is_sample_point(processed, total) {
+                let before = Instant::now();
+                if let Some(sample) = probe(element, processed, total).await? {
+                    samples.push(sample);
+                }
+                sampling += before.elapsed();
+            }
+        }
+        if let Some(last) = stroke.last() {
+            dispatch(page, DispatchMouseEventType::MouseMoved, last, frame, 0).await?;
+            dispatch(page, DispatchMouseEventType::MouseReleased, last, frame, 0).await?;
+        }
     }
     let before = Instant::now();
     if let Some(sample) = probe(element, total, total).await? {
