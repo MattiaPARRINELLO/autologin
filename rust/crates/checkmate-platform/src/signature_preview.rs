@@ -32,22 +32,24 @@ pub fn render(signature_file: &Path, padding_ratio: f64) -> Option<Vec<u8>> {
 /// Rend l'apercu de points deja charges.
 #[must_use]
 pub fn render_points(points: &[SignaturePoint], padding_ratio: f64) -> Option<Vec<u8>> {
-    let fitted = signature::fit(
+    let fitted = signature::fit_strokes(
         points,
         f64::from(PREVIEW_WIDTH),
         f64::from(PREVIEW_HEIGHT),
         padding_ratio,
     );
-    if fitted.len() < 2 {
+    if fitted.iter().map(Vec::len).sum::<usize>() < 2 {
         return None;
     }
     let mut pixels = vec![BACKGROUND; (PREVIEW_WIDTH * PREVIEW_HEIGHT * 3) as usize];
-    for pair in fitted.windows(2) {
-        draw_line(
-            &mut pixels,
-            (rounded_coordinate(pair[0].0), rounded_coordinate(pair[0].1)),
-            (rounded_coordinate(pair[1].0), rounded_coordinate(pair[1].1)),
-        );
+    for stroke in &fitted {
+        for pair in stroke.windows(2) {
+            draw_line(
+                &mut pixels,
+                (rounded_coordinate(pair[0].0), rounded_coordinate(pair[0].1)),
+                (rounded_coordinate(pair[1].0), rounded_coordinate(pair[1].1)),
+            );
+        }
     }
     encode(&pixels)
 }
@@ -171,6 +173,24 @@ mod tests {
         let tolerance = 3.0;
         assert!((f64::from(min_x) - expected_min_x).abs() <= tolerance);
         assert!((f64::from(max_x) - expected_max_x).abs() <= tolerance);
+    }
+
+    #[test]
+    fn ne_relie_pas_deux_traits() {
+        let points = signature::parse(&json!([
+            {"x": 0, "y": 0, "type": "start"},
+            {"x": 10, "y": 0, "type": "end"},
+            {"x": 90, "y": 100, "type": "start"},
+            {"x": 100, "y": 100, "type": "end"}
+        ]))
+        .expect("points");
+        let bytes = render_points(&points, 0.9).expect("apercu");
+        let decoder = png::Decoder::new(bytes.as_slice());
+        let mut reader = decoder.read_info().expect("png");
+        let mut buffer = vec![0; reader.output_buffer_size()];
+        reader.next_frame(&mut buffer).expect("image");
+        let middle = (PREVIEW_HEIGHT / 2 * PREVIEW_WIDTH + PREVIEW_WIDTH / 2) as usize * 3;
+        assert_eq!(&buffer[middle..middle + 3], &[BACKGROUND; 3]);
     }
 
     #[test]
