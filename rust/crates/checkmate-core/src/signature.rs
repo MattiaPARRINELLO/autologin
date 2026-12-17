@@ -230,9 +230,51 @@ pub fn bounds(points: &[SignaturePoint]) -> (f32, f32, f32, f32) {
     (min_x, max_x, min_y, max_y)
 }
 
-/// Centre et met a l'echelle la signature dans le canvas CSS.
+/// Decoupe la signature en traits continus entre chaque `Start` et `End`.
+///
+/// Un fichier sans marqueurs reste un seul trait. Un `Start` rencontre avant
+/// l'`End` precedent ferme le trait en cours au lieu de le fusionner au suivant.
 #[must_use]
-pub fn fit(points: &[SignaturePoint], width: f64, height: f64, padding: f64) -> Vec<(f64, f64)> {
+pub fn strokes(points: &[SignaturePoint]) -> Vec<&[SignaturePoint]> {
+    let mut ranges = Vec::new();
+    let mut current: Option<usize> = None;
+    for (index, point) in points.iter().enumerate() {
+        match point.kind {
+            PointKind::Start => {
+                if let Some(begin) = current.replace(index)
+                    && begin < index
+                {
+                    ranges.push(begin..index);
+                }
+            }
+            PointKind::End => {
+                if let Some(begin) = current.take() {
+                    ranges.push(begin..index + 1);
+                } else {
+                    ranges.push(index..index + 1);
+                }
+            }
+            PointKind::Move => {
+                if current.is_none() {
+                    current = Some(index);
+                }
+            }
+        }
+    }
+    if let Some(begin) = current {
+        ranges.push(begin..points.len());
+    }
+    ranges.into_iter().map(|range| &points[range]).collect()
+}
+
+/// Centre et met a l'echelle chaque trait dans le canvas CSS.
+#[must_use]
+pub fn fit_strokes(
+    points: &[SignaturePoint],
+    width: f64,
+    height: f64,
+    padding: f64,
+) -> Vec<Vec<(f64, f64)>> {
     if points.is_empty() || width <= 0.0 || height <= 0.0 {
         return Vec::new();
     }
@@ -249,13 +291,27 @@ pub fn fit(points: &[SignaturePoint], width: f64, height: f64, padding: f64) -> 
     let scale = ((width * padding) / box_width).min((height * padding) / box_height);
     let offset_x = (width - box_width * scale) / 2.0;
     let offset_y = (height - box_height * scale) / 2.0;
-    points
-        .iter()
-        .map(|point| {
-            let x = offset_x + (f64::from(point.x) - min_x) * scale;
-            let y = offset_y + (f64::from(point.y) - min_y) * scale;
-            (x.clamp(0.0, width), y.clamp(0.0, height))
+    strokes(points)
+        .into_iter()
+        .map(|stroke| {
+            stroke
+                .iter()
+                .map(|point| {
+                    let x = offset_x + (f64::from(point.x) - min_x) * scale;
+                    let y = offset_y + (f64::from(point.y) - min_y) * scale;
+                    (x.clamp(0.0, width), y.clamp(0.0, height))
+                })
+                .collect()
         })
+        .collect()
+}
+
+/// Centre et met a l'echelle la signature a plat, sans distinction des traits.
+#[must_use]
+pub fn fit(points: &[SignaturePoint], width: f64, height: f64, padding: f64) -> Vec<(f64, f64)> {
+    fit_strokes(points, width, height, padding)
+        .into_iter()
+        .flatten()
         .collect()
 }
 
@@ -345,5 +401,62 @@ mod tests {
             assert!((0.0..=320.0).contains(&x));
             assert!((0.0..=150.0).contains(&y));
         }
+    }
+
+    #[test]
+    fn separe_les_traits_au_leve_du_crayon() {
+        let points = vec![
+            SignaturePoint {
+                x: 0.0,
+                y: 0.0,
+                kind: PointKind::Start,
+            },
+            SignaturePoint {
+                x: 10.0,
+                y: 0.0,
+                kind: PointKind::Move,
+            },
+            SignaturePoint {
+                x: 20.0,
+                y: 0.0,
+                kind: PointKind::End,
+            },
+            SignaturePoint {
+                x: 80.0,
+                y: 40.0,
+                kind: PointKind::Start,
+            },
+            SignaturePoint {
+                x: 100.0,
+                y: 40.0,
+                kind: PointKind::End,
+            },
+        ];
+        let strokes = strokes(&points);
+        assert_eq!(strokes.len(), 2);
+        assert_eq!(strokes[0].len(), 3);
+        assert_eq!(strokes[1].len(), 2);
+        let fitted = fit_strokes(&points, 320.0, 150.0, DEFAULT_PADDING);
+        assert_eq!(fitted.len(), 2);
+        assert_eq!(fitted[0].len(), 3);
+        assert_eq!(fitted[1].len(), 2);
+    }
+
+    #[test]
+    fn garde_un_seul_trait_sans_marqueurs() {
+        let points = vec![
+            SignaturePoint {
+                x: 0.0,
+                y: 0.0,
+                kind: PointKind::Move,
+            },
+            SignaturePoint {
+                x: 10.0,
+                y: 10.0,
+                kind: PointKind::Move,
+            },
+        ];
+        assert_eq!(strokes(&points).len(), 1);
+        assert_eq!(strokes(&points)[0].len(), 2);
     }
 }
