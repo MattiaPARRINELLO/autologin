@@ -96,7 +96,9 @@ const DRAW_JS: &str = "async function() {
   const canvas = this;
   const strokes = __COORDINATES__;
   const step = __SAMPLE_STEP__;
-  const total = strokes.reduce((sum, stroke) => sum + stroke.length, 0);
+  const moves = strokes.reduce((sum, stroke) => sum + Math.max(stroke.length - 1, 0), 0);
+  const hasPoints = strokes.some((stroke) => stroke.length > 0);
+  const total = hasPoints ? moves + 1 : 0;
   const samples = [];
   window.__checkmateSamples = samples;
   const started = performance.now();
@@ -210,7 +212,6 @@ const DRAW_JS: &str = "async function() {
     if (!stroke.length) continue;
     const first = stroke[0];
     fire('down', first[0], first[1], 1);
-    processed += 1;
     for (let index = 1; index < stroke.length; index += 1) {
       await delay(8);
       fire('move', stroke[index][0], stroke[index][1], 1);
@@ -428,7 +429,15 @@ pub async fn draw_dom(element: &Element, strokes: &[Vec<(f64, f64)>]) -> Result<
         .iter()
         .map(|stroke| stroke.iter().map(|(x, y)| [*x, *y]).collect())
         .collect();
-    let total = strokes.iter().map(Vec::len).sum();
+    let moves: usize = strokes
+        .iter()
+        .map(|stroke| stroke.len().saturating_sub(1))
+        .sum();
+    let total = if strokes.iter().any(|stroke| !stroke.is_empty()) {
+        moves + 1
+    } else {
+        0
+    };
     let function = DRAW_JS
         .replace("__COORDINATES__", &json!(list).to_string())
         .replace(
@@ -573,7 +582,12 @@ pub async fn draw_mouse_sampled(
     frame: &chromiumoxide::layout::BoundingBox,
     strokes: &[Vec<(f64, f64)>],
 ) -> Result<(Vec<Value>, Value), BrowserError> {
-    let total: usize = strokes.iter().map(Vec::len).sum();
+    let moves: usize = strokes
+        .iter()
+        .map(|stroke| stroke.len().saturating_sub(1))
+        .sum();
+    let has_points = strokes.iter().any(|stroke| !stroke.is_empty());
+    let total = if has_points { moves + 1 } else { 0 };
     let started = Instant::now();
     let mut sampling = Duration::ZERO;
     let mut samples: Vec<Value> = Vec::new();
@@ -590,7 +604,6 @@ pub async fn draw_mouse_sampled(
         };
         dispatch(page, DispatchMouseEventType::MouseMoved, first, frame, 0).await?;
         dispatch(page, DispatchMouseEventType::MousePressed, first, frame, 1).await?;
-        processed += 1;
         for (index, point) in stroke.iter().enumerate().skip(1) {
             let previous = stroke[index - 1];
             let middle = (
