@@ -1061,13 +1061,13 @@ async fn draw_checked(
 ) -> Result<(), BrowserError> {
     let page = &session.page;
     let threshold = options.config.signature.min_coverage;
-    let coordinates = signature::fit(
+    let coordinates = signature::fit_strokes(
         points,
         frame.width,
         frame.height,
         options.config.signature.padding_ratio,
     );
-    let mut reference = trace::extent(&coordinates, frame.width, frame.height);
+    let mut reference = fitted_extent(&coordinates, frame.width, frame.height);
     lifecycle
         .span("capture de l'encre", trace::snapshot(canvas))
         .await?;
@@ -1102,13 +1102,13 @@ async fn draw_checked(
             )
             .await?
             .unwrap_or_else(|| frame.clone());
-        let coordinates = signature::fit(
+        let coordinates = signature::fit_strokes(
             points,
             frame.width,
             frame.height,
             options.config.signature.padding_ratio,
         );
-        reference = trace::extent(&coordinates, frame.width, frame.height);
+        reference = fitted_extent(&coordinates, frame.width, frame.height);
         // Le rejeu corrige le trace, mais les echantillons du premier passage
         // restent la reference pour comprendre l'incident : un canvas qui
         // s'efface au milieu ne se reproduit pas forcement au second passage.
@@ -1143,6 +1143,12 @@ async fn draw_checked(
     }
     notify(options, "trace accepte apres rejeu");
     Ok(())
+}
+
+/// Emprise de tous les traits mis a l'echelle, pour la couverture d'encre.
+fn fitted_extent(strokes: &[Vec<(f64, f64)>], width: f64, height: f64) -> trace::Extent {
+    let coordinates: Vec<(f64, f64)> = strokes.iter().flatten().copied().collect();
+    trace::extent(&coordinates, width, height)
 }
 
 /// Relit les echantillons d'encre que le trace DOM a consignes.
