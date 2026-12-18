@@ -25,6 +25,7 @@ use checkmate_core::status::Tone;
 
 use crate::components::{self, ButtonKind};
 use crate::theme::{Motion, Theme};
+use crate::window_front::{self, Raise};
 
 /// Code de sortie quand l'utilisateur est present.
 pub const EXIT_PRESENT: u8 = 10;
@@ -174,6 +175,35 @@ fn clean_line(value: &str) -> String {
         .join(" ")
 }
 
+fn window_options(app_name: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions {
+    WindowOptions {
+        app_id: Some(checkmate_platform::APP_ID.to_owned()),
+        titlebar: Some(TitlebarOptions {
+            title: Some(app_name.to_owned().into()),
+            appears_transparent: true,
+            ..TitlebarOptions::default()
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(Size {
+            width: px(WINDOW_WIDTH),
+            height: px(WINDOW_HEIGHT),
+        }),
+        // Windows : la fenetre nait cachee, sinon Windows lui donne le focus
+        // puis peut la laisser derriere la fenetre active. Elle est ensuite
+        // posee au-dessus avec `place_topmost_interactive` tout en restant
+        // activable au clic pour le clavier.
+        focus: !cfg!(windows),
+        show: !cfg!(windows),
+        kind: WindowKind::PopUp,
+        is_movable: true,
+        is_resizable: false,
+        is_minimizable: false,
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..WindowOptions::default()
+    }
+}
+
 /// Lance la fenetre et rend le code de sortie a transmettre au moteur.
 #[must_use]
 pub fn run(options: ConfirmOptions) -> i32 {
@@ -184,35 +214,20 @@ pub fn run(options: ConfirmOptions) -> i32 {
         if let Err(error) = crate::fonts::register(cx) {
             checkmate_platform::log::warn(&format!("polices embarquées indisponibles : {error}"));
         }
-        let window_options = WindowOptions {
-            app_id: Some(checkmate_platform::APP_ID.to_owned()),
-            titlebar: Some(TitlebarOptions {
-                title: Some(options.app_name.clone().into()),
-                appears_transparent: true,
-                ..TitlebarOptions::default()
-            }),
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                Size {
-                    width: px(WINDOW_WIDTH),
-                    height: px(WINDOW_HEIGHT),
-                },
-                cx,
-            ))),
-            window_min_size: Some(Size {
+        let bounds = Bounds::centered(
+            None,
+            Size {
                 width: px(WINDOW_WIDTH),
                 height: px(WINDOW_HEIGHT),
-            }),
-            focus: true,
-            show: true,
-            kind: WindowKind::PopUp,
-            is_movable: true,
-            is_resizable: false,
-            is_minimizable: false,
-            #[cfg(target_os = "linux")]
-            window_decorations: Some(gpui::WindowDecorations::Client),
-            ..WindowOptions::default()
-        };
+            },
+            cx,
+        );
+        // Windows : la fenetre nait cachee, donc `window.bounds()` rend les
+        // valeurs sentinelles de creation. On garde les bornes demandees pour
+        // poser la fenetre a la bonne place et a la bonne taille.
+        #[cfg(windows)]
+        let requested_bounds = bounds;
+        let window_options = window_options(&options.app_name, bounds);
 
         let window = cx.open_window(window_options, |window, cx| {
             let app = cx.new(|cx| ConfirmApp::new(options.clone(), Arc::clone(&app_answer), cx));
@@ -224,9 +239,60 @@ pub fn run(options: ConfirmOptions) -> i32 {
 
         match window {
             Ok(handle) => {
-                handle
-                    .update(cx, |_, window, _| window.activate_window())
-                    .ok();
+                // Linux et macOS : activation classique par GPUI. Windows
+                // refuse le premier plan a un processus en arriere-plan, donc
+                // la fenetre est posee au-dessus sans activation.
+                if window_front::raise_plan() == Raise::Activate {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                }
+                #[cfg(windows)]
+                if window_front::raise_plan() == Raise::Topmost {
+                    let bounds = requested_bounds;
+                    cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1))
+                            .await;
+                        let native = handle.update(cx, |_, window, _| {
+                            checkmate_win::native_handle(window)
+                                .map(|hwnd| (hwnd, window.scale_factor()))
+                        });
+                        let raised = match native {
+                            Ok(Ok((hwnd, scale))) => {
+                                let rect = window_front::physical_rect(
+                                    f32::from(bounds.origin.x),
+                                    f32::from(bounds.origin.y),
+                                    f32::from(bounds.size.width),
+                                    f32::from(bounds.size.height),
+                                    scale,
+                                );
+                                Ok(checkmate_win::place_topmost_interactive(
+                                    hwnd,
+                                    checkmate_win::Rect {
+                                        x: rect.x,
+                                        y: rect.y,
+                                        width: rect.width,
+                                        height: rect.height,
+                                    },
+                                ))
+                            }
+                            Ok(Err(error)) => Ok(Err(error)),
+                            Err(error) => Err(error),
+                        };
+                        match raised {
+                            Ok(Err(error)) => checkmate_platform::log::warn(&format!(
+                                "fenetre de confirmation hors premier plan : {error}"
+                            )),
+                            Err(_) => {
+                                checkmate_platform::log::warn(
+                                    "fenetre de confirmation deja fermee",
+                                );
+                            }
+                            Ok(Ok(())) => {}
+                        }
+                        let _ = handle.update(cx, |_, window, _| window.refresh());
+                    })
+                    .detach();
+                }
             }
             Err(error) => {
                 eprintln!("fenêtre de confirmation indisponible : {error}");

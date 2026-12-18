@@ -81,16 +81,37 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<isize, String> {
 /// # Errors
 ///
 /// Renvoie une erreur si `SetWindowPos` echoue, avec le code Win32.
+pub fn place_topmost(hwnd: isize, rect: Rect) -> Result<(), String> {
+    place_topmost_with(hwnd, rect, false)
+}
+
+/// Pose une fenetre deja creee au-dessus des autres, activable au clic.
+///
+/// Contrairement a [`place_topmost`], ne pose pas `WS_EX_NOACTIVATE` : la
+/// fenetre de confirmation doit recevoir le clavier quand l'utilisateur clique
+/// dedans. L'affichage se fait toujours sans voler le focus au demarrage.
+///
+/// # Errors
+///
+/// Renvoie une erreur si `SetWindowPos` echoue, avec le code Win32.
+pub fn place_topmost_interactive(hwnd: isize, rect: Rect) -> Result<(), String> {
+    place_topmost_with(hwnd, rect, true)
+}
+
 #[allow(
     unsafe_code,
     reason = "SetWindowPos n'a pas de wrapper sure ; l'appel Win32 est encapsule ici"
 )]
-pub fn place_topmost(hwnd: isize, rect: Rect) -> Result<(), String> {
+fn place_topmost_with(hwnd: isize, rect: Rect, interactive: bool) -> Result<(), String> {
     let hwnd: HWND = hwnd as HWND;
     // SAFETY: `hwnd` vient du handle de la fenetre deja creee par GPUI sur ce
     // thread. Les styles etendus sont lus puis completes sur ce meme handle.
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-    let desired = ex_style | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+    let desired = if interactive {
+        (ex_style | WS_EX_TOPMOST) & !WS_EX_NOACTIVATE
+    } else {
+        ex_style | WS_EX_NOACTIVATE | WS_EX_TOPMOST
+    };
     if desired != ex_style {
         // SAFETY: `hwnd` est valide sur ce thread ; `desired` ne fait qu'ajouter
         // deux styles documentes.
