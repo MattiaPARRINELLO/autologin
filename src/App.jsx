@@ -18,13 +18,44 @@ const LEGAL_URL =
 const MEASURES_URL =
   'https://github.com/MattiaPARRINELLO/autologin/blob/main/watcher/docs/mesures-1.0.md'
 
-const VERSION = '1.2.4'
-const RELEASE_TAG = `watcher-v${VERSION}`
+const VERSION_FALLBACK = '1.2.4'
+const LATEST_RELEASE_API = 'https://api.github.com/repos/MattiaPARRINELLO/autologin/releases/latest'
 const RELEASES_BASE = `${REPO_URL}/releases`
-const DOWNLOAD_BASE = `${REPO_URL}/releases/download/${RELEASE_TAG}`
-const OS_COMMANDS = {
-  windows: `$v="${VERSION}"; Invoke-WebRequest "${DOWNLOAD_BASE}/CheckMate-Setup-$v.exe" -OutFile "CheckMate-Setup-$v.exe"; Start-Process ".\\CheckMate-Setup-$v.exe"`,
-  linux: `v=${VERSION}; curl -fL "${DOWNLOAD_BASE}/CheckMate-linux-$v.tar.gz" | tar -xz && "./CheckMate-linux-$v/install.sh"`,
+
+function buildRelease(version) {
+  const tag = `watcher-v${version}`
+  const downloadBase = `${REPO_URL}/releases/download/${tag}`
+  return {
+    version,
+    tag,
+    downloadBase,
+    commands: {
+      windows: `$v="${version}"; Invoke-WebRequest "${downloadBase}/CheckMate-Setup-$v.exe" -OutFile "CheckMate-Setup-$v.exe"; Start-Process ".\\CheckMate-Setup-$v.exe"`,
+      linux: `v=${version}; curl -fL "${downloadBase}/CheckMate-linux-$v.tar.gz" | tar -xz && "./CheckMate-linux-$v/install.sh"`,
+    },
+  }
+}
+
+function useLatestVersion() {
+  const [version, setVersion] = useState(VERSION_FALLBACK)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(LATEST_RELEASE_API, {
+      signal: controller.signal,
+      headers: { Accept: 'application/vnd.github+json' },
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((release) => {
+        if (!release || release.draft || release.prerelease) return
+        const match = /^watcher-v(\d+\.\d+\.\d+)$/.exec(release.tag_name ?? '')
+        if (match) setVersion(match[1])
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  return version
 }
 
 const captures = [
@@ -35,7 +66,7 @@ const captures = [
     description:
       'L’état de la surveillance, le prochain créneau et ta signature enregistrée en un coup d’œil.',
     image: dashboardImg,
-    alt: 'Capture sombre du tableau de bord CheckMate 1.2.4 : Hors créneau, prochain créneau dans 18 h 10, signature enregistrée.',
+    alt: 'Capture sombre du tableau de bord CheckMate : Hors créneau, prochain créneau dans 18 h 10, signature enregistrée.',
   },
   {
     id: 'confirmation',
@@ -622,7 +653,7 @@ function Nav() {
   )
 }
 
-function Hero() {
+function Hero({ version }) {
   return (
     <section className="hero" id="haut">
       <div className="hero-glow" aria-hidden="true" />
@@ -665,7 +696,7 @@ function Hero() {
                 <i />
               </span>
               <span className="frame-title">CheckMate · Tableau de bord</span>
-              <span className="frame-badge">v1.2.4</span>
+              <span className="frame-badge">v{version}</span>
             </div>
             <img
               src={dashboardImg}
@@ -1083,7 +1114,7 @@ function Gallery() {
         <div className="section-head" data-reveal>
           <h2>Le produit, sans maquette.</h2>
           <p>
-            Toutes les images de cette page sortent de CheckMate 1.2.4, lancement réel et profil de
+            Toutes les images de cette page sortent de CheckMate, lancement réel et profil de
             démonstration. Thème sombre, comme l’application.
           </p>
         </div>
@@ -1320,7 +1351,7 @@ function Versions() {
             <h2>Ce que chaque version apporte.</h2>
             <p>
               La dernière majeure a changé le moteur, la mineure a renforcé l’assistance à distance,
-              le patch a fiabilisé la signature.
+              les patchs fiabilisent le reste.
             </p>
           </div>
 
@@ -1404,7 +1435,7 @@ function Faq() {
   )
 }
 
-function CommandInstaller() {
+function CommandInstaller({ release }) {
   const [system, setSystem] = useState('windows')
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef(0)
@@ -1417,7 +1448,7 @@ function CommandInstaller() {
   }
 
   const copyCommand = async () => {
-    const command = OS_COMMANDS[system]
+    const command = release.commands[system]
     try {
       await navigator.clipboard.writeText(command)
     } catch {
@@ -1469,10 +1500,10 @@ function CommandInstaller() {
             <span className="command-title">
               {system === 'windows' ? 'PowerShell' : 'Terminal Linux'}
             </span>
-            <span className="command-version">CheckMate {VERSION}</span>
+            <span className="command-version">CheckMate {release.version}</span>
           </div>
           <div className="command-row">
-            <code>{OS_COMMANDS[system]}</code>
+            <code>{release.commands[system]}</code>
             <button type="button" className="copy-button" onClick={copyCommand}>
               <Icon name={copied ? 'check' : 'copy'} size={14} />
               {copied ? 'Copié' : 'Copier'}
@@ -1484,7 +1515,7 @@ function CommandInstaller() {
   )
 }
 
-function FinalCta() {
+function FinalCta({ release }) {
   return (
     <section className="section cta" id="installer">
       <div className="container">
@@ -1511,13 +1542,13 @@ function FinalCta() {
             </span>
           </p>
         </div>
-        <CommandInstaller />
+        <CommandInstaller release={release} />
       </div>
     </section>
   )
 }
 
-function Footer() {
+function Footer({ release }) {
   return (
     <footer className="footer">
       <div className="container footer-inner">
@@ -1536,7 +1567,7 @@ function Footer() {
                 <Icon name="download" size={15} />
                 Télécharger
               </a>
-              <span className="footer-version">v1.2.4 · Licence MIT</span>
+              <span className="footer-version">v{release.version} · Licence MIT</span>
             </div>
           </div>
 
@@ -1588,13 +1619,15 @@ function Footer() {
 export default function App() {
   useScrollReveal()
   useSmoothScroll()
+  const version = useLatestVersion()
+  const release = buildRelease(version)
 
   return (
     <>
       <ScrollRuler />
       <Nav />
       <main>
-        <Hero />
+        <Hero version={version} />
         <Metrics />
         <Features />
         <Simulator />
@@ -1603,9 +1636,9 @@ export default function App() {
         <Trust />
         <Versions />
         <Faq />
-        <FinalCta />
+        <FinalCta release={release} />
       </main>
-      <Footer />
+      <Footer release={release} />
     </>
   )
 }
