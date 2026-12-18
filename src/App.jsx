@@ -718,7 +718,7 @@ function Features() {
         </div>
 
         <div className="bento">
-          <article className="bento-card bento-card--wide" data-reveal>
+          <article className="bento-card" data-reveal>
             <div className="card-icon">
               <Icon name="clock" />
             </div>
@@ -766,26 +766,6 @@ function Features() {
 
           <article className="bento-card" data-reveal style={{ '--delay': '80ms' }}>
             <div className="card-icon">
-              <Icon name="shield" />
-            </div>
-            <h3>Rien n’est signé sans toi</h3>
-            <p>
-              Une notification, une fenêtre, trois réponses claires. Tu restes maître de chaque
-              émargement.
-            </p>
-            <figure className="card-shot card-shot--confirm">
-              <img
-                src={confirmationImg}
-                alt="Capture de la fenêtre de confirmation CheckMate pour un cours de Mathématiques."
-                width="790"
-                height="691"
-                loading="lazy"
-              />
-            </figure>
-          </article>
-
-          <article className="bento-card" data-reveal style={{ '--delay': '120ms' }}>
-            <div className="card-icon">
               <Icon name="pen" />
             </div>
             <h3>Ta signature, pas un tampon</h3>
@@ -799,7 +779,7 @@ function Features() {
             </div>
           </article>
 
-          <article className="bento-card bento-card--wide" data-reveal style={{ '--delay': '160ms' }}>
+          <article className="bento-card" data-reveal style={{ '--delay': '120ms' }}>
             <div className="card-icon">
               <Icon name="lock" />
             </div>
@@ -1378,25 +1358,29 @@ function Versions() {
                 data-reveal
                 style={{ '--delay': `${index * 80}ms` }}
               >
-                <div className="release-top">
-                  <span className="release-kind">{release.kind}</span>
-                  <span className="release-date">{release.date}</span>
+                <div className="release-aside">
+                  <p className="release-version">{release.version}</p>
+                  <div className="release-top">
+                    <span className="release-kind">{release.kind}</span>
+                    <span className="release-date">{release.date}</span>
+                  </div>
                 </div>
-                <p className="release-version">{release.version}</p>
-                <h3>{release.title}</h3>
-                <p className="release-text">{release.text}</p>
-                <ul className="release-list">
-                  {release.bullets.map((bullet) => (
-                    <li key={bullet}>
-                      <Icon name="check" size={14} />
-                      {bullet}
-                    </li>
-                  ))}
-                </ul>
-                <a className="release-link" href={release.link}>
-                  Voir la release {release.version}
-                  <Icon name="arrow" size={14} />
-                </a>
+                <div className="release-body">
+                  <h3>{release.title}</h3>
+                  <p className="release-text">{release.text}</p>
+                  <ul className="release-list">
+                    {release.bullets.map((bullet) => (
+                      <li key={bullet}>
+                        <Icon name="check" size={14} />
+                        {bullet}
+                      </li>
+                    ))}
+                  </ul>
+                  <a className="release-link" href={release.link}>
+                    Voir la release {release.version}
+                    <Icon name="arrow" size={14} />
+                  </a>
+                </div>
               </article>
             ))}
           </div>
