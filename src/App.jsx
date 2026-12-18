@@ -692,125 +692,40 @@ function Nav() {
 }
 
 function Hero() {
-  const [system, setSystem] = useState('windows')
-  const [copied, setCopied] = useState(false)
-  const copyTimer = useRef(0)
-
-  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
-
-  const selectSystem = (next) => {
-    setSystem(next)
-    setCopied(false)
-  }
-
-  const copyCommand = async () => {
-    const command = OS_COMMANDS[system]
-    try {
-      await navigator.clipboard.writeText(command)
-    } catch {
-      const area = document.createElement('textarea')
-      area.value = command
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      document.execCommand('copy')
-      document.body.removeChild(area)
-    }
-    setCopied(true)
-    window.clearTimeout(copyTimer.current)
-    copyTimer.current = window.setTimeout(() => setCopied(false), 2200)
-  }
-
   return (
-    <div className="hud-section" id="haut">
-      <SectionHud index="00" title="CheckMate" note="L’émargement CESAR sans y penser" />
-      <section className="hero">
+    <section className="hero" id="haut">
       <div className="hero-glow" aria-hidden="true" />
-      <div className="hero-grid" aria-hidden="true" />
 
       <div className="container hero-inner">
-        <a className="hero-badge" href="#captures">
-          <span className="badge-dot" />
-          CheckMate 1.2.4
-          <span className="badge-sep" />
-          Windows et Linux
-          <Icon name="arrow" size={14} />
-        </a>
+        <div className="hero-copy">
+          <h1>
+            L’émargement CESAR,
+            <br />
+            sans y penser.
+          </h1>
 
-        <h1>
-          L’émargement CESAR,
-          <br />
-          <span className="text-gradient">sans y penser.</span>
-        </h1>
+          <p className="hero-lede">
+            CheckMate surveille tes créneaux, te prévient quand le formateur ouvre l’émargement et
+            rejoue ta signature après ta confirmation. Aucun onglet à garder ouvert.
+          </p>
 
-        <p className="hero-lede">
-          CheckMate surveille tes créneaux, te prévient quand le formateur ouvre l’émargement et
-          rejoue ta signature après ta confirmation. Aucun onglet à garder ouvert.
-        </p>
-
-        <div className="hero-actions">
-          <div className="os-switch" role="group" aria-label="Choisir le système d’exploitation">
-            <button
-              type="button"
-              className={`os-option${system === 'windows' ? ' is-active' : ''}`}
-              aria-pressed={system === 'windows'}
-              onClick={() => selectSystem('windows')}
-            >
-              <Icon name="windows" size={15} />
-              Windows
-            </button>
-            <button
-              type="button"
-              className={`os-option${system === 'linux' ? ' is-active' : ''}`}
-              aria-pressed={system === 'linux'}
-              onClick={() => selectSystem('linux')}
-            >
+          <div className="hero-actions">
+            <a className="btn btn--primary btn--lg" href={RELEASES_URL}>
+              <Icon name="download" size={18} />
+              Télécharger pour Windows
+            </a>
+            <a className="hero-os-link" href="#installer">
               <Icon name="terminal" size={15} />
               Linux
-            </button>
-          </div>
-          <a className="btn btn--primary btn--lg" href={RELEASES_URL}>
-            <Icon name="download" size={18} />
-            Télécharger pour {system === 'windows' ? 'Windows' : 'Linux'}
-          </a>
-          <a className="btn btn--ghost btn--lg" href="#simulation">
-            Voir la simulation
-            <Icon name="arrow" size={16} />
-          </a>
-        </div>
-
-        <div className="command-card" data-reveal style={{ '--delay': '340ms' }}>
-          <div className="command-head">
-            <span className="frame-dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <span className="command-title">
-              {system === 'windows' ? 'PowerShell' : 'Terminal Linux'}
-            </span>
-            <span className="command-version">CheckMate {VERSION}</span>
-          </div>
-          <div className="command-row">
-            <code>{OS_COMMANDS[system]}</code>
-            <button type="button" className="copy-button" onClick={copyCommand}>
-              <Icon name={copied ? 'check' : 'copy'} size={14} />
-              {copied ? 'Copié' : 'Copier'}
-            </button>
+            </a>
+            <a className="hero-sim-link" href="#simulation">
+              Voir la simulation
+              <Icon name="arrow" size={15} />
+            </a>
           </div>
         </div>
-
-        <p className="hero-meta">
-          <span>Gratuit</span>
-          <span>Licence MIT</span>
-          <span>Windows 10/11</span>
-          <span>Linux systemd</span>
-        </p>
 
         <div className="hero-stage">
-          <div className="stage-halo" aria-hidden="true" />
-
           <figure className="app-frame">
             <div className="app-frame-bar">
               <span className="frame-dots" aria-hidden="true">
@@ -829,31 +744,9 @@ function Hero() {
               loading="eager"
             />
           </figure>
-
-          <div className="float-card float-card--status" aria-hidden="true">
-            <div className="status-card-top">
-              <img src={checkmateImg} alt="" width="24" height="24" />
-              <span>CheckMate</span>
-              <span className="status-card-live">
-                <i />
-                En veille
-              </span>
-            </div>
-            <strong>Hors créneau</strong>
-            <span className="status-card-sub">Reprise vendredi à 09:00</span>
-            <div className="status-card-foot">
-              <span>Vérification</span>
-              <span>toutes les 10 s</span>
-            </div>
-          </div>
-
-          <figure className="float-card float-card--confirm" aria-hidden="true">
-            <img src={confirmationImg} alt="" width="790" height="691" loading="eager" />
-          </figure>
         </div>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -1666,6 +1559,86 @@ function Faq() {
   )
 }
 
+function CommandInstaller() {
+  const [system, setSystem] = useState('windows')
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef(0)
+
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+
+  const selectSystem = (next) => {
+    setSystem(next)
+    setCopied(false)
+  }
+
+  const copyCommand = async () => {
+    const command = OS_COMMANDS[system]
+    try {
+      await navigator.clipboard.writeText(command)
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = command
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      document.body.removeChild(area)
+    }
+    setCopied(true)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 2200)
+  }
+
+  return (
+    <details className="install-cmd" data-reveal>
+      <summary>Installer en ligne de commande</summary>
+      <div className="install-cmd-body">
+        <div className="os-switch" role="group" aria-label="Choisir le système d’exploitation">
+          <button
+            type="button"
+            className={`os-option${system === 'windows' ? ' is-active' : ''}`}
+            aria-pressed={system === 'windows'}
+            onClick={() => selectSystem('windows')}
+          >
+            <Icon name="windows" size={15} />
+            Windows
+          </button>
+          <button
+            type="button"
+            className={`os-option${system === 'linux' ? ' is-active' : ''}`}
+            aria-pressed={system === 'linux'}
+            onClick={() => selectSystem('linux')}
+          >
+            <Icon name="terminal" size={15} />
+            Linux
+          </button>
+        </div>
+        <div className="command-card">
+          <div className="command-head">
+            <span className="frame-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="command-title">
+              {system === 'windows' ? 'PowerShell' : 'Terminal Linux'}
+            </span>
+            <span className="command-version">CheckMate {VERSION}</span>
+          </div>
+          <div className="command-row">
+            <code>{OS_COMMANDS[system]}</code>
+            <button type="button" className="copy-button" onClick={copyCommand}>
+              <Icon name={copied ? 'check' : 'copy'} size={14} />
+              {copied ? 'Copié' : 'Copier'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </details>
+  )
+}
+
 function FinalCta() {
   return (
     <div className="hud-section" id="installer">
@@ -1684,8 +1657,9 @@ function FinalCta() {
               <Icon name="download" size={18} />
               Télécharger pour Windows
             </a>
-            <a className="btn btn--outline-light btn--lg" href={GUIDE_URL}>
+            <a className="cta-guide" href={GUIDE_URL}>
               Guide d’installation
+              <Icon name="arrow" size={15} />
             </a>
           </div>
           <p className="cta-note">
@@ -1693,6 +1667,7 @@ function FinalCta() {
             quand même.
           </p>
         </div>
+        <CommandInstaller />
       </div>
     </section>
     </div>
