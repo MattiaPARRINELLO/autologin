@@ -242,17 +242,6 @@ const releases = [
   },
 ]
 
-const marqueeItems = [
-  'Surveillance locale',
-  'Signature fidèle',
-  '10 s entre deux vérifications',
-  '0 requête hors créneau',
-  'Windows 10/11',
-  'Linux systemd',
-  'Licence MIT',
-  'Aucun serveur CheckMate',
-]
-
 function Icon({ name, size = 20 }) {
   const common = {
     width: size,
@@ -491,7 +480,6 @@ function useSmoothScroll() {
 }
 
 const RULER_TICKS = Array.from({ length: 101 }, (_, value) => value)
-const SNOW_FLAKES = Array.from({ length: 10 }, (_, value) => value)
 
 function ScrollRuler() {
   const boardRef = useRef(null)
@@ -590,63 +578,6 @@ function ScrollRuler() {
   )
 }
 
-function Snowfall() {
-  return (
-    <div className="snow" aria-hidden="true">
-      {['left', 'right'].map((side, sideIndex) => (
-        <div className={`snow-gutter snow-gutter--${side}`} key={side}>
-          {SNOW_FLAKES.map((value) => {
-            const seed = value + sideIndex * 41
-            const size = (2.2 + ((seed * 7) % 6) * 0.36).toFixed(2)
-            const left = 6 + ((seed * 29) % 86)
-            const duration = 15 + ((seed * 11) % 8)
-            const delay = -(((seed * 13) % duration) + seed * 0.37)
-            const drift = ((seed % 5) - 2) * 3
-            const opacity = (0.24 + ((seed * 3) % 5) * 0.07).toFixed(2)
-            return (
-              <span
-                className="snow-flake"
-                key={value}
-                style={{
-                  left: `${left}%`,
-                  '--size': `${size}px`,
-                  '--drift': `${drift}px`,
-                  '--duration': `${duration}s`,
-                  '--delay': `${delay.toFixed(2)}s`,
-                  opacity,
-                }}
-              />
-            )
-          })}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function SectionHud({ index, title, note }) {
-  return (
-    <div className="section-hud">
-      <div className="container hud-inner">
-        <p className="hud-left">
-          <span className="hud-index">{index}</span>
-          <span className="hud-slash">/</span>
-          <span>{title}</span>
-        </p>
-        <p className="hud-note">{note}</p>
-      </div>
-    </div>
-  )
-}
-
-function handleSpotlight(event) {
-  const card = event.target.closest('.bento-card, .trust-card, .release-card, .comparator')
-  if (!card) return
-  const rect = card.getBoundingClientRect()
-  card.style.setProperty('--mx', `${event.clientX - rect.left}px`)
-  card.style.setProperty('--my', `${event.clientY - rect.top}px`)
-}
-
 function SignaturePath({ drawing = false, className = '' }) {
   return (
     <svg
@@ -692,125 +623,40 @@ function Nav() {
 }
 
 function Hero() {
-  const [system, setSystem] = useState('windows')
-  const [copied, setCopied] = useState(false)
-  const copyTimer = useRef(0)
-
-  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
-
-  const selectSystem = (next) => {
-    setSystem(next)
-    setCopied(false)
-  }
-
-  const copyCommand = async () => {
-    const command = OS_COMMANDS[system]
-    try {
-      await navigator.clipboard.writeText(command)
-    } catch {
-      const area = document.createElement('textarea')
-      area.value = command
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      document.execCommand('copy')
-      document.body.removeChild(area)
-    }
-    setCopied(true)
-    window.clearTimeout(copyTimer.current)
-    copyTimer.current = window.setTimeout(() => setCopied(false), 2200)
-  }
-
   return (
-    <div className="hud-section" id="haut">
-      <SectionHud index="00" title="CheckMate" note="L’émargement CESAR sans y penser" />
-      <section className="hero">
+    <section className="hero" id="haut">
       <div className="hero-glow" aria-hidden="true" />
-      <div className="hero-grid" aria-hidden="true" />
 
       <div className="container hero-inner">
-        <a className="hero-badge" href="#captures">
-          <span className="badge-dot" />
-          CheckMate 1.2.4
-          <span className="badge-sep" />
-          Windows et Linux
-          <Icon name="arrow" size={14} />
-        </a>
+        <div className="hero-copy">
+          <h1>
+            L’émargement CESAR,
+            <br />
+            sans y penser.
+          </h1>
 
-        <h1>
-          L’émargement CESAR,
-          <br />
-          <span className="text-gradient">sans y penser.</span>
-        </h1>
+          <p className="hero-lede">
+            CheckMate surveille tes créneaux, te prévient quand le formateur ouvre l’émargement et
+            rejoue ta signature après ta confirmation. Aucun onglet à garder ouvert.
+          </p>
 
-        <p className="hero-lede">
-          CheckMate surveille tes créneaux, te prévient quand le formateur ouvre l’émargement et
-          rejoue ta signature après ta confirmation. Aucun onglet à garder ouvert.
-        </p>
-
-        <div className="hero-actions">
-          <div className="os-switch" role="group" aria-label="Choisir le système d’exploitation">
-            <button
-              type="button"
-              className={`os-option${system === 'windows' ? ' is-active' : ''}`}
-              aria-pressed={system === 'windows'}
-              onClick={() => selectSystem('windows')}
-            >
-              <Icon name="windows" size={15} />
-              Windows
-            </button>
-            <button
-              type="button"
-              className={`os-option${system === 'linux' ? ' is-active' : ''}`}
-              aria-pressed={system === 'linux'}
-              onClick={() => selectSystem('linux')}
-            >
+          <div className="hero-actions">
+            <a className="btn btn--primary btn--lg" href={RELEASES_URL}>
+              <Icon name="download" size={18} />
+              Télécharger pour Windows
+            </a>
+            <a className="hero-os-link" href="#installer">
               <Icon name="terminal" size={15} />
               Linux
-            </button>
-          </div>
-          <a className="btn btn--primary btn--lg" href={RELEASES_URL}>
-            <Icon name="download" size={18} />
-            Télécharger pour {system === 'windows' ? 'Windows' : 'Linux'}
-          </a>
-          <a className="btn btn--ghost btn--lg" href="#simulation">
-            Voir la simulation
-            <Icon name="arrow" size={16} />
-          </a>
-        </div>
-
-        <div className="command-card" data-reveal style={{ '--delay': '340ms' }}>
-          <div className="command-head">
-            <span className="frame-dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <span className="command-title">
-              {system === 'windows' ? 'PowerShell' : 'Terminal Linux'}
-            </span>
-            <span className="command-version">CheckMate {VERSION}</span>
-          </div>
-          <div className="command-row">
-            <code>{OS_COMMANDS[system]}</code>
-            <button type="button" className="copy-button" onClick={copyCommand}>
-              <Icon name={copied ? 'check' : 'copy'} size={14} />
-              {copied ? 'Copié' : 'Copier'}
-            </button>
+            </a>
+            <a className="hero-sim-link" href="#simulation">
+              Voir la simulation
+              <Icon name="arrow" size={15} />
+            </a>
           </div>
         </div>
-
-        <p className="hero-meta">
-          <span>Gratuit</span>
-          <span>Licence MIT</span>
-          <span>Windows 10/11</span>
-          <span>Linux systemd</span>
-        </p>
 
         <div className="hero-stage">
-          <div className="stage-halo" aria-hidden="true" />
-
           <figure className="app-frame">
             <div className="app-frame-bar">
               <span className="frame-dots" aria-hidden="true">
@@ -829,31 +675,9 @@ function Hero() {
               loading="eager"
             />
           </figure>
-
-          <div className="float-card float-card--status" aria-hidden="true">
-            <div className="status-card-top">
-              <img src={checkmateImg} alt="" width="24" height="24" />
-              <span>CheckMate</span>
-              <span className="status-card-live">
-                <i />
-                En veille
-              </span>
-            </div>
-            <strong>Hors créneau</strong>
-            <span className="status-card-sub">Reprise vendredi à 09:00</span>
-            <div className="status-card-foot">
-              <span>Vérification</span>
-              <span>toutes les 10 s</span>
-            </div>
-          </div>
-
-          <figure className="float-card float-card--confirm" aria-hidden="true">
-            <img src={confirmationImg} alt="" width="790" height="691" loading="eager" />
-          </figure>
         </div>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -879,15 +703,9 @@ function Metrics() {
 
 function Features() {
   return (
-    <div className="hud-section" id="fonctionnement">
-      <SectionHud index="01" title="Fonctionnement" note="Une boucle locale, sans onglet ouvert" />
-      <section className="section features">
+    <section className="section features" id="fonctionnement">
       <div className="container">
         <div className="section-head" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Fonctionnement
-          </span>
           <h2>Il fait le travail. Tu gardes la main.</h2>
           <p>
             Une boucle locale, sans onglet ouvert ni serveur intermédiaire. CheckMate attend, vérifie,
@@ -896,7 +714,7 @@ function Features() {
         </div>
 
         <div className="bento">
-          <article className="bento-card bento-card--wide" data-reveal>
+          <article className="bento-card" data-reveal>
             <div className="card-icon">
               <Icon name="clock" />
             </div>
@@ -944,26 +762,6 @@ function Features() {
 
           <article className="bento-card" data-reveal style={{ '--delay': '80ms' }}>
             <div className="card-icon">
-              <Icon name="shield" />
-            </div>
-            <h3>Rien n’est signé sans toi</h3>
-            <p>
-              Une notification, une fenêtre, trois réponses claires. Tu restes maître de chaque
-              émargement.
-            </p>
-            <figure className="card-shot card-shot--confirm">
-              <img
-                src={confirmationImg}
-                alt="Capture de la fenêtre de confirmation CheckMate pour un cours de Mathématiques."
-                width="790"
-                height="691"
-                loading="lazy"
-              />
-            </figure>
-          </article>
-
-          <article className="bento-card" data-reveal style={{ '--delay': '120ms' }}>
-            <div className="card-icon">
               <Icon name="pen" />
             </div>
             <h3>Ta signature, pas un tampon</h3>
@@ -977,7 +775,7 @@ function Features() {
             </div>
           </article>
 
-          <article className="bento-card bento-card--wide" data-reveal style={{ '--delay': '160ms' }}>
+          <article className="bento-card" data-reveal style={{ '--delay': '120ms' }}>
             <div className="card-icon">
               <Icon name="lock" />
             </div>
@@ -1019,26 +817,6 @@ function Features() {
         </div>
       </div>
     </section>
-    </div>
-  )
-}
-
-function Marquee() {
-  const repeated = [...marqueeItems, ...marqueeItems]
-  return (
-    <div className="marquee" aria-hidden="true">
-      <div className="marquee-track">
-        {[0, 1].map((group) => (
-          <div className="marquee-group" key={group}>
-            {repeated.map((item, index) => (
-              <span className="marquee-item" data-text={item} key={`${group}-${item}-${index}`}>
-                <i />
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
   )
 }
 
@@ -1099,15 +877,9 @@ function Simulator() {
   const activeIndex = stepIndex[phase] ?? 0
 
   return (
-    <div className="hud-section" id="simulation">
-      <SectionHud index="02" title="Simulation" note="Déroule un émargement complet" />
-      <section className="section simulator">
+    <section className="section simulator" id="simulation">
       <div className="container">
         <div className="section-head section-head--left" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Simulation interactive
-          </span>
           <h2>Ouvre l’émargement, comme en cours.</h2>
           <p>
             Clique pour lancer un créneau. Tu verras la vérification, la notification, la demande de
@@ -1168,8 +940,6 @@ function Simulator() {
           </div>
 
           <div className="sim-stage" data-reveal style={{ '--delay': '100ms' }}>
-            <div className="sim-stage-glow" aria-hidden="true" />
-
             {phase === 'idle' && (
               <div className="sim-idle">
                 <div className="mini-notification">
@@ -1300,7 +1070,6 @@ function Simulator() {
         </p>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -1309,15 +1078,9 @@ function Gallery() {
   const active = captures.find((capture) => capture.id === activeId) ?? captures[0]
 
   return (
-    <div className="hud-section" id="captures">
-      <SectionHud index="03" title="Captures réelles" note="CheckMate 1.2.4 · Thème sombre" />
-      <section className="section gallery">
+    <section className="section gallery" id="captures">
       <div className="container">
         <div className="section-head" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Captures réelles
-          </span>
           <h2>Le produit, sans maquette.</h2>
           <p>
             Toutes les images de cette page sortent de CheckMate 1.2.4, lancement réel et profil de
@@ -1382,7 +1145,6 @@ function Gallery() {
         </div>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -1420,15 +1182,9 @@ function Proof() {
   const replay = () => setRun((value) => value + 1)
 
   return (
-    <div className="hud-section" id="chiffres">
-      <SectionHud index="04" title="Comparateur" note="Python 0.7 face à Rust 1.0" />
-      <section className="section proof">
+    <section className="section proof" id="chiffres">
         <div className="container">
           <div className="section-head" data-reveal>
-            <span className="section-kicker">
-              <Icon name="spark" size={15} />
-              Comparateur interactif
-            </span>
             <h2>Mesuré, pas promis.</h2>
             <p>
               Choisis une mesure et compare la version 0.7 Python au moteur 1.0 Rust. Les barres
@@ -1515,21 +1271,14 @@ function Proof() {
           </p>
         </div>
       </section>
-    </div>
   )
 }
 
 function Trust() {
   return (
-    <div className="hud-section" id="limites">
-      <SectionHud index="05" title="Limites" note="Ce que CheckMate ne fait pas" />
-      <section className="section trust">
+    <section className="section trust" id="limites">
         <div className="container">
           <div className="section-head" data-reveal>
-            <span className="section-kicker">
-              <Icon name="shield" size={15} />
-              Cadre honnête
-            </span>
             <h2>Ce qu’il ne fera jamais.</h2>
             <p>
               CheckMate signe uniquement ta présence, après ton accord. Tout le reste, il ne le
@@ -1560,21 +1309,14 @@ function Trust() {
           </p>
         </div>
       </section>
-    </div>
   )
 }
 
 function Versions() {
   return (
-    <div className="hud-section" id="versions">
-      <SectionHud index="06" title="Versions" note="Majeure, mineure et patch" />
-      <section className="section versions">
+    <section className="section versions" id="versions">
         <div className="container">
           <div className="section-head" data-reveal>
-            <span className="section-kicker">
-              <Icon name="spark" size={15} />
-              Notes de version
-            </span>
             <h2>Ce que chaque version apporte.</h2>
             <p>
               La dernière majeure a changé le moteur, la mineure a renforcé l’assistance à distance,
@@ -1590,25 +1332,29 @@ function Versions() {
                 data-reveal
                 style={{ '--delay': `${index * 80}ms` }}
               >
-                <div className="release-top">
-                  <span className="release-kind">{release.kind}</span>
-                  <span className="release-date">{release.date}</span>
+                <div className="release-aside">
+                  <p className="release-version">{release.version}</p>
+                  <div className="release-top">
+                    <span className="release-kind">{release.kind}</span>
+                    <span className="release-date">{release.date}</span>
+                  </div>
                 </div>
-                <p className="release-version">{release.version}</p>
-                <h3>{release.title}</h3>
-                <p className="release-text">{release.text}</p>
-                <ul className="release-list">
-                  {release.bullets.map((bullet) => (
-                    <li key={bullet}>
-                      <Icon name="check" size={14} />
-                      {bullet}
-                    </li>
-                  ))}
-                </ul>
-                <a className="release-link" href={release.link}>
-                  Voir la release {release.version}
-                  <Icon name="arrow" size={14} />
-                </a>
+                <div className="release-body">
+                  <h3>{release.title}</h3>
+                  <p className="release-text">{release.text}</p>
+                  <ul className="release-list">
+                    {release.bullets.map((bullet) => (
+                      <li key={bullet}>
+                        <Icon name="check" size={14} />
+                        {bullet}
+                      </li>
+                    ))}
+                  </ul>
+                  <a className="release-link" href={release.link}>
+                    Voir la release {release.version}
+                    <Icon name="arrow" size={14} />
+                  </a>
+                </div>
               </article>
             ))}
           </div>
@@ -1621,21 +1367,14 @@ function Versions() {
           </p>
         </div>
       </section>
-    </div>
   )
 }
 
 function Faq() {
   return (
-    <div className="hud-section" id="faq">
-      <SectionHud index="07" title="Questions" note="Tout ce qu’on nous demande" />
-      <section className="section faq">
+    <section className="section faq" id="faq">
       <div className="container faq-grid">
         <div className="faq-intro" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Questions fréquentes
-          </span>
           <h2>Tout ce qu’on nous demande.</h2>
           <p>
             Une question qui n’est pas là ? Le guide utilisateur détaille chaque écran et chaque
@@ -1662,18 +1401,94 @@ function Faq() {
         </div>
       </div>
     </section>
-    </div>
+  )
+}
+
+function CommandInstaller() {
+  const [system, setSystem] = useState('windows')
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef(0)
+
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+
+  const selectSystem = (next) => {
+    setSystem(next)
+    setCopied(false)
+  }
+
+  const copyCommand = async () => {
+    const command = OS_COMMANDS[system]
+    try {
+      await navigator.clipboard.writeText(command)
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = command
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      document.body.removeChild(area)
+    }
+    setCopied(true)
+    window.clearTimeout(copyTimer.current)
+    copyTimer.current = window.setTimeout(() => setCopied(false), 2200)
+  }
+
+  return (
+    <details className="install-cmd" data-reveal>
+      <summary>Installer en ligne de commande</summary>
+      <div className="install-cmd-body">
+        <div className="os-switch" role="group" aria-label="Choisir le système d’exploitation">
+          <button
+            type="button"
+            className={`os-option${system === 'windows' ? ' is-active' : ''}`}
+            aria-pressed={system === 'windows'}
+            onClick={() => selectSystem('windows')}
+          >
+            <Icon name="windows" size={15} />
+            Windows
+          </button>
+          <button
+            type="button"
+            className={`os-option${system === 'linux' ? ' is-active' : ''}`}
+            aria-pressed={system === 'linux'}
+            onClick={() => selectSystem('linux')}
+          >
+            <Icon name="terminal" size={15} />
+            Linux
+          </button>
+        </div>
+        <div className="command-card">
+          <div className="command-head">
+            <span className="frame-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="command-title">
+              {system === 'windows' ? 'PowerShell' : 'Terminal Linux'}
+            </span>
+            <span className="command-version">CheckMate {VERSION}</span>
+          </div>
+          <div className="command-row">
+            <code>{OS_COMMANDS[system]}</code>
+            <button type="button" className="copy-button" onClick={copyCommand}>
+              <Icon name={copied ? 'check' : 'copy'} size={14} />
+              {copied ? 'Copié' : 'Copier'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </details>
   )
 }
 
 function FinalCta() {
   return (
-    <div className="hud-section" id="installer">
-      <SectionHud index="08" title="Installer" note="Windows 10/11 · Linux systemd · MIT" />
-      <section className="section cta">
+    <section className="section cta" id="installer">
       <div className="container">
         <div className="cta-panel" data-reveal>
-          <div className="cta-glow" aria-hidden="true" />
           <h2>Prêt pour ton prochain cours ?</h2>
           <p>
             Installe CheckMate en deux minutes. Gratuit, ouvert, et tes données restent sur ta
@@ -1684,34 +1499,27 @@ function FinalCta() {
               <Icon name="download" size={18} />
               Télécharger pour Windows
             </a>
-            <a className="btn btn--outline-light btn--lg" href={GUIDE_URL}>
+            <a className="cta-guide" href={GUIDE_URL}>
               Guide d’installation
+              <Icon name="arrow" size={15} />
             </a>
           </div>
           <p className="cta-note">
-            Windows 10/11 · Linux systemd · Licence MIT · SmartScreen : Plus d’infos, puis Exécuter
-            quand même.
+            Windows 10/11 · Linux systemd · Licence MIT ·{' '}
+            <span className="cta-warn">
+              SmartScreen : Plus d’infos, puis Exécuter quand même.
+            </span>
           </p>
         </div>
+        <CommandInstaller />
       </div>
     </section>
-    </div>
   )
 }
 
 function Footer() {
-  const handleMove = (event) => {
-    const footer = event.currentTarget
-    const rect = footer.getBoundingClientRect()
-    footer.style.setProperty('--fx', `${event.clientX - rect.left}px`)
-    footer.style.setProperty('--fy', `${event.clientY - rect.top}px`)
-  }
-
   return (
-    <footer className="footer" onMouseMove={handleMove}>
-      <div className="footer-beam" aria-hidden="true" />
-      <div className="footer-glow" aria-hidden="true" />
-
+    <footer className="footer">
       <div className="container footer-inner">
         <div className="footer-top">
           <div className="footer-brand">
@@ -1784,13 +1592,11 @@ export default function App() {
   return (
     <>
       <ScrollRuler />
-      <Snowfall />
       <Nav />
-      <main onMouseMove={handleSpotlight}>
+      <main>
         <Hero />
         <Metrics />
         <Features />
-        <Marquee />
         <Simulator />
         <Gallery />
         <Proof />
