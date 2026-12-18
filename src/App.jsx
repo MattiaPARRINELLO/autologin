@@ -242,17 +242,6 @@ const releases = [
   },
 ]
 
-const marqueeItems = [
-  'Surveillance locale',
-  'Signature fidèle',
-  '10 s entre deux vérifications',
-  '0 requête hors créneau',
-  'Windows 10/11',
-  'Linux systemd',
-  'Licence MIT',
-  'Aucun serveur CheckMate',
-]
-
 function Icon({ name, size = 20 }) {
   const common = {
     width: size,
@@ -491,7 +480,6 @@ function useSmoothScroll() {
 }
 
 const RULER_TICKS = Array.from({ length: 101 }, (_, value) => value)
-const SNOW_FLAKES = Array.from({ length: 10 }, (_, value) => value)
 
 function ScrollRuler() {
   const boardRef = useRef(null)
@@ -588,63 +576,6 @@ function ScrollRuler() {
       </div>
     </aside>
   )
-}
-
-function Snowfall() {
-  return (
-    <div className="snow" aria-hidden="true">
-      {['left', 'right'].map((side, sideIndex) => (
-        <div className={`snow-gutter snow-gutter--${side}`} key={side}>
-          {SNOW_FLAKES.map((value) => {
-            const seed = value + sideIndex * 41
-            const size = (2.2 + ((seed * 7) % 6) * 0.36).toFixed(2)
-            const left = 6 + ((seed * 29) % 86)
-            const duration = 15 + ((seed * 11) % 8)
-            const delay = -(((seed * 13) % duration) + seed * 0.37)
-            const drift = ((seed % 5) - 2) * 3
-            const opacity = (0.24 + ((seed * 3) % 5) * 0.07).toFixed(2)
-            return (
-              <span
-                className="snow-flake"
-                key={value}
-                style={{
-                  left: `${left}%`,
-                  '--size': `${size}px`,
-                  '--drift': `${drift}px`,
-                  '--duration': `${duration}s`,
-                  '--delay': `${delay.toFixed(2)}s`,
-                  opacity,
-                }}
-              />
-            )
-          })}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function SectionHud({ index, title, note }) {
-  return (
-    <div className="section-hud">
-      <div className="container hud-inner">
-        <p className="hud-left">
-          <span className="hud-index">{index}</span>
-          <span className="hud-slash">/</span>
-          <span>{title}</span>
-        </p>
-        <p className="hud-note">{note}</p>
-      </div>
-    </div>
-  )
-}
-
-function handleSpotlight(event) {
-  const card = event.target.closest('.bento-card, .trust-card, .release-card, .comparator')
-  if (!card) return
-  const rect = card.getBoundingClientRect()
-  card.style.setProperty('--mx', `${event.clientX - rect.left}px`)
-  card.style.setProperty('--my', `${event.clientY - rect.top}px`)
 }
 
 function SignaturePath({ drawing = false, className = '' }) {
@@ -772,9 +703,7 @@ function Metrics() {
 
 function Features() {
   return (
-    <div className="hud-section" id="fonctionnement">
-      <SectionHud index="01" title="Fonctionnement" note="Une boucle locale, sans onglet ouvert" />
-      <section className="section features">
+    <section className="section features" id="fonctionnement">
       <div className="container">
         <div className="section-head" data-reveal>
           <span className="section-kicker">
@@ -912,26 +841,6 @@ function Features() {
         </div>
       </div>
     </section>
-    </div>
-  )
-}
-
-function Marquee() {
-  const repeated = [...marqueeItems, ...marqueeItems]
-  return (
-    <div className="marquee" aria-hidden="true">
-      <div className="marquee-track">
-        {[0, 1].map((group) => (
-          <div className="marquee-group" key={group}>
-            {repeated.map((item, index) => (
-              <span className="marquee-item" data-text={item} key={`${group}-${item}-${index}`}>
-                <i />
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
   )
 }
 
@@ -992,9 +901,7 @@ function Simulator() {
   const activeIndex = stepIndex[phase] ?? 0
 
   return (
-    <div className="hud-section" id="simulation">
-      <SectionHud index="02" title="Simulation" note="Déroule un émargement complet" />
-      <section className="section simulator">
+    <section className="section simulator" id="simulation">
       <div className="container">
         <div className="section-head section-head--left" data-reveal>
           <span className="section-kicker">
@@ -1193,7 +1100,6 @@ function Simulator() {
         </p>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -1202,9 +1108,7 @@ function Gallery() {
   const active = captures.find((capture) => capture.id === activeId) ?? captures[0]
 
   return (
-    <div className="hud-section" id="captures">
-      <SectionHud index="03" title="Captures réelles" note="CheckMate 1.2.4 · Thème sombre" />
-      <section className="section gallery">
+    <section className="section gallery" id="captures">
       <div className="container">
         <div className="section-head" data-reveal>
           <span className="section-kicker">
@@ -1275,7 +1179,6 @@ function Gallery() {
         </div>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -1313,9 +1216,7 @@ function Proof() {
   const replay = () => setRun((value) => value + 1)
 
   return (
-    <div className="hud-section" id="chiffres">
-      <SectionHud index="04" title="Comparateur" note="Python 0.7 face à Rust 1.0" />
-      <section className="section proof">
+    <section className="section proof" id="chiffres">
         <div className="container">
           <div className="section-head" data-reveal>
             <span className="section-kicker">
@@ -1408,15 +1309,12 @@ function Proof() {
           </p>
         </div>
       </section>
-    </div>
   )
 }
 
 function Trust() {
   return (
-    <div className="hud-section" id="limites">
-      <SectionHud index="05" title="Limites" note="Ce que CheckMate ne fait pas" />
-      <section className="section trust">
+    <section className="section trust" id="limites">
         <div className="container">
           <div className="section-head" data-reveal>
             <span className="section-kicker">
@@ -1453,15 +1351,12 @@ function Trust() {
           </p>
         </div>
       </section>
-    </div>
   )
 }
 
 function Versions() {
   return (
-    <div className="hud-section" id="versions">
-      <SectionHud index="06" title="Versions" note="Majeure, mineure et patch" />
-      <section className="section versions">
+    <section className="section versions" id="versions">
         <div className="container">
           <div className="section-head" data-reveal>
             <span className="section-kicker">
@@ -1514,15 +1409,12 @@ function Versions() {
           </p>
         </div>
       </section>
-    </div>
   )
 }
 
 function Faq() {
   return (
-    <div className="hud-section" id="faq">
-      <SectionHud index="07" title="Questions" note="Tout ce qu’on nous demande" />
-      <section className="section faq">
+    <section className="section faq" id="faq">
       <div className="container faq-grid">
         <div className="faq-intro" data-reveal>
           <span className="section-kicker">
@@ -1555,7 +1447,6 @@ function Faq() {
         </div>
       </div>
     </section>
-    </div>
   )
 }
 
@@ -1641,9 +1532,7 @@ function CommandInstaller() {
 
 function FinalCta() {
   return (
-    <div className="hud-section" id="installer">
-      <SectionHud index="08" title="Installer" note="Windows 10/11 · Linux systemd · MIT" />
-      <section className="section cta">
+    <section className="section cta" id="installer">
       <div className="container">
         <div className="cta-panel" data-reveal>
           <div className="cta-glow" aria-hidden="true" />
@@ -1670,23 +1559,12 @@ function FinalCta() {
         <CommandInstaller />
       </div>
     </section>
-    </div>
   )
 }
 
 function Footer() {
-  const handleMove = (event) => {
-    const footer = event.currentTarget
-    const rect = footer.getBoundingClientRect()
-    footer.style.setProperty('--fx', `${event.clientX - rect.left}px`)
-    footer.style.setProperty('--fy', `${event.clientY - rect.top}px`)
-  }
-
   return (
-    <footer className="footer" onMouseMove={handleMove}>
-      <div className="footer-beam" aria-hidden="true" />
-      <div className="footer-glow" aria-hidden="true" />
-
+    <footer className="footer">
       <div className="container footer-inner">
         <div className="footer-top">
           <div className="footer-brand">
@@ -1759,13 +1637,11 @@ export default function App() {
   return (
     <>
       <ScrollRuler />
-      <Snowfall />
       <Nav />
-      <main onMouseMove={handleSpotlight}>
+      <main>
         <Hero />
         <Metrics />
         <Features />
-        <Marquee />
         <Simulator />
         <Gallery />
         <Proof />
