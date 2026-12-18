@@ -706,10 +706,6 @@ function Features() {
     <section className="section features" id="fonctionnement">
       <div className="container">
         <div className="section-head" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Fonctionnement
-          </span>
           <h2>Il fait le travail. Tu gardes la main.</h2>
           <p>
             Une boucle locale, sans onglet ouvert ni serveur intermédiaire. CheckMate attend, vérifie,
@@ -884,10 +880,6 @@ function Simulator() {
     <section className="section simulator" id="simulation">
       <div className="container">
         <div className="section-head section-head--left" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Simulation interactive
-          </span>
           <h2>Ouvre l’émargement, comme en cours.</h2>
           <p>
             Clique pour lancer un créneau. Tu verras la vérification, la notification, la demande de
@@ -948,8 +940,6 @@ function Simulator() {
           </div>
 
           <div className="sim-stage" data-reveal style={{ '--delay': '100ms' }}>
-            <div className="sim-stage-glow" aria-hidden="true" />
-
             {phase === 'idle' && (
               <div className="sim-idle">
                 <div className="mini-notification">
@@ -1091,10 +1081,6 @@ function Gallery() {
     <section className="section gallery" id="captures">
       <div className="container">
         <div className="section-head" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Captures réelles
-          </span>
           <h2>Le produit, sans maquette.</h2>
           <p>
             Toutes les images de cette page sortent de CheckMate 1.2.4, lancement réel et profil de
@@ -1199,10 +1185,6 @@ function Proof() {
     <section className="section proof" id="chiffres">
         <div className="container">
           <div className="section-head" data-reveal>
-            <span className="section-kicker">
-              <Icon name="spark" size={15} />
-              Comparateur interactif
-            </span>
             <h2>Mesuré, pas promis.</h2>
             <p>
               Choisis une mesure et compare la version 0.7 Python au moteur 1.0 Rust. Les barres
@@ -1297,10 +1279,6 @@ function Trust() {
     <section className="section trust" id="limites">
         <div className="container">
           <div className="section-head" data-reveal>
-            <span className="section-kicker">
-              <Icon name="shield" size={15} />
-              Cadre honnête
-            </span>
             <h2>Ce qu’il ne fera jamais.</h2>
             <p>
               CheckMate signe uniquement ta présence, après ton accord. Tout le reste, il ne le
@@ -1339,10 +1317,6 @@ function Versions() {
     <section className="section versions" id="versions">
         <div className="container">
           <div className="section-head" data-reveal>
-            <span className="section-kicker">
-              <Icon name="spark" size={15} />
-              Notes de version
-            </span>
             <h2>Ce que chaque version apporte.</h2>
             <p>
               La dernière majeure a changé le moteur, la mineure a renforcé l’assistance à distance,
@@ -1401,10 +1375,6 @@ function Faq() {
     <section className="section faq" id="faq">
       <div className="container faq-grid">
         <div className="faq-intro" data-reveal>
-          <span className="section-kicker">
-            <Icon name="spark" size={15} />
-            Questions fréquentes
-          </span>
           <h2>Tout ce qu’on nous demande.</h2>
           <p>
             Une question qui n’est pas là ? Le guide utilisateur détaille chaque écran et chaque
@@ -1519,7 +1489,6 @@ function FinalCta() {
     <section className="section cta" id="installer">
       <div className="container">
         <div className="cta-panel" data-reveal>
-          <div className="cta-glow" aria-hidden="true" />
           <h2>Prêt pour ton prochain cours ?</h2>
           <p>
             Installe CheckMate en deux minutes. Gratuit, ouvert, et tes données restent sur ta
