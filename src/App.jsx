@@ -1505,8 +1505,10 @@ function FinalCta() {
             </a>
           </div>
           <p className="cta-note">
-            Windows 10/11 · Linux systemd · Licence MIT · SmartScreen : Plus d’infos, puis Exécuter
-            quand même.
+            Windows 10/11 · Linux systemd · Licence MIT ·{' '}
+            <span className="cta-warn">
+              SmartScreen : Plus d’infos, puis Exécuter quand même.
+            </span>
           </p>
         </div>
         <CommandInstaller />
