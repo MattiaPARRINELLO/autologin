@@ -5,6 +5,8 @@
 //! manque, une fenetre de confirmation s'affiche et l'absence est journalisee,
 //! sans nouvelle tentative en boucle.
 
+use std::path::PathBuf;
+
 use notify_rust::{Notification, Urgency};
 
 /// Urgence d'une notification.
@@ -52,6 +54,8 @@ pub struct Notice {
     pub replace_id: Option<u32>,
     /// Action proposee, identifiant et libelle.
     pub action: Option<(String, String)>,
+    /// Chemin de configuration a transmettre a l'action.
+    pub config_path: Option<PathBuf>,
 }
 
 impl Notice {
@@ -64,6 +68,7 @@ impl Notice {
             urgency: NoticeUrgency::Normal,
             replace_id: None,
             action: None,
+            config_path: None,
         }
     }
 
@@ -87,6 +92,13 @@ impl Notice {
         self.action = Some((id.into(), label.into()));
         self
     }
+
+    /// Associe un chemin de configuration a l'action.
+    #[must_use]
+    pub fn with_config_path(mut self, config_path: impl Into<PathBuf>) -> Self {
+        self.config_path = Some(config_path.into());
+        self
+    }
 }
 
 /// Resultat d'un envoi.
@@ -108,18 +120,24 @@ pub fn send(notice: &Notice) -> NotifyOutcome {
     }
 }
 
-/// Envoie une notification puis attend l'action sur Windows.
+/// Envoie une notification puis attend l'action ou la fermeture.
 ///
-/// Sur Linux, `notify-rust` ne rend pas la main avant un clic : l'envoi simple
-/// suffit et l'appelant garde son propre cycle de vie.
-#[cfg(target_os = "windows")]
+/// Sans action, rend la main apres l'envoi. Avec une action, bloque jusqu'au
+/// clic ou a la fermeture de la notification : l'appelant doit etre hors de la
+/// boucle principale (thread detache ou tache de fond).
 pub fn send_and_wait(notice: &Notice) -> NotifyOutcome {
+    let config_path = notice.config_path.clone();
     match build(notice).show() {
         Ok(handle) => {
             if notice.action.is_some() {
-                handle.wait_for_action(|action| {
-                    if action != "__closed" {
-                        crate::spawn_dashboard();
+                handle.wait_for_action(move |action| {
+                    if action == "__closed" {
+                        return;
+                    }
+                    if action == "open-veille" {
+                        let _ = crate::spawn_veille(config_path.as_deref());
+                    } else {
+                        let _ = crate::spawn_dashboard();
                     }
                 });
             }
@@ -127,12 +145,6 @@ pub fn send_and_wait(notice: &Notice) -> NotifyOutcome {
         }
         Err(error) => unavailable(notice, &error.to_string()),
     }
-}
-
-/// Variante hors Windows : l'envoi simple est deja bloquant ou suffisant.
-#[cfg(not(target_os = "windows"))]
-pub fn send_and_wait(notice: &Notice) -> NotifyOutcome {
-    send(notice)
 }
 
 fn build(notice: &Notice) -> Notification {
@@ -546,13 +558,18 @@ mod tests {
         let notice = Notice::new("CheckMate", "Test")
             .with_urgency(NoticeUrgency::Critical)
             .with_replace_id(7)
-            .with_action("open", "Ouvrir");
+            .with_action("open", "Ouvrir")
+            .with_config_path("/tmp/config.toml");
         assert_eq!(notice.title, "CheckMate");
         assert_eq!(notice.body, "Test");
         assert_eq!(notice.replace_id, Some(7));
         assert_eq!(
             notice.action,
             Some(("open".to_owned(), "Ouvrir".to_owned()))
+        );
+        assert_eq!(
+            notice.config_path.as_deref(),
+            Some(std::path::Path::new("/tmp/config.toml"))
         );
         assert_ne!(NotifyOutcome::Shown, NotifyOutcome::FallbackShown);
     }

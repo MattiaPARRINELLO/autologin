@@ -35,6 +35,8 @@ pub struct StatusSnapshot {
     #[serde(default)]
     pub schedule: ScheduleView,
     #[serde(default)]
+    pub veille: Option<VeilleView>,
+    #[serde(default)]
     pub counters: CountersView,
     #[serde(default)]
     pub last_signed_at: Option<String>,
@@ -71,6 +73,40 @@ impl StatusSnapshot {
     }
 }
 
+impl VeilleView {
+    fn pending(&self) -> bool {
+        self.last_check_date.is_none() || self.last_check_at.is_none()
+    }
+
+    /// Ton visuel de la carte de veille.
+    pub fn tone(&self) -> Tone {
+        if !self.enabled || self.pending() {
+            Tone::Neutral
+        } else if self.unusual {
+            Tone::Warning
+        } else if !self.checked_today {
+            Tone::Neutral
+        } else {
+            Tone::Active
+        }
+    }
+
+    /// Libelle court de l'etat de la veille.
+    pub fn status_label(&self) -> &'static str {
+        if !self.enabled {
+            "Désactivée"
+        } else if self.pending() {
+            "En attente du premier contrôle"
+        } else if self.unusual {
+            "Absences inhabituelles"
+        } else if !self.checked_today {
+            "En attente du contrôle du jour"
+        } else {
+            "Journée normale"
+        }
+    }
+}
+
 /// Famille de couleur d'un etat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -90,6 +126,122 @@ pub struct ScheduleView {
     pub days: Vec<String>,
     #[serde(default)]
     pub windows: Vec<String>,
+}
+
+/// Veille du soir, telle que l'affiche le tableau de bord.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct VeilleView {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub time: String,
+    #[serde(default)]
+    pub reference_weeks: u8,
+    #[serde(default)]
+    pub per_course: bool,
+    #[serde(default)]
+    pub daily_volume: bool,
+    #[serde(default)]
+    pub volume_threshold: i64,
+    #[serde(default)]
+    pub notify: bool,
+    #[serde(default)]
+    pub last_check_at: Option<String>,
+    #[serde(default)]
+    pub last_check_date: Option<String>,
+    #[serde(default)]
+    pub lessons: Vec<VeilleLessonView>,
+    #[serde(default)]
+    pub findings: Vec<VeilleFindingView>,
+    #[serde(default)]
+    pub expected: Vec<VeilleExpectedView>,
+    #[serde(default)]
+    pub history: Vec<VeilleHistoryPoint>,
+    #[serde(default)]
+    pub reference_days: u64,
+    #[serde(default)]
+    pub daily_absences: u64,
+    #[serde(default)]
+    pub daily_median: i64,
+    #[serde(default)]
+    pub daily_threshold: i64,
+    #[serde(default)]
+    pub expected_count: u64,
+    #[serde(default)]
+    pub cancelled: u64,
+    #[serde(default)]
+    pub not_open: u64,
+    #[serde(default)]
+    pub unusual: bool,
+    #[serde(default)]
+    pub checked_today: bool,
+}
+
+/// Cours affiche dans la veille.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct VeilleLessonView {
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub end: String,
+    #[serde(default)]
+    pub course: String,
+    #[serde(default)]
+    pub room: Option<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub expected: bool,
+    #[serde(default)]
+    pub finding: bool,
+}
+
+/// Absence inhabituelle affichee dans la veille.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct VeilleFindingView {
+    #[serde(default)]
+    pub course: String,
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub end: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub reference_seen: u64,
+    #[serde(default)]
+    pub reference_present: u64,
+}
+
+/// Absence marquee comme prevue.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct VeilleExpectedView {
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub course: String,
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Point de l'historique pour la carte des semaines.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct VeilleHistoryPoint {
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub lessons: u64,
+    #[serde(default)]
+    pub absences: u64,
+    #[serde(default)]
+    pub unusual: bool,
+    #[serde(default)]
+    pub findings: u64,
+    #[serde(default)]
+    pub expected: u64,
 }
 
 /// Compteurs cumules.
@@ -238,7 +390,7 @@ impl ActionResult {
 
 #[cfg(test)]
 mod tests {
-    use super::StatusSnapshot;
+    use super::{StatusSnapshot, Tone, VeilleView};
 
     fn snapshot(mode: &str) -> StatusSnapshot {
         StatusSnapshot {
@@ -268,12 +420,41 @@ mod tests {
 
     #[test]
     fn classe_les_modes_connus() {
-        use super::Tone;
         assert_eq!(snapshot("active").tone(), Tone::Active);
         assert_eq!(snapshot("signing").tone(), Tone::Active);
         assert_eq!(snapshot("outside").tone(), Tone::Idle);
         assert_eq!(snapshot("error").tone(), Tone::Error);
         assert_eq!(snapshot("blocked").tone(), Tone::Warning);
         assert_eq!(snapshot("inconnu").tone(), Tone::Neutral);
+    }
+
+    #[test]
+    fn la_veille_en_attente_n_est_pas_verte() {
+        let pending = VeilleView {
+            enabled: true,
+            unusual: true,
+            ..VeilleView::default()
+        };
+        assert_eq!(pending.tone(), Tone::Neutral);
+        assert_eq!(pending.status_label(), "En attente du premier contrôle");
+
+        let waiting = VeilleView {
+            enabled: true,
+            last_check_at: Some("2026-12-17T19:00:00".to_owned()),
+            last_check_date: Some("2026-12-17".to_owned()),
+            ..VeilleView::default()
+        };
+        assert_eq!(waiting.tone(), Tone::Neutral);
+        assert_eq!(waiting.status_label(), "En attente du contrôle du jour");
+
+        let checked = VeilleView {
+            enabled: true,
+            last_check_at: Some("2026-12-18T19:00:00".to_owned()),
+            last_check_date: Some("2026-12-18".to_owned()),
+            checked_today: true,
+            ..VeilleView::default()
+        };
+        assert_eq!(checked.tone(), Tone::Active);
+        assert_eq!(checked.status_label(), "Journée normale");
     }
 }
