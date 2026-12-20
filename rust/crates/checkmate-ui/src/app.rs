@@ -603,14 +603,12 @@ impl CheckmateApp {
 
     fn run_vacation(&mut self, days: Option<u32>, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
+        let owns_overlay = matches!(self.state.overlay, Some(Overlay::Vacation));
+        let request = self.state.vacation_request(days);
         self.state.busy = Some(ActionKind::Vacation);
         self.state.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let request = match days {
-                Some(days) => ActionRequest::vacation_days(days),
-                None => ActionRequest::vacation_cancel(),
-            };
             let result = cx
                 .background_executor()
                 .spawn(async move { backend.action(&request) })
@@ -619,7 +617,9 @@ impl CheckmateApp {
                 app.state.busy = None;
                 match result {
                     Ok(response) => {
-                        app.state.overlay = None;
+                        if owns_overlay && matches!(app.state.overlay, Some(Overlay::Vacation)) {
+                            app.state.overlay = None;
+                        }
                         app.state.message = Some(response.display_message());
                         app.state.ensure_focus();
                         app.refresh_status(cx);

@@ -2898,10 +2898,15 @@ fn vacation_card(
         card.child(div().flex().flex_wrap().gap(theme.spacing.sm).children(
             presets.into_iter().map(|(days, label)| {
                 let focus = FocusId::VacationDays(days);
+                let text = if active {
+                    format!("{label} de plus")
+                } else {
+                    label.to_owned()
+                };
                 components::button(
                     theme,
                     format!("vacation-{days}"),
-                    label,
+                    text,
                     ButtonKind::Secondary,
                     true,
                 )

@@ -293,10 +293,8 @@ impl AppState {
     pub fn primary_actions(&self) -> Vec<ActionKind> {
         let mut actions = Vec::new();
         let slot_finished = self.status.ready().is_none_or(|status| {
-            matches!(
-                status.mode.as_str(),
-                "signed" | "absent" | "outside" | "vacation"
-            )
+            status.vacation_until.is_some()
+                || matches!(status.mode.as_str(), "signed" | "absent" | "outside")
         });
         if !slot_finished {
             actions.push(ActionKind::MarkSigned);
@@ -310,19 +308,44 @@ impl AppState {
         actions
     }
 
-    /// Vrai pendant une pause de vacances.
+    /// Vrai pendant une pause de vacances, meme si un autre etat s'affiche.
     pub fn is_vacation(&self) -> bool {
         self.status
             .ready()
-            .is_some_and(|status| status.mode == "vacation")
+            .is_some_and(|status| status.vacation_until.is_some())
+    }
+
+    /// Date de reprise brute des vacances, telle que publiee par le moteur.
+    pub fn vacation_until(&self) -> Option<&str> {
+        self.status
+            .ready()
+            .and_then(|status| status.vacation_until.as_deref())
     }
 
     /// Date de reprise lisible pendant les vacances.
     pub fn vacation_until_text(&self) -> Option<String> {
-        self.status
-            .ready()
-            .and_then(|status| status.vacation_until.as_deref())
+        self.vacation_until()
             .map(checkmate_core::timefmt::date_long)
+    }
+
+    /// Date de reprise apres prolongation de vacances deja actives.
+    ///
+    /// La duree choisie s'ajoute a la fin existante, pas a aujourd'hui.
+    pub fn extended_vacation_until(&self, days: u32) -> Option<String> {
+        let until = checkmate_core::vacation::parse_until(self.vacation_until()?)?;
+        let extended = checkmate_core::vacation::until_after_days(until, days);
+        Some(checkmate_core::vacation::format_until(extended))
+    }
+
+    /// Requete de vacances : duree depuis aujourd'hui ou prolongation.
+    pub fn vacation_request(&self, days: Option<u32>) -> ActionRequest {
+        let Some(days) = days else {
+            return ActionRequest::vacation_cancel();
+        };
+        match self.extended_vacation_until(days) {
+            Some(until) => ActionRequest::vacation_until(&until),
+            None => ActionRequest::vacation_days(days),
+        }
     }
 
     /// Vrai pendant que le moteur rejoue la signature.
@@ -350,10 +373,8 @@ impl AppState {
     pub fn dashboard_actions(&self) -> Vec<ActionKind> {
         let mut actions = ActionKind::dashboard_actions().to_vec();
         let slot_finished = self.status.ready().is_some_and(|status| {
-            matches!(
-                status.mode.as_str(),
-                "signed" | "absent" | "outside" | "vacation"
-            )
+            status.vacation_until.is_some()
+                || matches!(status.mode.as_str(), "signed" | "absent" | "outside")
         });
         if slot_finished {
             actions.retain(|action| *action != ActionKind::MarkSigned);
@@ -1421,6 +1442,55 @@ mod tests {
                 FocusId::VacationDays(30),
                 FocusId::DialogCancel,
             ]
+        );
+    }
+
+    #[test]
+    fn les_vacances_restent_actives_quand_un_autre_mode_s_affiche() {
+        for mode in ["blocked", "signing"] {
+            let mut state = AppState::default();
+            state.status = Loadable::Ready(checkmate_core::status::StatusSnapshot {
+                mode: mode.to_owned(),
+                vacation_until: Some("2027-01-04T00:00:00".to_owned()),
+                ..checkmate_core::status::StatusSnapshot::default()
+            });
+            assert!(state.is_vacation(), "vacances ignorees en mode {mode}");
+            assert_eq!(
+                state.action_label(ActionKind::Vacation),
+                "Reprendre la surveillance"
+            );
+            assert!(!state.primary_actions().contains(&ActionKind::MarkSigned));
+            assert!(!state.dashboard_actions().contains(&ActionKind::MarkSigned));
+            state.overlay = Some(Overlay::Vacation);
+            assert_eq!(state.focus_order()[0], FocusId::VacationCancel);
+        }
+    }
+
+    #[test]
+    fn prolonger_les_vacances_ajoute_a_la_date_de_reprise() {
+        let mut state = AppState::default();
+        state.status = status_with_mode("active");
+        assert_eq!(
+            serde_json::to_string(&state.vacation_request(Some(7))).unwrap(),
+            r#"{"action":"vacation","days":7}"#
+        );
+
+        state.status = Loadable::Ready(checkmate_core::status::StatusSnapshot {
+            mode: "vacation".to_owned(),
+            vacation_until: Some("2027-01-04T00:00:00".to_owned()),
+            ..checkmate_core::status::StatusSnapshot::default()
+        });
+        assert_eq!(
+            state.extended_vacation_until(7).as_deref(),
+            Some("2027-01-11T00:00:00")
+        );
+        assert_eq!(
+            serde_json::to_string(&state.vacation_request(Some(7))).unwrap(),
+            r#"{"action":"vacation","until":"2027-01-11T00:00:00"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&state.vacation_request(None)).unwrap(),
+            r#"{"action":"vacation","cancel":true}"#
         );
     }
 
