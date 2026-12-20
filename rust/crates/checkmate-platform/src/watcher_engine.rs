@@ -18,6 +18,7 @@ use checkmate_core::engine::{self, AnswerDecision, SignalOptions, SignalPlan};
 use checkmate_core::policy;
 use checkmate_core::release_notes::PENDING_NOTE_KEY;
 use checkmate_core::updates::Release;
+use checkmate_core::vacation;
 use time::PrimitiveDateTime;
 use time::macros::format_description;
 
@@ -497,7 +498,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         );
         wait_for_new_window(
             &config,
-            pause.window_key.as_deref(),
+            &pause,
             &stop,
             tray.as_mut(),
             logger,
@@ -554,7 +555,7 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
             session = None;
             wait_for_new_window(
                 &config,
-                pause.window_key.as_deref(),
+                &pause,
                 &stop,
                 tray.as_mut(),
                 logger,
@@ -974,9 +975,17 @@ fn required_release(config: &Config) -> Option<Release> {
 }
 
 fn pause(config: &Config, state: &StateStore) -> Option<engine::Pause> {
+    let now = local_now();
+    if let Some(until) = vacation::active_until(state.meta(vacation::META_KEY), now) {
+        return Some(engine::Pause {
+            reason: engine::PauseReason::Vacation,
+            resume: until,
+            window_key: None,
+        });
+    }
     engine::pause_reason(
         &config.schedule,
-        local_now(),
+        now,
         |key| state.window_done(key),
         |key| state.window_reason(key).map(str::to_owned),
     )
@@ -984,7 +993,7 @@ fn pause(config: &Config, state: &StateStore) -> Option<engine::Pause> {
 
 fn wait_for_new_window(
     config: &Config,
-    current_key: Option<&str>,
+    expected: &engine::Pause,
     stop: &AtomicBool,
     tray: Option<&mut TrayGuard>,
     logger: &Logger,
@@ -996,17 +1005,16 @@ fn wait_for_new_window(
         if stop.load(Ordering::Relaxed) {
             return;
         }
+        let _ = state.reload();
         background.maybe_run(config, state, logger);
         let now = local_now();
-        let schedule = &config.schedule;
-        let changed = match current_key {
-            None => schedule.active_window(now).is_some(),
-            Some(key) => schedule.window_key(now).as_deref() != Some(key),
-        };
-        if changed {
+        if pause(config, state).as_ref() != Some(expected) {
             return;
         }
-        let remaining = engine::seconds_until_next(schedule, now);
+        let remaining = match expected.reason {
+            engine::PauseReason::Vacation => (expected.resume - now).as_seconds_f64(),
+            _ => engine::seconds_until_next(&config.schedule, now),
+        };
         sleep_seconds(engine::wait_chunk(remaining), stop);
         if let Some(guard) = tray.as_deref_mut() {
             guard.ensure_alive(logger);
@@ -1314,10 +1322,13 @@ fn format_moment(moment: PrimitiveDateTime) -> String {
 mod tests {
     use super::{
         ERROR_NOTICE_COOLDOWN_SECONDS, auto_update_allowed, error_notice_due, notice_delivered,
+        pause,
     };
     use crate::notify::NotifyOutcome;
     use crate::state_io::StateStore;
     use checkmate_core::config::{DefaultPaths, default_config};
+    use checkmate_core::engine::PauseReason;
+    use checkmate_core::vacation;
 
     #[test]
     fn ne_compte_que_les_notifications_affichees() {
@@ -1349,6 +1360,34 @@ mod tests {
             &state,
             1_000.0 + ERROR_NOTICE_COOLDOWN_SECONDS
         ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn les_vacances_actives_priment_sur_le_planning() {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-vacation-pause-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("dossier");
+        let mut state = StateStore::open(directory.join("state.json"), 3600);
+        let config = default_config(&DefaultPaths::placeholder(), "1.2.4");
+        let now = super::local_now();
+        let until = vacation::until_after_days(now, 7);
+        state
+            .set_meta(vacation::META_KEY, vacation::format_until(until))
+            .expect("vacances");
+        let active = pause(&config, &state).expect("pause vacations");
+        assert_eq!(active.reason, PauseReason::Vacation);
+        assert_eq!(active.resume, until);
+        assert_eq!(active.window_key, None);
+
+        state
+            .set_meta(vacation::META_KEY, "2020-01-01T00:00:00")
+            .expect("vacances passees");
+        assert!(pause(&config, &state).is_none_or(|value| value.reason != PauseReason::Vacation));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
