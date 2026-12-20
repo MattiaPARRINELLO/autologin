@@ -16,6 +16,7 @@ pub enum ActionKind {
     SetChannel,
     Restart,
     Quit,
+    Vacation,
 }
 
 impl ActionKind {
@@ -32,6 +33,7 @@ impl ActionKind {
             Self::SetChannel => "set-channel",
             Self::Restart => "restart",
             Self::Quit => "quit",
+            Self::Vacation => "vacation",
         }
     }
 
@@ -48,6 +50,7 @@ impl ActionKind {
             Self::SetChannel => "Changer de canal",
             Self::Restart => "Redémarrer",
             Self::Quit => "Quitter",
+            Self::Vacation => "Prendre des vacances",
         }
     }
 
@@ -75,6 +78,12 @@ pub struct ActionRequest {
     pub action: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
 }
 
 impl ActionRequest {
@@ -82,13 +91,37 @@ impl ActionRequest {
         Self {
             action: kind.name(),
             channel: None,
+            days: None,
+            cancel: None,
+            until: None,
         }
     }
 
     pub fn channel(kind: ActionKind, channel: &str) -> Self {
         Self {
-            action: kind.name(),
             channel: Some(channel.to_owned()),
+            ..Self::new(kind)
+        }
+    }
+
+    pub fn vacation_days(days: u32) -> Self {
+        Self {
+            days: Some(days),
+            ..Self::new(ActionKind::Vacation)
+        }
+    }
+
+    pub fn vacation_cancel() -> Self {
+        Self {
+            cancel: Some(true),
+            ..Self::new(ActionKind::Vacation)
+        }
+    }
+
+    pub fn vacation_until(until: &str) -> Self {
+        Self {
+            until: Some(until.to_owned()),
+            ..Self::new(ActionKind::Vacation)
         }
     }
 }
@@ -121,5 +154,11 @@ mod tests {
         let body =
             serde_json::to_string(&ActionRequest::channel(ActionKind::SetChannel, "beta")).unwrap();
         assert_eq!(body, r#"{"action":"set-channel","channel":"beta"}"#);
+
+        let body = serde_json::to_string(&ActionRequest::vacation_days(14)).unwrap();
+        assert_eq!(body, r#"{"action":"vacation","days":14}"#);
+
+        let body = serde_json::to_string(&ActionRequest::vacation_cancel()).unwrap();
+        assert_eq!(body, r#"{"action":"vacation","cancel":true}"#);
     }
 }
