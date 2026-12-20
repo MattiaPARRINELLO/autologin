@@ -178,6 +178,8 @@ fn describe_focus(state: &AppState) -> String {
         FocusId::DialogAccept | FocusId::DialogCancel | FocusId::DialogDiscard => {
             "focus : fenêtre".to_owned()
         }
+        FocusId::VacationDays(days) => format!("focus : {days} jours"),
+        FocusId::VacationCancel => "focus : reprendre maintenant".to_owned(),
     }
 }
 
@@ -792,7 +794,7 @@ fn actions_row(state: &AppState, theme: &Theme, cx: &mut Context<CheckmateApp>) 
             let busy = state.busy == Some(kind);
             let style = if kind == ActionKind::Quit {
                 ButtonKind::Danger
-            } else if kind == ActionKind::TestNotification {
+            } else if matches!(kind, ActionKind::TestNotification | ActionKind::Vacation) {
                 ButtonKind::Primary
             } else {
                 ButtonKind::Secondary
@@ -1607,6 +1609,7 @@ pub fn modal(
             body,
         } => confirm_card(state, theme, *action, title.clone(), body.clone(), cx),
         Overlay::Settings => settings_card(state, theme, cx),
+        Overlay::Vacation => vacation_card(state, theme, cx),
         Overlay::Progress(title) => progress_card(theme, title),
         Overlay::Notice {
             title,
@@ -2840,6 +2843,106 @@ fn confirm_card(
         ))
 }
 
+fn vacation_card(
+    state: &AppState,
+    theme: &Theme,
+    cx: &mut Context<CheckmateApp>,
+) -> gpui::Stateful<Div> {
+    let active = state.is_vacation();
+    let mut card = new_modal(theme)
+        .debug_selector(|| "vacation-card".to_owned())
+        .child(components::heading(theme, "Vacances"));
+    if active {
+        let resume = state.vacation_until_text().map_or_else(
+            || "En vacances.".to_owned(),
+            |until| format!("En vacances, reprise le {until}."),
+        );
+        card = card
+            .child(components::body(theme, resume))
+            .child(
+                div().flex().justify_end().child(
+                    components::button(
+                        theme,
+                        "vacation-cancel",
+                        "Reprendre maintenant",
+                        ButtonKind::Primary,
+                        true,
+                    )
+                    .debug_selector(|| "vacation-cancel".to_owned())
+                    .when(state.focus == FocusId::VacationCancel, |button| {
+                        button.border_2().border_color(theme.focus_ring)
+                    })
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.activate_focus(FocusId::VacationCancel, window, cx);
+                        },
+                    )),
+                ),
+            )
+            .child(components::section_label(theme, "Prolonger"));
+    } else {
+        card = card
+            .child(components::body(
+                theme,
+                "Choisis la durée de la pause. La surveillance reprendra automatiquement à la fin.",
+            ))
+            .child(components::section_label(theme, "Durée"));
+    }
+    let presets = [
+        (7_u32, "1 semaine"),
+        (14, "2 semaines"),
+        (21, "3 semaines"),
+        (30, "1 mois"),
+    ];
+    card =
+        card.child(div().flex().flex_wrap().gap(theme.spacing.sm).children(
+            presets.into_iter().map(|(days, label)| {
+                let focus = FocusId::VacationDays(days);
+                components::button(
+                    theme,
+                    format!("vacation-{days}"),
+                    label,
+                    ButtonKind::Secondary,
+                    true,
+                )
+                .debug_selector(move || format!("vacation-{days}"))
+                .when(state.focus == focus, |button| {
+                    button.border_2().border_color(theme.focus_ring)
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.activate_focus(FocusId::VacationDays(days), window, cx);
+                }))
+            }),
+        ))
+        .when_some(state.error.clone(), |card, error| {
+            card.child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(theme.error)
+                    .child(error),
+            )
+        })
+        .child(
+            div().flex().justify_end().child(
+                components::button(
+                    theme,
+                    "vacation-close",
+                    if active { "Fermer" } else { "Annuler" },
+                    ButtonKind::Ghost,
+                    true,
+                )
+                .debug_selector(|| "vacation-close".to_owned())
+                .when(state.focus == FocusId::DialogCancel, |button| {
+                    button.border_2().border_color(theme.focus_ring)
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.cancel_modal(window, cx);
+                })),
+            ),
+        );
+    card
+}
+
 #[allow(clippy::too_many_lines)]
 fn settings_card(
     state: &AppState,
@@ -3189,6 +3292,7 @@ pub fn screen_name(state: &AppState) -> String {
             Overlay::ConfirmExitReconfigure => "confirmation-quitter".to_owned(),
             Overlay::ConfirmAction { .. } => "confirmation".to_owned(),
             Overlay::Settings => "parametres".to_owned(),
+            Overlay::Vacation => "vacances".to_owned(),
             Overlay::Progress(_) => "attente".to_owned(),
             Overlay::Notice { .. } => "resultat".to_owned(),
         };

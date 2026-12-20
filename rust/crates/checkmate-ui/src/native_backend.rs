@@ -203,6 +203,70 @@ impl Backend for NativeBackend {
                     ..Default::default()
                 })
             }
+            "vacation" => {
+                let mut store =
+                    StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
+                if request.cancel == Some(true) {
+                    store
+                        .remove_meta(checkmate_core::vacation::META_KEY)
+                        .map_err(|error| ApiError::Rejected {
+                            status: 500,
+                            message: format!("etat non enregistre : {error}"),
+                        })?;
+                    return Ok(ActionResult {
+                        ok: true,
+                        message: Some("Vacances annulees, la surveillance reprend.".to_owned()),
+                        ..Default::default()
+                    });
+                }
+                let now = PrimitiveMoment::now();
+                let moment = PrimitiveDateTime::new(now.date, now.time);
+                let until = if let Some(value) = request.until.as_deref() {
+                    let parsed = checkmate_core::vacation::parse_until(value).ok_or_else(|| {
+                        ApiError::Rejected {
+                            status: 400,
+                            message: "date de reprise invalide".to_owned(),
+                        }
+                    })?;
+                    if parsed <= moment {
+                        return Err(ApiError::Rejected {
+                            status: 400,
+                            message: "la date de reprise doit etre dans le futur".to_owned(),
+                        });
+                    }
+                    parsed
+                } else {
+                    let days = request.days.ok_or_else(|| ApiError::Rejected {
+                        status: 400,
+                        message: "duree de vacances manquante".to_owned(),
+                    })?;
+                    if days == 0 || days > checkmate_core::vacation::MAX_DAYS {
+                        return Err(ApiError::Rejected {
+                            status: 400,
+                            message: format!(
+                                "duree invalide : entre 1 et {} jours",
+                                checkmate_core::vacation::MAX_DAYS
+                            ),
+                        });
+                    }
+                    checkmate_core::vacation::until_after_days(moment, days)
+                };
+                let until_text = checkmate_core::vacation::format_until(until);
+                store
+                    .set_meta(checkmate_core::vacation::META_KEY, until_text.clone())
+                    .map_err(|error| ApiError::Rejected {
+                        status: 500,
+                        message: format!("etat non enregistre : {error}"),
+                    })?;
+                Ok(ActionResult {
+                    ok: true,
+                    message: Some(format!(
+                        "Vacances enregistrées. Reprise le {}.",
+                        checkmate_core::timefmt::date_long(&until_text)
+                    )),
+                    ..Default::default()
+                })
+            }
             "configure" => {
                 let binary = checkmate_platform::ui_binary().ok_or_else(|| ApiError::Rejected {
                     status: 500,
@@ -441,6 +505,63 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("dossier");
         path
+    }
+
+    #[test]
+    fn enregistre_et_annule_les_vacances() {
+        let root = temp_dir("vacation");
+        let state_path = root.join("state.json");
+        let config_path = root.join("config.toml");
+        fs::write(
+            &state_path,
+            r#"{"signals":{},"windows":{},"window_reasons":{},"meta":{}}"#,
+        )
+        .expect("etat");
+        let config_text = format!(
+            r#"
+[cesar]
+base_url = "https://cesar.example"
+username = "demo"
+password = "secret"
+
+[watcher]
+state_file = "{}"
+dedupe_ttl = 86400
+auto_sign = false
+
+[schedule]
+enabled = true
+days = ["mon"]
+windows = ["08:00-09:00"]
+"#,
+            state_path.display().to_string().replace('\\', "/")
+        );
+        fs::write(&config_path, config_text).expect("config");
+        let backend = NativeBackend::new(config_path);
+
+        let response = backend
+            .action(&ActionRequest::vacation_days(14))
+            .expect("vacances");
+        assert!(response.ok);
+        assert!(response.message.unwrap().contains("Reprise le"));
+        let store = StateStore::open(&state_path, 86400);
+        assert!(store.meta(checkmate_core::vacation::META_KEY).is_some());
+
+        let error = backend
+            .action(&ActionRequest {
+                days: Some(0),
+                ..ActionRequest::vacation_days(0)
+            })
+            .unwrap_err();
+        assert!(matches!(error, ApiError::Rejected { status: 400, .. }));
+
+        let response = backend
+            .action(&ActionRequest::vacation_cancel())
+            .expect("annulation");
+        assert!(response.ok);
+        let store = StateStore::open(&state_path, 86400);
+        assert!(store.meta(checkmate_core::vacation::META_KEY).is_none());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
