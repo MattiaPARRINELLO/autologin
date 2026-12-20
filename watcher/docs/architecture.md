@@ -150,7 +150,9 @@ et les prérequis sont dans
 - les clés d'émargements déjà traités, avec TTL (`dedupe_ttl`) ;
 - les créneaux déjà signés, pour ne pas relancer la surveillance avant le
   suivant, même après un redémarrage ;
-- des compteurs et dates pour le tableau de bord.
+- des compteurs et dates pour le tableau de bord ;
+- la date de reprise des vacances (`vacation_until`), qui suspend la
+  surveillance sans toucher au planning et expire d'elle-même.
 
 Un émargement sans réponse n'est pas marqué : il revient après `prompt_retry`.
 Répondre "Absent" marque le créneau comme terminé avec le motif `absent` : la
@@ -164,8 +166,13 @@ La fenêtre est une coquille GPUI. Le moteur sert une API locale limitée à
 
 - `GET /api/status` rend l'instantané affiché par le tableau de bord ;
 - `POST /api/action` couvre `quit`, `configure`, `test-notification`,
-  `check-update`, `install-update`, `dismiss-release`, `open-logs` et
-  `set-channel`.
+  `check-update`, `install-update`, `dismiss-release`, `open-logs`,
+  `set-channel` et `vacation`.
+
+`vacation` accepte `days` (1 à 365) ou `until` (date locale ISO), et `cancel`
+pour reprendre immédiatement. Pendant une pause active, `/api/status` expose le
+mode `vacation`, le libellé "En vacances", la date de reprise dans
+`vacation_until` et `next_window`.
 
 `checkmate-ui` lit cette API, ne modifie jamais directement `config.toml` ni
 `state.json`, et ne dépend pas de `checkmate-cli`. `checkmate-ui --headless` ou
