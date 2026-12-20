@@ -19,6 +19,30 @@ pub struct StateStore {
     state: State,
 }
 
+/// Verrou exclusif du fichier d'etat, relache a la fermeture.
+struct StateLock(fs::File);
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(path: &Path) -> io::Result<StateLock> {
+    let lock_path = path.with_extension("lock");
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)?;
+    file.lock()?;
+    Ok(StateLock(file))
+}
+
 /// Instant courant en secondes depuis l'epoque.
 #[must_use]
 pub fn now() -> f64 {
@@ -57,20 +81,33 @@ impl StateStore {
         &self.state
     }
 
-    /// Etat en ecriture, sans sauvegarde automatique.
-    pub fn state_mut(&mut self) -> &mut State {
-        &mut self.state
-    }
-
     /// Recharge depuis le disque.
     pub fn reload(&mut self) -> io::Result<()> {
         self.state = read(&self.path)?;
         Ok(())
     }
 
-    /// Ecrit l'etat de facon atomique.
+    /// Ecrit l'etat de facon atomique, sous verrou.
     pub fn save(&self) -> io::Result<()> {
+        let _guard = lock(&self.path)?;
         write(&self.path, &self.state.to_json())
+    }
+
+    /// Relit le disque, applique une modification et sauvegarde sous verrou.
+    ///
+    /// Chaque ecriture repart de la derniere version sur disque pour ne jamais
+    /// ecraser une metadonnee posee par un autre processus (vacances, arret,
+    /// assistance) avec un instantane plus ancien.
+    pub fn update<T>(&mut self, change: impl FnOnce(&mut State) -> T) -> io::Result<T> {
+        let _guard = lock(&self.path)?;
+        let mut latest = read(&self.path).unwrap_or_else(|error| {
+            crate::log::warn(&format!("etat illisible, reinitialisation : {error}"));
+            State::default()
+        });
+        let output = change(&mut latest);
+        write(&self.path, &latest.to_json())?;
+        self.state = latest;
+        Ok(output)
     }
 
     /// Le signal est recent.
@@ -81,8 +118,8 @@ impl StateStore {
 
     /// Marque un signal et sauvegarde.
     pub fn mark(&mut self, key: &str) -> io::Result<()> {
-        self.state.mark(key, now(), self.ttl);
-        self.save()
+        let ttl = self.ttl;
+        self.update(|state| state.mark(key, now(), ttl))
     }
 
     /// Lit une metadonnee.
@@ -93,14 +130,13 @@ impl StateStore {
 
     /// Ecrit une metadonnee et sauvegarde.
     pub fn set_meta(&mut self, key: &str, value: impl Into<String>) -> io::Result<()> {
-        self.state.set_meta(key, value);
-        self.save()
+        let value = value.into();
+        self.update(|state| state.set_meta(key, value))
     }
 
     /// Efface une metadonnee et sauvegarde.
     pub fn remove_meta(&mut self, key: &str) -> io::Result<()> {
-        self.state.remove_meta(key);
-        self.save()
+        self.update(|state| state.remove_meta(key))
     }
 
     /// Compteur stocke dans `meta`.
@@ -111,8 +147,7 @@ impl StateStore {
 
     /// Incremente un compteur et sauvegarde.
     pub fn increment(&mut self, key: &str, amount: i64) -> io::Result<()> {
-        self.state.increment(key, amount);
-        self.save()
+        self.update(|state| state.increment(key, amount))
     }
 
     /// Le creneau a deja ete traite.
@@ -129,8 +164,8 @@ impl StateStore {
 
     /// Marque un creneau et sauvegarde.
     pub fn mark_window(&mut self, key: &str, reason: &str) -> Result<(), String> {
-        self.state.mark_window(key, now(), reason)?;
-        self.save().map_err(|error| error.to_string())
+        self.update(|state| state.mark_window(key, now(), reason))
+            .map_err(|error| error.to_string())?
     }
 
     /// Enregistre une signature faite a la main sur CESAR.
@@ -138,13 +173,16 @@ impl StateStore {
     /// Le creneau courant est marque comme signe pour ne plus redemander, et
     /// l'horodatage reste distinct des signatures automatiques.
     pub fn mark_manual_signed(&mut self, window: Option<&str>, stamp: &str) -> Result<(), String> {
-        if let Some(window) = window {
-            self.state.mark_window(window, now(), "signed")?;
-        }
-        self.state.set_meta("last_signed_at", stamp.to_owned());
-        self.state.set_meta("last_manual_sign_at", stamp.to_owned());
-        self.state.increment("stats.manual_signed", 1);
-        self.save().map_err(|error| error.to_string())
+        self.update(|state| {
+            if let Some(window) = window {
+                state.mark_window(window, now(), "signed")?;
+            }
+            state.set_meta("last_signed_at", stamp.to_owned());
+            state.set_meta("last_manual_sign_at", stamp.to_owned());
+            state.increment("stats.manual_signed", 1);
+            Ok::<(), String>(())
+        })
+        .map_err(|error| error.to_string())?
     }
 }
 
@@ -245,6 +283,50 @@ mod tests {
         assert_eq!(reloaded.window_reason("2026-11-16#1"), Some("signed"));
         assert_eq!(reloaded.meta("last_signed_at"), Some("2026-11-16T13:30:00"));
         assert_eq!(reloaded.counter("stats.manual_signed"), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn une_ecriture_ne_perd_pas_une_metadonnee_posee_ailleurs() {
+        let dir = directory("concurrent");
+        let path = dir.join("state.json");
+        let mut watcher = StateStore::open(&path, DEFAULT_TTL);
+        let mut action = StateStore::open(&path, DEFAULT_TTL);
+        action
+            .set_meta(checkmate_core::vacation::META_KEY, "2027-01-04T00:00:00")
+            .expect("vacances");
+        watcher
+            .set_meta("last_signed_at", "2026-12-21T10:00:00")
+            .expect("signature");
+        let reloaded = StateStore::open(&path, DEFAULT_TTL);
+        assert_eq!(
+            reloaded.meta(checkmate_core::vacation::META_KEY),
+            Some("2027-01-04T00:00:00")
+        );
+        assert_eq!(reloaded.meta("last_signed_at"), Some("2026-12-21T10:00:00"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incrementer_depuis_plusieurs_instances_conserve_le_total() {
+        let dir = directory("parallel");
+        let path = dir.join("state.json");
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut store = StateStore::open(&path, DEFAULT_TTL);
+                    for _ in 0..20 {
+                        store.increment("stats.signed", 1).expect("increment");
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("thread");
+        }
+        let reloaded = StateStore::open(&path, DEFAULT_TTL);
+        assert_eq!(reloaded.counter("stats.signed"), 80);
         let _ = fs::remove_dir_all(&dir);
     }
 

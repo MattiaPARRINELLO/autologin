@@ -65,9 +65,11 @@ pub fn check_broadcast(
     };
     let messages = fetch_messages(client, endpoint);
     if state.meta(INITIALIZED_KEY) != Some(INITIALIZED_VALUE) {
-        let _ = state.set_meta(LAST_ID_KEY, broadcast::newest_id(&messages).to_string());
-        let _ = state.set_meta(INITIALIZED_KEY, INITIALIZED_VALUE);
-        let _ = state.save();
+        let last = broadcast::newest_id(&messages).to_string();
+        let _ = state.update(|latest| {
+            latest.set_meta(LAST_ID_KEY, last);
+            latest.set_meta(INITIALIZED_KEY, INITIALIZED_VALUE);
+        });
         return Vec::new();
     }
     if !notify {
@@ -80,10 +82,11 @@ pub fn check_broadcast(
     if pending.is_empty() {
         return pending;
     }
-    for message in &pending {
-        let _ = state.set_meta(LAST_ID_KEY, message.id.to_string());
-    }
-    let _ = state.save();
+    let _ = state.update(|latest| {
+        for message in &pending {
+            latest.set_meta(LAST_ID_KEY, message.id.to_string());
+        }
+    });
     pending
 }
 
