@@ -236,5 +236,23 @@
     ],
     "measurement": "Mesures locales sur émulateur, 5 cycles : 284 ms contre 657 ms, 43 Mo contre 634 Mo. Les résultats peuvent varier selon le PC et CESAR.",
     "url": "https://github.com/MattiaPARRINELLO/autologin/releases/tag/watcher-v0.7.0"
+  },
+  "1.3.0": {
+    "version": "1.3.0",
+    "importance": "important",
+    "title": "CheckMate 1.3 prend des vacances.",
+    "summary": "Un bouton sur le tableau de bord suspend la surveillance pendant une ou plusieurs semaines, sans toucher au planning. La reprise est automatique, ou immédiate si tu préfères revenir plus tôt.",
+    "teaser": "Prends des vacances en un clic : la surveillance se met en pause et reprend toute seule à la date choisie.",
+    "features": [
+      {
+        "title": "Un bouton Prendre des vacances",
+        "description": "Depuis le tableau de bord, choisis 1 semaine, 2 semaines, 3 semaines ou 1 mois. Aucune connexion à CESAR pendant la pause."
+      },
+      {
+        "title": "Une reprise automatique",
+        "description": "La date de reprise est enregistrée et CheckMate reprend au premier créneau du planning. Le bouton Reprendre la surveillance permet aussi d'écourter la pause."
+      }
+    ],
+    "url": "https://github.com/MattiaPARRINELLO/autologin/releases/tag/watcher-v1.3.0"
   }
 }
