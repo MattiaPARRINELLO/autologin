@@ -130,6 +130,7 @@ fn le_tableau_de_bord_se_rend(cx: &mut TestAppContext) {
         let selector = match action {
             checkmate_core::actions::ActionKind::MarkSigned => "action-mark-signed",
             checkmate_core::actions::ActionKind::InstallUpdate => "action-install-update",
+            checkmate_core::actions::ActionKind::Vacation => "action-vacation",
             _ => continue,
         };
         assert!(
@@ -536,4 +537,37 @@ fn le_popup_de_signature_affiche_l_animation(cx: &mut TestAppContext) {
         popup_visual.debug_bounds("signature-popup").is_some(),
         "la fenetre d'animation doit se rendre"
     );
+}
+
+#[gpui::test]
+fn la_modale_vacances_affiche_les_presets_et_la_reprise(cx: &mut TestAppContext) {
+    let (view, visual) = harness(cx);
+    view.update(&mut visual.cx, |app, cx| {
+        app.state.overlay = Some(Overlay::Vacation);
+        app.state.ensure_focus();
+        cx.notify();
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("vacation-card").is_some());
+    for selector in ["vacation-7", "vacation-14", "vacation-21", "vacation-30"] {
+        assert!(
+            visual.debug_bounds(selector).is_some(),
+            "bouton de duree absent : {selector}"
+        );
+    }
+    assert!(visual.debug_bounds("vacation-cancel").is_none());
+
+    view.update(&mut visual.cx, |app, cx| {
+        app.state.status = Loadable::Ready(StatusSnapshot {
+            mode: "vacation".to_owned(),
+            label: "En vacances".to_owned(),
+            vacation_until: Some("2027-01-04T00:00:00".to_owned()),
+            ..StatusSnapshot::default()
+        });
+        cx.notify();
+    });
+    draw(visual);
+    assert!(visual.debug_bounds("vacation-cancel").is_some());
+    assert!(visual.debug_bounds("action-mark-signed").is_none());
+    assert!(visual.debug_bounds("action-vacation").is_some());
 }

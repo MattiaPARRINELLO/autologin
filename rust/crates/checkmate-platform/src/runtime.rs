@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use checkmate_core::config::Config;
 use checkmate_core::schedule::SituationReason;
+use checkmate_core::vacation;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::macros::format_description;
@@ -95,15 +96,24 @@ pub fn snapshot(input: &SnapshotInput<'_>) -> Value {
         |key| input.state.window_done(key),
         |key| input.state.window_reason(key).map(str::to_owned),
     );
-    let (mode, label) = status_label(situation.reason, input.state, input.now, input.blocked);
+    let vacation = vacation::active_until(input.state.meta(vacation::META_KEY), moment);
+    let (mode, label) = status_label(
+        situation.reason,
+        input.state,
+        input.now,
+        input.blocked,
+        vacation,
+    );
     let (mode, label) = if signing_started(input.state, input.now) && mode != "blocked" {
         ("signing", "Signature en cours")
     } else {
         (mode, label)
     };
-    let next_window = schedule.next_start(moment).map(|next| {
-        let pattern = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]");
-        next.format(&pattern).unwrap_or_default()
+    let next_window = vacation.map(vacation::format_until).or_else(|| {
+        schedule.next_start(moment).map(|next| {
+            let pattern = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]");
+            next.format(&pattern).unwrap_or_default()
+        })
     });
     let counters = json!({
         "starts": input.state.counter("stats.starts"),
@@ -137,6 +147,7 @@ pub fn snapshot(input: &SnapshotInput<'_>) -> Value {
         "label": label,
         "window": situation.window.map(|window| window.to_string()),
         "next_window": next_window,
+        "vacation_until": vacation.map(vacation::format_until),
         "schedule": {
             "enabled": schedule.enabled,
             "days": days,
@@ -175,9 +186,13 @@ fn status_label(
     state: &StateStore,
     now: PrimitiveMoment,
     blocked: Option<&Blocked>,
+    vacation: Option<time::PrimitiveDateTime>,
 ) -> (&'static str, &'static str) {
     if blocked.is_some() {
         return ("blocked", "Mise a jour obligatoire");
+    }
+    if vacation.is_some() {
+        return ("vacation", "En vacances");
     }
     let failed = recent_error(state, now);
     if failed && !resolved(state) {
@@ -477,6 +492,7 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
             spawn_setup()?;
             Ok(json!({"status": "ok", "message": "Assistant de configuration ouvert."}))
         }
+        "vacation" => vacation(context, payload),
         "open-logs" => {
             open_path(&paths::default_log_file())
                 .map_err(|error| (500, format!("ouverture des logs impossible : {error}")))?;
@@ -535,6 +551,69 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
         }
         _ => Err((400, "action inconnue".to_owned())),
     }
+}
+
+fn vacation(context: &ActionContext, payload: &Value) -> Result<Value, (u16, String)> {
+    let mut store = StateStore::open(&context.state_path, context.config.watcher.dedupe_ttl);
+    if payload["cancel"].as_bool() == Some(true) {
+        store
+            .remove_meta(vacation::META_KEY)
+            .map_err(|error| (500, format!("etat non enregistre : {error}")))?;
+        return Ok(json!({
+            "status": "ok",
+            "vacation_until": null,
+            "message": "Vacances annulées, reprise de la surveillance."
+        }));
+    }
+    let now = PrimitiveMoment::now();
+    let moment = time::PrimitiveDateTime::new(now.date, now.time);
+    let until = vacation_resume(payload, moment)?;
+    let formatted = vacation::format_until(until);
+    store
+        .set_meta(vacation::META_KEY, formatted.clone())
+        .map_err(|error| (500, format!("etat non enregistre : {error}")))?;
+    let readable = until
+        .format(&format_description!("[day]/[month]/[year] [hour]:[minute]"))
+        .unwrap_or_default();
+    Ok(json!({
+        "status": "ok",
+        "vacation_until": formatted,
+        "message": format!("Vacances enregistrées. Reprise le {readable}")
+    }))
+}
+
+fn vacation_resume(
+    payload: &Value,
+    now: time::PrimitiveDateTime,
+) -> Result<time::PrimitiveDateTime, (u16, String)> {
+    let until = if let Some(value) = payload.get("until").filter(|value| !value.is_null()) {
+        let text = value
+            .as_str()
+            .ok_or((400, "date de reprise invalide".to_owned()))?;
+        vacation::parse_until(text).ok_or((400, "date de reprise invalide".to_owned()))?
+    } else if let Some(value) = payload.get("days").filter(|value| !value.is_null()) {
+        let days = value
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|days| (1..=vacation::MAX_DAYS).contains(days))
+            .ok_or((
+                400,
+                format!("duree invalide : entre 1 et {} jours", vacation::MAX_DAYS),
+            ))?;
+        vacation::until_after_days(now, days)
+    } else {
+        return Err((400, "duree ou date de reprise manquante".to_owned()));
+    };
+    if until <= now {
+        return Err((400, "la date de reprise doit etre dans le futur".to_owned()));
+    }
+    if until > now + time::Duration::days(i64::from(vacation::MAX_DAYS)) {
+        return Err((
+            400,
+            format!("la date de reprise depasse {} jours", vacation::MAX_DAYS),
+        ));
+    }
+    Ok(until)
 }
 
 fn check_update(context: &ActionContext) -> Result<Value, (u16, String)> {
@@ -755,6 +834,155 @@ mod tests {
 
         drop(service);
         assert!(!path.exists());
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn affiche_les_vacances_actives_et_leur_priorite() {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-vacation-snapshot-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("dossier");
+        let mut state = StateStore::open(directory.join("state.json"), 3600);
+        let config = checkmate_core::config::default_config(
+            &checkmate_core::config::DefaultPaths::placeholder(),
+            checkmate_core::VERSION,
+        );
+        let config_path = directory.join("config.toml");
+        let now = PrimitiveMoment::now();
+        let moment = time::PrimitiveDateTime::new(now.date, now.time);
+        let until = vacation::until_after_days(moment, 14);
+        let formatted = vacation::format_until(until);
+        state
+            .set_meta(vacation::META_KEY, formatted.clone())
+            .expect("vacances");
+        let input = SnapshotInput {
+            config: &config,
+            state: &state,
+            config_path: &config_path,
+            started_at: 0,
+            now,
+            blocked: None,
+        };
+        let value = snapshot(&input);
+        assert_eq!(value["mode"], "vacation");
+        assert_eq!(value["label"], "En vacances");
+        assert_eq!(value["vacation_until"], formatted);
+        assert_eq!(value["next_window"], formatted);
+
+        // Une signature en cours prime sur les vacances.
+        state
+            .set_meta("signing_started_at", now.iso())
+            .expect("signature");
+        let value = snapshot(&SnapshotInput {
+            config: &config,
+            state: &state,
+            config_path: &config_path,
+            started_at: 0,
+            now,
+            blocked: None,
+        });
+        assert_eq!(value["mode"], "signing");
+        assert_eq!(value["vacation_until"], formatted);
+
+        // Un blocage de mise a jour prime sur tout.
+        let blocked = Blocked {
+            tag: "9.0.0".to_owned(),
+            reason: "securite".to_owned(),
+            url: "https://example.test".to_owned(),
+            migration: None,
+        };
+        let value = snapshot(&SnapshotInput {
+            config: &config,
+            state: &state,
+            config_path: &config_path,
+            started_at: 0,
+            now,
+            blocked: Some(&blocked),
+        });
+        assert_eq!(value["mode"], "blocked");
+
+        // Une date passee ne suspend plus la surveillance.
+        state
+            .set_meta(vacation::META_KEY, "2020-01-01T00:00:00")
+            .expect("vacances passees");
+        let value = snapshot(&SnapshotInput {
+            config: &config,
+            state: &state,
+            config_path: &config_path,
+            started_at: 0,
+            now,
+            blocked: None,
+        });
+        assert_ne!(value["mode"], "vacation");
+        assert!(value["vacation_until"].is_null());
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn action_vacances_enregistre_puis_annule() {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-vacation-action-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).expect("dossier");
+        let state_path = directory.join("state.json");
+        let context = ActionContext {
+            config_path: directory.join("config.toml"),
+            state_path: state_path.clone(),
+            config: checkmate_core::config::default_config(
+                &checkmate_core::config::DefaultPaths::placeholder(),
+                checkmate_core::VERSION,
+            ),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+
+        let value = perform(&context, &json!({"action": "vacation", "days": 14}))
+            .expect("vacances en jours");
+        assert_eq!(value["status"], "ok");
+        let stored = value["vacation_until"].as_str().expect("date").to_owned();
+        assert!(vacation::parse_until(&stored).is_some());
+        assert!(
+            value["message"]
+                .as_str()
+                .is_some_and(|message| message.starts_with("Vacances enregistrées. Reprise le "))
+        );
+        let state = StateStore::open(&state_path, 3600);
+        assert_eq!(state.meta(vacation::META_KEY), Some(stored.as_str()));
+
+        let value =
+            perform(&context, &json!({"action": "vacation", "cancel": true})).expect("annulation");
+        assert_eq!(value["status"], "ok");
+        assert!(value["vacation_until"].is_null());
+        assert_eq!(
+            value["message"],
+            "Vacances annulées, reprise de la surveillance."
+        );
+        let state = StateStore::open(&state_path, 3600);
+        assert!(state.meta(vacation::META_KEY).is_none());
+
+        let now = PrimitiveMoment::now();
+        let moment = time::PrimitiveDateTime::new(now.date, now.time);
+        let future = vacation::format_until(vacation::until_after_days(moment, 3));
+        let value = perform(&context, &json!({"action": "vacation", "until": future}))
+            .expect("vacances avec date");
+        assert_eq!(value["vacation_until"], future);
+
+        for invalid in [
+            json!({"action": "vacation"}),
+            json!({"action": "vacation", "days": 0}),
+            json!({"action": "vacation", "days": vacation::MAX_DAYS + 1}),
+            json!({"action": "vacation", "until": "pas une date"}),
+            json!({"action": "vacation", "until": "2020-01-01T00:00:00"}),
+        ] {
+            let error = perform(&context, &invalid).expect_err("refus");
+            assert_eq!(error.0, 400, "{invalid}");
+        }
         let _ = fs::remove_dir_all(&directory);
     }
 

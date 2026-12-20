@@ -58,6 +58,8 @@ pub struct StatusSnapshot {
     pub release_note: Option<ReleaseNote>,
     #[serde(default)]
     pub log_file: String,
+    #[serde(default)]
+    pub vacation_until: Option<String>,
 }
 
 impl StatusSnapshot {
@@ -78,7 +80,7 @@ impl StatusSnapshot {
     pub fn tone(&self) -> Tone {
         match self.mode.as_str() {
             "active" | "disabled" | "signed" | "signing" => Tone::Active,
-            "outside" | "absent" => Tone::Idle,
+            "outside" | "absent" | "vacation" => Tone::Idle,
             "error" => Tone::Error,
             "blocked" => Tone::Warning,
             _ => Tone::Neutral,

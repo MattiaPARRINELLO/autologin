@@ -47,6 +47,8 @@ pub enum Overlay {
         body: String,
     },
     Settings,
+    /// Choix d'une pause de vacances, ou reprise anticipee.
+    Vacation,
     /// Travail en cours, sans action possible.
     Progress(String),
     /// Resultat d'une action, ferme par Échap ou le bouton.
@@ -103,6 +105,8 @@ pub enum FocusId {
     DialogAccept,
     DialogCancel,
     DialogDiscard,
+    VacationDays(u32),
+    VacationCancel,
 }
 
 /// Champ de saisie.
@@ -136,6 +140,8 @@ pub enum Effect {
     None,
     Refresh,
     Run(ActionKind),
+    RunVacation(u32),
+    CancelVacation,
     SetChannel(String),
     SaveCredentials,
     TestLogin,
@@ -286,17 +292,37 @@ impl AppState {
     /// dans le panneau de parametres pour garder le tableau de bord lisible.
     pub fn primary_actions(&self) -> Vec<ActionKind> {
         let mut actions = Vec::new();
-        let slot_finished = self
-            .status
-            .ready()
-            .is_none_or(|status| matches!(status.mode.as_str(), "signed" | "absent" | "outside"));
+        let slot_finished = self.status.ready().is_none_or(|status| {
+            matches!(
+                status.mode.as_str(),
+                "signed" | "absent" | "outside" | "vacation"
+            )
+        });
         if !slot_finished {
             actions.push(ActionKind::MarkSigned);
         }
         if self.pending_update.is_some() {
             actions.push(ActionKind::InstallUpdate);
         }
+        if self.status.ready().is_some() {
+            actions.push(ActionKind::Vacation);
+        }
         actions
+    }
+
+    /// Vrai pendant une pause de vacances.
+    pub fn is_vacation(&self) -> bool {
+        self.status
+            .ready()
+            .is_some_and(|status| status.mode == "vacation")
+    }
+
+    /// Date de reprise lisible pendant les vacances.
+    pub fn vacation_until_text(&self) -> Option<String> {
+        self.status
+            .ready()
+            .and_then(|status| status.vacation_until.as_deref())
+            .map(checkmate_core::timefmt::date_long)
     }
 
     /// Vrai pendant que le moteur rejoue la signature.
@@ -323,12 +349,17 @@ impl AppState {
     /// Actions visibles, avec l'installation quand une mise a jour est prete.
     pub fn dashboard_actions(&self) -> Vec<ActionKind> {
         let mut actions = ActionKind::dashboard_actions().to_vec();
-        let slot_finished = self
-            .status
-            .ready()
-            .is_some_and(|status| matches!(status.mode.as_str(), "signed" | "absent" | "outside"));
+        let slot_finished = self.status.ready().is_some_and(|status| {
+            matches!(
+                status.mode.as_str(),
+                "signed" | "absent" | "outside" | "vacation"
+            )
+        });
         if slot_finished {
             actions.retain(|action| *action != ActionKind::MarkSigned);
+        }
+        if self.status.ready().is_some() && !actions.contains(&ActionKind::Vacation) {
+            actions.push(ActionKind::Vacation);
         }
         if self.pending_update.is_some() {
             let after_check = actions
@@ -342,6 +373,9 @@ impl AppState {
 
     /// Libelle d'une action, avec la version quand elle est connue.
     pub fn action_label(&self, action: ActionKind) -> String {
+        if action == ActionKind::Vacation && self.is_vacation() {
+            return "Reprendre la surveillance".to_owned();
+        }
         if action != ActionKind::InstallUpdate {
             return action.label().to_owned();
         }
@@ -380,6 +414,7 @@ impl AppState {
                     ]
                 }
                 Overlay::Settings => self.settings_focus(),
+                Overlay::Vacation => self.vacation_focus(),
                 Overlay::Progress(_) => Vec::new(),
             };
         }
@@ -402,6 +437,16 @@ impl AppState {
             order.push(FocusId::SupportProposal);
         }
         order.push(FocusId::OpenSettings);
+        order
+    }
+
+    fn vacation_focus(&self) -> Vec<FocusId> {
+        let mut order = Vec::new();
+        if self.is_vacation() {
+            order.push(FocusId::VacationCancel);
+        }
+        order.extend([7, 14, 21, 30].into_iter().map(FocusId::VacationDays));
+        order.push(FocusId::DialogCancel);
         order
     }
 
@@ -610,6 +655,8 @@ impl AppState {
                     self.overlay = None;
                     Effect::ExitOnboarding
                 }
+                (Overlay::Vacation, FocusId::VacationDays(days)) => Effect::RunVacation(days),
+                (Overlay::Vacation, FocusId::VacationCancel) => Effect::CancelVacation,
                 (Overlay::ConfirmAction { action, .. }, FocusId::DialogAccept) => {
                     self.overlay = None;
                     Effect::Run(action)
@@ -617,6 +664,7 @@ impl AppState {
                 (
                     Overlay::ConfirmExitReconfigure
                     | Overlay::ConfirmAction { .. }
+                    | Overlay::Vacation
                     | Overlay::Notice { .. },
                     _,
                 ) => {
@@ -673,7 +721,9 @@ impl AppState {
             | FocusId::Window(_)
             | FocusId::DialogAccept
             | FocusId::DialogCancel
-            | FocusId::DialogDiscard => Effect::None,
+            | FocusId::DialogDiscard
+            | FocusId::VacationDays(_)
+            | FocusId::VacationCancel => Effect::None,
         }
     }
 
@@ -717,12 +767,19 @@ impl AppState {
     }
 
     fn dashboard_action(&mut self, action: ActionKind) -> Effect {
+        if action == ActionKind::Vacation {
+            self.overlay = Some(Overlay::Vacation);
+            self.error = None;
+            self.reset_focus();
+            return Effect::None;
+        }
         if action.needs_confirmation() {
             self.overlay = Some(Overlay::ConfirmAction {
                 action,
                 title: match action {
                     ActionKind::Quit => format!("Quitter {} ?", checkmate_core::NAME),
                     ActionKind::MarkSigned => "Marquer le créneau comme signé ?".to_owned(),
+                    ActionKind::Vacation => "Prendre des vacances ?".to_owned(),
                     _ => "Installer la mise à jour ?".to_owned(),
                 },
                 body: match action {
@@ -907,7 +964,11 @@ mod tests {
             FocusId::DashboardAction(ActionKind::InstallUpdate)
         );
         state.handle_key(Key::Tab);
+        assert_eq!(state.focus, FocusId::DashboardAction(ActionKind::Vacation));
+        state.handle_key(Key::Tab);
         assert_eq!(state.focus, FocusId::OpenSettings);
+        state.handle_key(Key::BackTab);
+        assert_eq!(state.focus, FocusId::DashboardAction(ActionKind::Vacation));
         state.handle_key(Key::BackTab);
         assert_eq!(
             state.focus,
@@ -1301,6 +1362,73 @@ mod tests {
             mode: mode.to_owned(),
             ..checkmate_core::status::StatusSnapshot::default()
         })
+    }
+
+    #[test]
+    fn les_vacances_ouvrent_une_modale_avec_preset_et_annulation() {
+        let mut state = AppState::default();
+        state.status = status_with_mode("active");
+        state.focus = FocusId::DashboardAction(ActionKind::Vacation);
+        assert_eq!(state.handle_key(Key::Enter), Effect::None);
+        assert_eq!(state.overlay, Some(Overlay::Vacation));
+        assert_eq!(state.focus, FocusId::VacationDays(7));
+
+        state.focus = FocusId::VacationDays(14);
+        assert_eq!(state.handle_key(Key::Enter), Effect::RunVacation(14));
+
+        state.overlay = Some(Overlay::Vacation);
+        state.focus = FocusId::VacationCancel;
+        assert_eq!(state.handle_key(Key::Enter), Effect::CancelVacation);
+
+        state.overlay = Some(Overlay::Vacation);
+        assert_eq!(state.handle_key(Key::Escape), Effect::CloseOverlay);
+        assert!(state.overlay.is_none());
+    }
+
+    #[test]
+    fn le_mode_vacances_renomme_l_action_et_masque_le_marquage() {
+        let mut state = AppState::default();
+        state.status = Loadable::Ready(checkmate_core::status::StatusSnapshot {
+            mode: "vacation".to_owned(),
+            label: "En vacances".to_owned(),
+            vacation_until: Some("2027-01-04T00:00:00".to_owned()),
+            ..checkmate_core::status::StatusSnapshot::default()
+        });
+
+        let actions = state.primary_actions();
+        assert!(actions.contains(&ActionKind::Vacation));
+        assert!(!actions.contains(&ActionKind::MarkSigned));
+        assert!(!state.dashboard_actions().contains(&ActionKind::MarkSigned));
+        assert_eq!(
+            state.action_label(ActionKind::Vacation),
+            "Reprendre la surveillance"
+        );
+        assert_eq!(
+            state.vacation_until_text(),
+            Some(checkmate_core::timefmt::date_long("2027-01-04T00:00:00"))
+        );
+
+        state.focus = FocusId::DashboardAction(ActionKind::Vacation);
+        assert_eq!(state.handle_key(Key::Enter), Effect::None);
+        assert_eq!(state.overlay, Some(Overlay::Vacation));
+        assert_eq!(
+            state.focus_order(),
+            vec![
+                FocusId::VacationCancel,
+                FocusId::VacationDays(7),
+                FocusId::VacationDays(14),
+                FocusId::VacationDays(21),
+                FocusId::VacationDays(30),
+                FocusId::DialogCancel,
+            ]
+        );
+    }
+
+    #[test]
+    fn l_action_vacances_n_apparait_pas_pendant_le_chargement() {
+        let state = AppState::default();
+        assert!(!state.primary_actions().contains(&ActionKind::Vacation));
+        assert!(!state.dashboard_actions().contains(&ActionKind::Vacation));
     }
 
     #[test]

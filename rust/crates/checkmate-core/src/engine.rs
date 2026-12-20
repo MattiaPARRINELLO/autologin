@@ -43,6 +43,7 @@ pub enum PauseReason {
     Outside,
     Signed,
     Absent,
+    Vacation,
 }
 
 impl PauseReason {
@@ -53,6 +54,7 @@ impl PauseReason {
             Self::Outside => "hors plage",
             Self::Signed => "creneau deja signe",
             Self::Absent => "absence declaree",
+            Self::Vacation => "en vacances",
         }
     }
 
@@ -63,6 +65,7 @@ impl PauseReason {
             Self::Outside => "outside",
             Self::Signed => "signed",
             Self::Absent => "absent",
+            Self::Vacation => "vacation",
         }
     }
 }

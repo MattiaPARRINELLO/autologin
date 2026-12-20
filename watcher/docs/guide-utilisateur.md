@@ -144,6 +144,13 @@ créneau en cours, prochaine ouverture, compteurs, dernière signature. Il perme
 d'ouvrir les paramètres, tester la notification, vérifier les mises à jour,
 ouvrir les logs ou quitter.
 
+Le bouton "Prendre des vacances" met la surveillance en pause sans modifier le
+planning : choisis 1 semaine, 2 semaines, 3 semaines ou 1 mois. Pendant la
+pause, CheckMate ne se connecte plus à CESAR. Il reprend automatiquement le
+jour de reprise choisi, puis au premier créneau du planning. Le tableau de bord
+affiche "En vacances" avec la date de reprise ; le bouton devient "Reprendre la
+surveillance" pour annuler la pause plus tôt.
+
 ![Tableau de bord de CheckMate](assets/dashboard.png)
 
 Une icône apparaît dans la zone de notification Linux et Windows. Elle change

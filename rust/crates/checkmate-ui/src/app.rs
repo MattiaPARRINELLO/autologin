@@ -525,6 +525,8 @@ impl CheckmateApp {
             Effect::None | Effect::CloseOverlay => {}
             Effect::Refresh => self.refresh_status(cx),
             Effect::Run(kind) => self.run_action(kind, cx),
+            Effect::RunVacation(days) => self.run_vacation(Some(days), cx),
+            Effect::CancelVacation => self.run_vacation(None, cx),
             Effect::SetChannel(channel) => self.run_channel(channel, cx),
             Effect::DismissRelease => self.run_action(ActionKind::DismissRelease, cx),
             Effect::SaveCredentials => self.save_credentials(cx),
@@ -590,6 +592,39 @@ impl CheckmateApp {
                         if kind == ActionKind::Restart {
                             app.state.engine_starting = None;
                         }
+                        app.state.error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_vacation(&mut self, days: Option<u32>, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        self.state.busy = Some(ActionKind::Vacation);
+        self.state.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let request = match days {
+                Some(days) => ActionRequest::vacation_days(days),
+                None => ActionRequest::vacation_cancel(),
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.action(&request) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.state.busy = None;
+                match result {
+                    Ok(response) => {
+                        app.state.overlay = None;
+                        app.state.message = Some(response.display_message());
+                        app.state.ensure_focus();
+                        app.refresh_status(cx);
+                    }
+                    Err(error) => {
                         app.state.error = Some(error.to_string());
                     }
                 }
@@ -1870,6 +1905,7 @@ pub fn describe(state: &AppState) -> String {
             | Overlay::Progress(title),
         ) => title.clone(),
         Some(Overlay::Settings) => "Parametres".to_owned(),
+        Some(Overlay::Vacation) => "Vacances".to_owned(),
         None => match state.screen {
             Screen::Dashboard => "Tableau de bord".to_owned(),
             Screen::Onboarding => format!("Assistant : {}", state.step.title()),

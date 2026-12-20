@@ -65,6 +65,7 @@ pub mod status;
 pub mod support;
 pub mod timefmt;
 pub mod updates;
+pub mod vacation;
 
 #[cfg(test)]
 mod tests {
