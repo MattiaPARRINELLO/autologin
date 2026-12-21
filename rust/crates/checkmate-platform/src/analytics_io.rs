@@ -170,7 +170,6 @@ pub fn record_startup(config: &Config, state: &mut StateStore) {
     }
     let _ = state.set_meta(analytics::VERSION_SEEN_KEY, checkmate_core::VERSION);
     let _ = state.set_meta(analytics::HEALTH_KEY, current_health(state));
-    let _ = state.save();
 }
 
 /// Enregistre une signature reussie, sans donnee personnelle.
@@ -204,7 +203,6 @@ pub fn record_health(config: &Config, state: &mut StateStore) {
         return;
     }
     let _ = state.set_meta(analytics::HEALTH_KEY, health);
-    let _ = state.save();
 }
 
 /// Construit un payload pur, expose pour les tests.

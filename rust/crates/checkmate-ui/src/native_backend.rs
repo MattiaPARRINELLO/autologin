@@ -149,11 +149,12 @@ impl Backend for NativeBackend {
             "quit" | "stop" => {
                 let mut store =
                     StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
-                store.state_mut().set_meta("stop_requested", "1");
-                store.save().map_err(|error| ApiError::Rejected {
-                    status: 500,
-                    message: format!("etat non enregistre : {error}"),
-                })?;
+                store
+                    .set_meta("stop_requested", "1")
+                    .map_err(|error| ApiError::Rejected {
+                        status: 500,
+                        message: format!("etat non enregistre : {error}"),
+                    })?;
                 // Arret explicite : systemd ne relance pas, meme avec
                 // Restart=always. Le marqueur empeche le watchdog de relancer.
                 checkmate_platform::mark_user_stop();
@@ -323,11 +324,14 @@ impl Backend for NativeBackend {
                 let version = checkmate_core::VERSION.to_owned();
                 let mut store =
                     StateStore::open(&config.watcher.state_file, config.watcher.dedupe_ttl);
-                checkmate_platform::release_notes_io::dismiss(store.state_mut(), &version);
-                store.save().map_err(|error| ApiError::Rejected {
-                    status: 500,
-                    message: format!("etat non enregistre : {error}"),
-                })?;
+                store
+                    .update(|state| {
+                        checkmate_platform::release_notes_io::dismiss(state, &version);
+                    })
+                    .map_err(|error| ApiError::Rejected {
+                        status: 500,
+                        message: format!("etat non enregistre : {error}"),
+                    })?;
                 Ok(ActionResult {
                     ok: true,
                     message: Some("Nouveautes fermees.".to_owned()),

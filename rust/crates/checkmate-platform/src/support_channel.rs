@@ -184,7 +184,6 @@ fn flush_pending(
         }
     }
     store_pending_results(state, &remaining);
-    let _ = state.save();
 }
 
 /// Envoie les resultats en attente au collecteur.
@@ -235,7 +234,6 @@ pub fn confirm_pending_update(state: &mut StateStore, current_version: &str) {
     );
     let _ = state.remove_meta("support.pending_update_id");
     let _ = state.remove_meta("support.pending_update_from");
-    let _ = state.save();
 }
 
 /// Rejoue les resultats en attente, pour la boucle de surveillance.
@@ -445,7 +443,6 @@ fn handle_command(
     // passage, meme apres un redemarrage du moteur.
     mark_seen(state, &command.id);
     queue_result(state, &command.id, status, &detail);
-    let _ = state.save();
     flush_results(
         context.client,
         context.config,
@@ -475,9 +472,10 @@ fn execute(
             }
             // Le lancement est detache : noter la commande permet de confirmer
             // la version reellement installee au prochain demarrage.
-            let _ = state.set_meta("support.pending_update_id", &command.id);
-            let _ = state.set_meta("support.pending_update_from", checkmate_core::VERSION);
-            let _ = state.save();
+            let _ = state.update(|latest| {
+                latest.set_meta("support.pending_update_id", &command.id);
+                latest.set_meta("support.pending_update_from", checkmate_core::VERSION);
+            });
             match spawn_update(context.config_path, version) {
                 Ok(()) => {
                     context
@@ -726,9 +724,6 @@ fn request_restart(state: &mut StateStore, config_path: &Path) -> Result<(), Str
     state
         .set_meta("stop_requested", "1")
         .map_err(|error| format!("arret impossible : {error}"))?;
-    state
-        .save()
-        .map_err(|error| format!("etat non enregistre : {error}"))?;
     spawn_watchdog(config_path)
 }
 
