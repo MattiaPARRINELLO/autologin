@@ -349,7 +349,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     // Un marqueur de signature laisse par un processus tue ne doit pas
     // bloquer les mises a jour indefiniment.
     let _ = state.remove_meta("signing_started_at");
-    let _ = state.save();
     let (stop, sigint) = install_stop_flag();
     // Le long-poll d'assistance tourne a part : la boucle de surveillance ne
     // doit jamais attendre une commande pour signer.
@@ -366,12 +365,15 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
         stop.clone(),
         support,
     );
-    if !options.dry_run
-        && let Some(note) =
-            release_notes_io::prepare_celebration(state.state_mut(), checkmate_core::VERSION)
-        && let Ok(text) = serde_json::to_string(&note)
-    {
-        let _ = state.set_meta(PENDING_NOTE_KEY, text);
+    if !options.dry_run {
+        let _ = state.update(|latest| {
+            if let Some(note) =
+                release_notes_io::prepare_celebration(latest, checkmate_core::VERSION)
+                && let Ok(text) = serde_json::to_string(&note)
+            {
+                latest.set_meta(PENDING_NOTE_KEY, text);
+            }
+        });
     }
     if state.meta("stop_requested") == Some("1") {
         // Marqueur laisse par une instance precedente : le nouveau processus
@@ -389,7 +391,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
     #[allow(clippy::cast_possible_truncation)]
     let started_at = now() as i64;
     let _ = state.set_meta("started_at", started_at.to_string());
-    let _ = state.save();
     // Publie avant de lancer l'icone : sinon elle interroge `/api/status` pendant
     // la recuperation des releases et recoit `null`.
     if !options.once {
@@ -425,7 +426,6 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                 .unwrap_or_else(|| "securite".to_owned()),
         );
         let _ = state.set_meta("required_blocked_url", required.url.clone());
-        let _ = state.save();
         let blocked = Blocked {
             tag: required.tag.clone(),
             reason: required
@@ -645,6 +645,10 @@ pub fn run(options: &Options, logger: &Logger) -> i32 {
                         // ne doit pas marquer le créneau suivant comme signé.
                         let window_key = config.schedule.window_key(local_now());
                         let decision = resolve_decision(&config, &signal.label, plan);
+                        if let Some(reason) = pause_after_decision(&config, &mut state, decision) {
+                            logger.info("watcher", &format!("signature annulee : {reason}"));
+                            continue;
+                        }
                         let cookie = session.as_ref().and_then(CesarHttp::session_cookie);
                         handle_decision(
                             &config,
@@ -972,6 +976,19 @@ fn required_release(config: &Config) -> Option<Release> {
         crate::target(),
     )
     .required
+}
+
+/// Verifie juste avant de signer qu'une pause acceptee pendant l'attente bloque.
+fn pause_after_decision(
+    config: &Config,
+    state: &mut StateStore,
+    decision: AnswerDecision,
+) -> Option<&'static str> {
+    if decision != AnswerDecision::Sign {
+        return None;
+    }
+    let _ = state.reload();
+    pause(config, state).map(|active| active.reason.label())
 }
 
 fn pause(config: &Config, state: &StateStore) -> Option<engine::Pause> {
@@ -1327,6 +1344,7 @@ mod tests {
     use crate::notify::NotifyOutcome;
     use crate::state_io::StateStore;
     use checkmate_core::config::{DefaultPaths, default_config};
+    use checkmate_core::engine::AnswerDecision;
     use checkmate_core::engine::PauseReason;
     use checkmate_core::vacation;
 
@@ -1388,6 +1406,38 @@ mod tests {
             .set_meta(vacation::META_KEY, "2020-01-01T00:00:00")
             .expect("vacances passees");
         assert!(pause(&config, &state).is_none_or(|value| value.reason != PauseReason::Vacation));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn une_vacances_acceptee_pendant_l_attente_bloque_la_signature() {
+        let directory = std::env::temp_dir().join(format!(
+            "checkmate-pause-decision-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("dossier");
+        let path = directory.join("state.json");
+        let config = default_config(&DefaultPaths::placeholder(), "1.3.0");
+        let mut watcher = StateStore::open(&path, 3600);
+        let mut action = StateStore::open(&path, 3600);
+        let until = vacation::until_after_days(super::local_now(), 7);
+        action
+            .set_meta(vacation::META_KEY, vacation::format_until(until))
+            .expect("vacances");
+        assert_eq!(
+            super::pause_after_decision(&config, &mut watcher, AnswerDecision::Sign),
+            Some("en vacances")
+        );
+        assert_eq!(
+            super::pause_after_decision(&config, &mut watcher, AnswerDecision::Absent),
+            None
+        );
+        assert_eq!(
+            super::pause_after_decision(&config, &mut watcher, AnswerDecision::ManualSigned),
+            None
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 

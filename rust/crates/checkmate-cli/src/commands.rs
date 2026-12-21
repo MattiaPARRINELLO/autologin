@@ -345,15 +345,15 @@ fn release_channel_command(args: &[String]) -> i32 {
 fn notes_command(args: &[String]) -> i32 {
     let mut store = StateStore::open(state_path(args), 3600);
     if let Some(version) = argument(args, "--dismiss") {
-        release_notes_io::dismiss(store.state_mut(), &version);
-        return match store.save() {
+        return match store.update(|state| release_notes_io::dismiss(state, &version)) {
             Ok(()) => 0,
             Err(error) => fail(&error.to_string()),
         };
     }
-    let note = release_notes_io::prepare_celebration(store.state_mut(), checkmate_core::VERSION);
-    match store.save() {
-        Ok(()) => {
+    match store
+        .update(|state| release_notes_io::prepare_celebration(state, checkmate_core::VERSION))
+    {
+        Ok(note) => {
             match note {
                 Some(value) => println!(
                     "{}",

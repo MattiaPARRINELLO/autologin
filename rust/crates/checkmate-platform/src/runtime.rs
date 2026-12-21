@@ -453,8 +453,9 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
                 &context.state_path,
                 context.config.watcher.dedupe_ttl,
             );
-            store.state_mut().set_meta("stop_requested", "1");
-            let _ = store.save();
+            store
+                .set_meta("stop_requested", "1")
+                .map_err(|error| (500, format!("etat non enregistre : {error}")))?;
             crate::mark_user_stop();
             context.stop.store(true, Ordering::Release);
             Ok(json!({"status": "ok"}))
@@ -505,9 +506,8 @@ fn perform(context: &ActionContext, payload: &Value) -> Result<Value, (u16, Stri
                 .to_owned();
             let mut store =
                 StateStore::open(&context.state_path, context.config.watcher.dedupe_ttl);
-            release_notes_io::dismiss(store.state_mut(), &version);
             store
-                .save()
+                .update(|state| release_notes_io::dismiss(state, &version))
                 .map_err(|error| (500, format!("etat non enregistre : {error}")))?;
             Ok(json!({
                 "status": "ok",
