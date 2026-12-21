@@ -18,7 +18,7 @@ const LEGAL_URL =
 const MEASURES_URL =
   'https://github.com/MattiaPARRINELLO/autologin/blob/main/watcher/docs/mesures-1.0.md'
 
-const VERSION_FALLBACK = '1.2.4'
+const VERSION_FALLBACK = '1.3.0'
 const LATEST_RELEASE_API = 'https://api.github.com/repos/MattiaPARRINELLO/autologin/releases/latest'
 const RELEASES_BASE = `${REPO_URL}/releases`
 
@@ -270,6 +270,19 @@ const releases = [
       'Déclencheur JerkMate et support corrigés',
     ],
     link: `${REPO_URL}/releases/tag/watcher-v1.2.4`,
+  },
+  {
+    kind: 'Mineure',
+    version: '1.3.0',
+    date: '21 décembre 2026',
+    title: 'Les vacances arrivent',
+    text: 'Un bouton sur le tableau de bord suspend la surveillance pendant une semaine à un mois, sans toucher au planning. La reprise est automatique à la date choisie.',
+    bullets: [
+      'Pause vacances en un clic',
+      'Reprise automatique au premier créneau',
+      'Reprise immédiate ou prolongation',
+    ],
+    link: `${REPO_URL}/releases/tag/watcher-v1.3.0`,
   },
 ]
 
@@ -752,7 +765,8 @@ function Features() {
             <h3>Toujours au bon créneau</h3>
             <p>
               Il vérifie CESAR toutes les 10 secondes pendant tes plages de cours. En dehors, il
-              dort : aucune requête, aucun navigateur ouvert.
+              dort : aucune requête, aucun navigateur ouvert. Un bouton le met aussi en vacances
+              pour une semaine à un mois, avec reprise automatique.
             </p>
             <div className="schedule-visual" aria-hidden="true">
               <div className="schedule-row">
@@ -1350,8 +1364,8 @@ function Versions() {
           <div className="section-head" data-reveal>
             <h2>Ce que chaque version apporte.</h2>
             <p>
-              La dernière majeure a changé le moteur, la mineure a renforcé l’assistance à distance,
-              les patchs fiabilisent le reste.
+              La dernière majeure a changé le moteur, les mineures ont renforcé l’assistance à
+              distance puis ajouté les vacances, les patchs fiabilisent le reste.
             </p>
           </div>
 
